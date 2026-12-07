@@ -1,7 +1,18 @@
-# Claude Code Orchestrator Skill
 <p align="center">
-  <img src="assets/Mr.Orchestrator-Bibman.png" alt="Orchestrator Skill Logo" width="160" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.svg" />
+    <img alt="Bibman Orchestrator — Claude Code Multi-Agent Skill" src="assets/banner-light.svg" width="100%" />
+  </picture>
 </p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Claude_Code-Skill-B8924A?style=for-the-badge&labelColor=1A2538" alt="Claude Code Skill" />
+  <img src="https://img.shields.io/badge/Subagents-4_Specialized-5E6D61?style=for-the-badge&labelColor=1A2538" alt="4 Specialized Subagents" />
+  <img src="https://img.shields.io/badge/Workflow-4--Phase_Waves-B57852?style=for-the-badge&labelColor=1A2538" alt="4-Phase Waves Workflow" />
+  <img src="https://img.shields.io/badge/Safety-Plan_Approval_Gate-3B5B8A?style=for-the-badge&labelColor=1A2538" alt="Plan Approval Gate" />
+</p>
+
 A drop-in multi-agent orchestration skill and subagent pack for **Claude Code**. It turns complex, multi-file engineering tasks into a structured, dependency-ordered workflow with strict file ownership, a mandatory plan approval gate, optional Git worktree isolation, and independent verification and code review.
 
 ---
