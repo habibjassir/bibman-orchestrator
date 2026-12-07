@@ -1,9 +1,11 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.svg" />
-    <img alt="Bibman Orchestrator — Claude Code Multi-Agent Skill" src="assets/banner-light.svg" width="100%" />
-  </picture>
+  <a>
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.svg" />
+      <img alt="Bibman Orchestrator — Claude Code Multi-Agent Skill" src="assets/banner-light.svg" width="100%" />
+    </picture>
+  </a>
 </p>
 
 <p align="center">
@@ -11,6 +13,7 @@
   <img src="https://img.shields.io/badge/Subagents-4_Specialized-5E6D61?style=for-the-badge&labelColor=1A2538" alt="4 Specialized Subagents" />
   <img src="https://img.shields.io/badge/Workflow-4--Phase_Waves-B57852?style=for-the-badge&labelColor=1A2538" alt="4-Phase Waves Workflow" />
   <img src="https://img.shields.io/badge/Safety-Plan_Approval_Gate-3B5B8A?style=for-the-badge&labelColor=1A2538" alt="Plan Approval Gate" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2E6F5E?style=for-the-badge&labelColor=1A2538" alt="MIT License" /></a>
 </p>
 
 A drop-in multi-agent orchestration skill and subagent pack for **Claude Code**. It turns complex, multi-file engineering tasks into a structured, dependency-ordered workflow with strict file ownership, a mandatory plan approval gate, optional Git worktree isolation, and independent verification and code review.
@@ -117,3 +120,9 @@ All agent definitions live in `.claude/agents/` and can be tuned per project:
 - **Default Worktree Isolation:** To force every `implementer` into an isolated Git worktree by default instead of deciding per wave, add `isolation: worktree` to the frontmatter of `.claude/agents/implementer.md`.
 - **Turn Budgets (`maxTurns`):** Increase `maxTurns` (currently `20` for read-only agents and `35` for `implementer`) for exceptionally large monorepos or heavy test suites.
 - **Project Commands:** Add repo-specific build, lint, and test commands directly to your project `CLAUDE.md` so Phase 1 explorers and Phase 4 verifiers pick them up immediately.
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).
