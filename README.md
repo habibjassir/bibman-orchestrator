@@ -1,6 +1,6 @@
 # Claude Code Orchestrator Skill
 <p align="center">
-  <img src="assets/Mr.Orchestrator-Bibman" alt="Orchestrator Skill Logo" width="160" />
+  <img src="assets/Mr.Orchestrator-Bibman.jpg" alt="Orchestrator Skill Logo" width="160" />
 </p>
 A drop-in multi-agent orchestration skill and subagent pack for **Claude Code**. It turns complex, multi-file engineering tasks into a structured, dependency-ordered workflow with strict file ownership, a mandatory plan approval gate, optional Git worktree isolation, and independent verification and code review.
 
