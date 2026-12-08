@@ -65,11 +65,10 @@ node packaging/homebrew/render-formula.mjs \
 
 ## 3. Windows Authenticode Signing Status & Alternatives
 
-Precompiled Windows `.exe` binaries in tagged releases currently publish **without a commercial Authenticode signature** (they still carry `SHA256SUMS.txt` and GitHub Artifact Attestations via `actions/attest-build-provenance`). Because Windows SmartScreen / Smart App Control requires a Microsoft-trusted root certificate rather than Sigstore attestations alone:
+Precompiled Windows `.exe` binaries in tagged releases currently publish **without an Authenticode signature** (they carry `SHA256SUMS.txt` and GitHub Artifact Attestations via `actions/attest-build-provenance`). Because Windows SmartScreen / Smart App Control requires a Microsoft-trusted root certificate rather than Sigstore attestations alone:
 
-- **Default zero-friction Windows option:** Use the zero-dependency Node.js (`skills/proofstack/scripts/gate.mjs`) or TypeScript (`engines/ts/gate.ts`) gate engines directly, or compile from source via `cargo install --path engines/rust`.
-- **Optional CI Authenticode hook (`SignPath` / future CA):** `.github/workflows/rust-release.yml` retains an optional SignPath step gated on `SIGNPATH_API_TOKEN`, `SIGNPATH_ORGANIZATION_ID`, and `SIGNPATH_PROJECT_SLUG` (plus optional `SIGNPATH_SIGNING_POLICY_SLUG`, defaulting to `release-signing`). When omitted, builds publish unsigned with SHA-256 checksums and Sigstore attestations intact.
-- **Individual developer alternative:** [Certum Open Source Code Signing](https://www.certum.eu/) (SimplySign) provides low-cost cloud OV certificates for individual open-source maintainers when Foundation programs require higher project maturity.
+- **Default zero-friction Windows option:** Use the zero-dependency Node.js (`skills/proofstack/scripts/gate.mjs`) or TypeScript (`engines/ts/gate.ts`) gate engines directly (also bundled in the Antigravity drop-in `.zip`), or compile locally from source via `cargo install --path engines/rust`.
+- **Optional future Authenticode CAs:** Once project adoption grows or when a commercial/cloud certificate is warranted, options include **Certum Open Source Code Signing** (low-cost cloud OV certificate for individual open-source maintainers via SimplySign), **Microsoft Trusted Signing** (in supported regions), or open-source Foundation sponsorships once eligibility/traction thresholds are met.
 
 - Code signing governance and build integrity: [docs/code-signing-policy.md](code-signing-policy.md)
 - Network disclosure and local-only guarantees: [docs/privacy-policy.md](privacy-policy.md)

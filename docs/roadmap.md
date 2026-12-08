@@ -12,15 +12,16 @@ Planned capabilities and engine implementations for the skills pack.
 - **Native TypeScript Gate Engine (`engines/ts/`):** Zero-dependency TypeScript implementation of Protocol v1 targeting Node 22.6+, Bun, and Deno, verified against `engines/conformance/` and cross-engine parity tests.
 - **Compiled Rust CLI Gate Engine (`engines/rust/`):** Zero-dependency `proofstack-gate` binary (`std`-only) with `--scan-mode code-aware` lexical anti-cheat filtering, validated via `cargo test` and GitHub Actions CI/release workflows.
 - **Shared Conformance Suite (`engines/conformance/`):** Black-box Protocol v1 test suite for cross-engine parity.
-- **Multi-Provider Presets & Portable Installer (`adapters/`):** Zero-dependency packaging CLI supporting `.claude/`, `.agents/skills/` (`.agents/roles.json`), and dual layouts across model-tier presets and selectable gate engines.
-- **Release Provenance, SignPath Hook & Homebrew Packaging (`packaging/homebrew/`, `.github/workflows/rust-release.yml`):** Sigstore/SLSA build attestations, consolidated `SHA256SUMS.txt`, gated SignPath Foundation Windows EV signing, and source-build Homebrew formula.
-- **Subagent Adapters (`.claude/agents/`):** Specialized definitions for `explorer`, `implementer`, `reviewer`, `verifier`, `lawgiver`, `worker-lite`, and `formal-auditor`.
+- **Universal Root Layout & Native Manifests (`skills/`, `agents/`, `plugin.json`, `.claude-plugin/plugin.json`):** Open `agentskills.io` root structure (`npx skills add` compatible) with native Antigravity and Claude Code plugin manifests and rewritten relative gate references.
+- **Multi-Provider Presets & Portable Installer (`adapters/`):** Zero-dependency packaging CLI supporting `claude`, `open-skills` (`.agents/skills/` + `.agents/roles.json`), `dual`, and standalone `antigravity` plugin bundles across model-tier presets (`default`, `antigravity`, `openai`, `local-oss`, etc.) and selectable gate engines (`node`, `ts`, `rust`).
+- **Release Provenance, Plugin Bundle & Homebrew Packaging (`packaging/homebrew/`, `.github/workflows/rust-release.yml`):** GitHub Artifact Attestations (Sigstore/SLSA), consolidated `SHA256SUMS.txt`, automated `bibman-orchestrator-antigravity-plugin.zip` release bundle, and source-build Homebrew formula.
+- **Subagent Role Definitions (`agents/`):** Specialized definitions for `explorer`, `implementer`, `reviewer`, `verifier`, `lawgiver`, `worker-lite`, and `formal-auditor`.
 
 ---
 
 ## Planned
 
-1. **SignPath Foundation Enrollment & Homebrew Tap Publishing:**
-   - Complete SignPath Foundation project registration for live Windows EV signing and publish `packaging/homebrew/proofstack-gate.rb` with tagged tarball checksums.
+1. **Homebrew Tap Publishing & Optional Windows Authenticode CA:**
+   - Publish `packaging/homebrew/proofstack-gate.rb` with tagged tarball checksums and evaluate an Authenticode signing certificate (such as Certum Open Source or Foundation sponsorship) once project adoption grows.
 2. **Code-Aware Lexical Parity in Node.js & TypeScript Engines:**
    - Port the multi-language lexical projection (`--scan-mode code-aware`) to `gate.mjs` and `engines/ts/gate.ts`.
