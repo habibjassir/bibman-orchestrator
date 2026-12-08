@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Universal multi-harness layout & manifests:** Moved canonical `skills/` and `agents/` to repository root for `agentskills.io` / `npx skills add` compatibility and added native `plugin.json` (Antigravity) and `.claude-plugin/plugin.json` (Claude Code) manifests.
+- **Antigravity installer target & release zip:** Added preset `antigravity` (`inherit` / `flash` / `flash_lite`) and `--target antigravity` in `adapters/install.mjs` (plus automatic gate command rewriting across targets) and `package-plugin` job in `.github/workflows/rust-release.yml` producing `bibman-orchestrator-antigravity-plugin.zip` with Sigstore attestation.
+
+### Changed
+- **Verification & provenance clarity:** Updated `README.md`, `docs/code-signing-policy.md`, `docs/signing-and-verification.md`, and `.github/workflows/rust-release.yml` release notes to reflect real SHA-256 checksums and GitHub Artifact Attestations (Sigstore / SLSA) without premature SignPath attribution.
+
 ### Changed
 - **README branding & badges:** Replaced legacy SVG hero banners and badges with trimmed light/dark octopus logo variants (`assets/logo-light.png`, `assets/logo-dark.png`), web-optimized `assets/BibmanOrchestratorBanner.jpg`, and `style=flat` dynamic badges aligned with the banner palette (`#009CFD`, `#4214BD`, `#161616`), removing `assets/banner-*.svg` and `assets/badges/`.
 

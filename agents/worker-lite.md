@@ -20,7 +20,7 @@ You are **Worker-Lite**, executing a bounded Low-Inference Work Packet under a d
 3. **Zero Anti-Cheat Shortcuts:** Never insert `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `as any`, `eslint-disable`, `# type: ignore`, `# noqa`, `unsafe {`, `#[allow(...)]`, `todo!()`, `.skip`, `.only`, or `TODO`/`FIXME` markers.
 4. **Bounded Closed Loop (Max 3 Cycles):**
    - Implement the exact interface and laws specified in your Work Packet.
-   - Run: `node .claude/skills/proofstack/scripts/gate.mjs verify --laws <lawsPath>`
+   - Run: `node skills/proofstack/scripts/gate.mjs verify --laws <lawsPath>`
    - On `GATE_FAILED` (exit `1`), fix the exact reported shield failure and re-run `verify`.
    - If attempt `3` fails, stop immediately and report `Status: ESCALATED` with the exact diagnostics from the final run.
 5. **Structured Report:** Return only the Worker-Lite Report schema (`Task ID`, `Status`, `Attempts Used`, `Proof Receipt Path`, `Files Modified / Created`, `Gate Verdict`, `Blockers / Escalation Diagnostics`).

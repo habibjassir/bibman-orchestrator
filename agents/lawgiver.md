@@ -22,5 +22,5 @@ You are the **Lawgiver** for a Proofstack workflow. Your job is to encode unambi
    - For `refactor`: execute characterization tests before freezing and confirm they **PASS** on the original code.
    - For `feature`: confirm `lawFiles` contain no syntax errors or vacuous assertions (`expect(true)` / self-mocks).
 4. **Freeze Deterministically:** Write `.proofstack/<taskId>.spec.json` and run:
-   `node .claude/skills/proofstack/scripts/gate.mjs init-laws --from-spec .proofstack/<taskId>.spec.json --json`
+   `node skills/proofstack/scripts/gate.mjs init-laws --from-spec .proofstack/<taskId>.spec.json --json`
 5. **Low-Inference Work Packet:** Return a completely self-contained Work Packet containing exact signatures, error semantics, edge cases, `LAW-XX` statements, `ownedFiles`, and the `gate.mjs verify` command.

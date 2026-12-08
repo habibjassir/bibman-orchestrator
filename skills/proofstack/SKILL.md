@@ -19,7 +19,7 @@ Inspired by two complementary disciplines:
 
 1. **Immutable `LAWS` vs. Mutable `PROOF`:** Specification files (`lawFiles`: frozen tests, property checks, schema/type contracts, invariant assertions) are hashed with SHA-256 before implementation starts. Workers may edit **only** `ownedFiles`. Any change to a `lawFile` fails the deterministic gate immediately (`TAMPERED`).
 2. **Low-Inference Work Packets:** Never delegate vague goals to a Low-Tier model. Freeze exact types, function signatures, error semantics, edge cases, and verification commands up front so execution requires zero architectural guesswork.
-3. **Zero-Token Deterministic Gate First:** Run `.claude/skills/proofstack/scripts/gate.mjs` (or any Protocol v1 engine) to validate law integrity, file ownership, anti-cheat rules, diff budget, and build/test commands *before* spending High-Tier audit tokens.
+3. **Zero-Token Deterministic Gate First:** Run `skills/proofstack/scripts/gate.mjs` (or any Protocol v1 engine) to validate law integrity, file ownership, anti-cheat rules, diff budget, and build/test commands *before* spending High-Tier audit tokens.
 4. **Bounded Retry Loop (Max 3 Cycles):** A Low-Tier worker iterates locally against `gate.mjs verify` up to **3** attempts using exact deterministic diagnostics. On the 3rd failure or any scope/law blocker, escalate to the High-Tier coordinator.
 5. **Fresh Receipt Verification ("Prove It Works"):** Audits are valid only when `gate.mjs check-receipt` confirms `VALID` (`ALL_LAWS_HOLD` + matching `workspaceFingerprint`) after the final file edit.
 
@@ -62,7 +62,7 @@ See [references/bend-laws-guide.md](references/bend-laws-guide.md) for patterns 
    - High-uncertainty algorithm or competing low-cost implementations → [playbooks/arena.md](playbooks/arena.md)
 2. **Select Anti-Cheat Profiles:** Pick `"generic"` plus language profile(s) (`typescript`, `javascript`, `python`, `rust`, `go`, `java`). Inspect supported rules with:
    ```bash
-   node .claude/skills/proofstack/scripts/gate.mjs profiles --json
+   node skills/proofstack/scripts/gate.mjs profiles --json
    ```
 3. **Ensure Clean Baseline:** Confirm `.proofstack/` is ignored by git (`.gitignore`) and no unrelated dirty changes pollute `git status`.
 
@@ -72,7 +72,7 @@ See [references/bend-laws-guide.md](references/bend-laws-guide.md) for patterns 
 2. **Enforce Disjoint Boundaries:** Partition files so `lawFiles` and `ownedFiles` have **zero overlap**.
 3. **Freeze Manifest:** Write a spec JSON (e.g. `.proofstack/<taskId>.spec.json`) and freeze hashes via the deterministic gate:
    ```bash
-   node .claude/skills/proofstack/scripts/gate.mjs init-laws --from-spec .proofstack/<taskId>.spec.json --json
+   node skills/proofstack/scripts/gate.mjs init-laws --from-spec .proofstack/<taskId>.spec.json --json
    ```
    This generates `.proofstack/<taskId>.laws.json` containing SHA-256 digests of every `lawFile`.
 4. **Draft Low-Inference Work Packet:** Build the self-contained brief using [references/work-packet-templates.md](references/work-packet-templates.md). If the task modifies critical architecture or public APIs, pause for explicit approval before Phase 2.
@@ -84,7 +84,7 @@ See [references/bend-laws-guide.md](references/bend-laws-guide.md) for patterns 
    - Worker edits **only** files listed in `ownedFiles`.
    - Worker runs:
      ```bash
-     node .claude/skills/proofstack/scripts/gate.mjs verify --laws .proofstack/<taskId>.laws.json
+     node skills/proofstack/scripts/gate.mjs verify --laws .proofstack/<taskId>.laws.json
      ```
    - On `GATE_FAILED` (exit code `1`), worker reads the deterministic shield failure (`lawsIntegrity`, `ownership`, `antiCheat`, or `commands`) and fixes it directly.
    - On exit code `0` (`ALL_LAWS_HOLD`), worker stops and returns the structured Worker-Lite Report pointing to `.proofstack/<taskId>.proof.json`.
@@ -94,7 +94,7 @@ See [references/bend-laws-guide.md](references/bend-laws-guide.md) for patterns 
 
 1. **Cryptographic Freshness Check (Mandatory First Step):**
    ```bash
-   node .claude/skills/proofstack/scripts/gate.mjs check-receipt --laws .proofstack/<taskId>.laws.json --proof .proofstack/<taskId>.proof.json --json
+   node skills/proofstack/scripts/gate.mjs check-receipt --laws .proofstack/<taskId>.laws.json --proof .proofstack/<taskId>.proof.json --json
    ```
    If `status !== "VALID"`, reject immediately (`REJECTED`) and require a fresh `verify` run.
 2. **Semantic & Anti-Slop Audit:** Inspect the real `git diff` and `lawFiles` to catch what regexes and exit codes cannot:
@@ -119,7 +119,7 @@ For multi-module tasks spanning multiple waves, `/proofstack` plugs directly int
 
 ## Protocol v1 & Multi-Engine Compatibility
 
-The JSON manifests, CLI flags, exit codes (`0` pass, `1` gate fail, `2` config error), and `workspaceFingerprint` algorithm are standardized in [references/protocol-v1.md](references/protocol-v1.md). Any compliant engine (Node.js 18+ default, TypeScript, or Rust) can replace `node .claude/skills/proofstack/scripts/gate.mjs` drop-in.
+The JSON manifests, CLI flags, exit codes (`0` pass, `1` gate fail, `2` config error), and `workspaceFingerprint` algorithm are standardized in [references/protocol-v1.md](references/protocol-v1.md). Any compliant engine (Node.js 18+ default, TypeScript, or Rust) can replace `node skills/proofstack/scripts/gate.mjs` drop-in.
 
 ---
 

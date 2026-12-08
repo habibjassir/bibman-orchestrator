@@ -44,6 +44,12 @@
       "lowTier": "haiku",
       "readOnly": "sonnet"
     },
+    "antigravity": {
+      "description": "Antigravity subagent tiers (inherit high, flash low, flash_lite read-only)",
+      "highTier": "inherit",
+      "lowTier": "flash",
+      "readOnly": "flash_lite"
+    },
     "tiered-strict": {
       "description": "Explicit strict tiers with dedicated high-reasoning model",
       "highTier": "opus",

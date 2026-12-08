@@ -1,0 +1,12 @@
+{
+  "name": "bibman-orchestrator",
+  "description": "Formal-first wave orchestration (/orchestrator) and deterministic LAWS/PROOF verification gates (/proofstack) with zero external dependencies.",
+  "version": "0.2.0",
+  "author": {
+    "name": "habibjassir",
+    "url": "https://github.com/habibjassir"
+  },
+  "homepage": "https://github.com/habibjassir/bibman-orchestrator",
+  "repository": "https://github.com/habibjassir/bibman-orchestrator",
+  "license": "MIT"
+}

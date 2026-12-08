@@ -26,7 +26,7 @@ Coordinate complex software engineering tasks by delegating focused exploration,
 | Reviewer | `reviewer` | `general-purpose` (read-only prompt) | Audit diffs against plan, contracts, edge cases, security, and scope | Read-only + read-only git |
 | Verifier | `verifier` | `general-purpose` (no edits prompt) | Execute build, typecheck, lint, and tests against acceptance criteria | Read-only + Bash checks |
 
-If `.claude/agents/` is not installed in the target workspace, map each role to the fallback built-in `Agent` subagent type and apply the fallback rules in [references/coordination-patterns.md](references/coordination-patterns.md).
+If custom `agents/` definitions are not installed in the target workspace, map each role to the fallback built-in `Agent` subagent type and apply the fallback rules in [references/coordination-patterns.md](references/coordination-patterns.md).
 
 ---
 
@@ -78,7 +78,7 @@ Execute one wave at a time in dependency order:
 ## Optional Composition: Law-Guided Waves (`/proofstack`)
 
 When delegating wave implementation to lower-quota models or enforcing immutable pre-wave invariants, compose `/orchestrator` with `/proofstack`:
-- **Phase 2 (Freeze Contracts as `LAWS`):** Have `lawgiver` author immutable `lawFiles` (frozen contracts, property/regression tests) and run `node .claude/skills/proofstack/scripts/gate.mjs init-laws --from-spec <spec.json>` per Work Unit before Wave 1 begins.
+- **Phase 2 (Freeze Contracts as `LAWS`):** Have `lawgiver` author immutable `lawFiles` (frozen contracts, property/regression tests) and run `node skills/proofstack/scripts/gate.mjs init-laws --from-spec <spec.json>` per Work Unit before Wave 1 begins.
 - **Phase 3 (Law-Bounded Waves):** Run `worker-lite` subagents inside each wave's disjoint `Owned Files`, requiring `gate.mjs verify --laws <lawsPath>` (`ALL_LAWS_HOLD`, max 3 attempts) before unlocking the next wave.
 - **Phase 4 (Receipt + Formal Audit):** Include `formal-auditor` (`gate.mjs check-receipt`) alongside `verifier` and `reviewer` to confirm cryptographic receipt freshness and check for vacuous proofs.
 
