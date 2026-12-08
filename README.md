@@ -1,22 +1,34 @@
-<p align="center">
-  <a>
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg" />
-      <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.svg" />
-      <img alt="Bibman Orchestrator — Multi-Agent Skills Pack" src="assets/banner-light.svg" width="100%" />
-    </picture>
-  </a>
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="assets/logo-light.png" />
+  <img src="assets/logo-light.png" alt="Bibman Orchestrator octopus logo" width="128" height="128" />
+</picture>
+
+<br />
+
+<img src="assets/BibmanOrchestratorBanner.jpg" alt="Bibman Orchestrator" width="680" />
+
+<h4>Formal-first orchestration and zero-token verification gates.</h4>
+
+<p>
+  Combine dependency-ordered parallel waves (<code>/orchestrator</code>) with immutable <code>LAWS</code>/<code>PROOF</code> specifications and local deterministic verification (<code>/proofstack</code>).
 </p>
 
-<p align="center">
-  <img src="assets/badges/skills.svg" alt="Skills: Orchestrator + Proofstack" />
-  <img src="assets/badges/subagents.svg" alt="7 Specialized Subagents" />
-  <img src="assets/badges/verification.svg" alt="Deterministic Gate v1" />
-  <img src="assets/badges/safety.svg" alt="Immutable LAWS and Approval Gate" />
-  <a href="LICENSE"><img src="assets/badges/license.svg" alt="MIT License" /></a>
-</p>
+[![CI](https://img.shields.io/github/actions/workflow/status/habibjassir/bibman-orchestrator/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI&color=009CFD)](https://github.com/habibjassir/bibman-orchestrator/actions/workflows/ci.yml)
+[![GitHub release](https://img.shields.io/github/v/release/habibjassir/bibman-orchestrator?style=flat&logo=github&logoColor=white&label=release&color=009CFD)](https://github.com/habibjassir/bibman-orchestrator/releases/latest)
+[![GitHub downloads](https://img.shields.io/github/downloads/habibjassir/bibman-orchestrator/total?style=flat&logo=github&logoColor=white&label=downloads&color=009CFD)](https://github.com/habibjassir/bibman-orchestrator/releases)
+[![GitHub stars](https://img.shields.io/github/stars/habibjassir/bibman-orchestrator?style=flat&logo=github&logoColor=white&color=009CFD)](https://github.com/habibjassir/bibman-orchestrator/stargazers)
+[![Engines: Node · TS · Rust](https://img.shields.io/badge/engines-Node%20%C2%B7%20TS%20%C2%B7%20Rust-4214BD?style=flat&logo=rust&logoColor=white)](#gate-engine--conformance-tests)
+[![Provenance: Sigstore SLSA](https://img.shields.io/badge/provenance-Sigstore%20SLSA-4214BD?style=flat&logo=sigstore&logoColor=white)](docs/signing-and-verification.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-161616?style=flat)](LICENSE)
 
-A drop-in multi-agent orchestration and formal-first verification skills pack. It combines **`/orchestrator`** (dependency-ordered parallel waves, strict file ownership, approval gates, and independent review) with **`/proofstack`** (harness-agnostic `LAWS`/`PROOF` separation, low-inference work packets for lower-quota models, and a zero-token deterministic gate engine).
+<br />
+
+[**Quick Start**](#installation) &nbsp;&bull;&nbsp; [Included Skills](#included-skills) &nbsp;&bull;&nbsp; [Releases](https://github.com/habibjassir/bibman-orchestrator/releases) &nbsp;&bull;&nbsp; [Verification](docs/signing-and-verification.md) &nbsp;&bull;&nbsp; [Architecture](docs/architecture.md) &nbsp;&bull;&nbsp; [Code Signing](docs/code-signing-policy.md)
+
+</div>
 
 ---
 
@@ -103,14 +115,10 @@ adapters/
 └── install.test.mjs             # Unit & CLI integration tests
 
 assets/
-├── banner-dark.svg
-├── banner-light.svg
-└── badges/
-    ├── skills.svg
-    ├── subagents.svg
-    ├── verification.svg
-    ├── safety.svg
-    └── license.svg
+├── BibmanOrchestratorBanner.jpg # Web-optimized README banner
+├── Mr.Orchestrator-Bibman.png   # High-resolution octopus emblem source
+├── logo-dark.png                # Soft-medallion octopus emblem for dark mode
+└── logo-light.png               # Trimmed transparent octopus emblem for light mode
 
 engines/
 ├── conformance/
