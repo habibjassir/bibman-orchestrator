@@ -19,5 +19,7 @@ Planned capabilities and engine implementations for the skills pack.
 
 ## Planned
 
-1. **Release Packaging (`v0.1.0`):**
-   - Consolidated flight testing and promotion from `develop` to `main` with tagged Rust release binaries.
+1. **Open-Source Provenance & Signing (`v0.1.x`):**
+   - **GitHub Artifact Attestations (`Sigstore` / `SLSA`):** Free cryptographic build-provenance attestations for Linux, Windows, and macOS release artifacts.
+   - **Windows Authenticode (`SignPath Foundation`):** Free open-source EV code signing via GitHub Actions.
+   - **macOS Package Distribution (`Homebrew`):** Tap/formula distribution alongside `cargo install` for friction-free CLI installation.
