@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Zero-dependency Rust CLI gate engine (`engines/rust/`):** Standalone `proofstack-gate` crate using only the Rust standard library (built-in SHA-256, RFC 8259 JSON, regex engine, Protocol v1 shields, and unit + end-to-end CLI tests).
+- **GitHub Actions CI & release workflows (`.github/workflows/`):** Added `ci.yml` (conformance checks on PRs and `main` with path-filtered Rust jobs) and `rust-release.yml` (cross-platform binary builds on `v*` tags or manual dispatch), plus `engines/rust/target/` in `.gitignore`.
 - **Native TypeScript gate engine (`engines/ts/`):** Zero-dependency Protocol v1 implementation (`gate.ts`) using strictly erasable syntax for Node.js 22.6+, Bun, and Deno, paired with unit and cross-engine parity tests (`gate.test.ts`) and `tsconfig.json`.
 - **Self-hosted README badges (`assets/badges/`):** Local SVG badges for skills, subagents, verification, safety, and license.
 - **Proofstack skill (`.claude/skills/proofstack/`):** Formal-first delegation workflow separating immutable specifications (`LAWS`) from bounded implementation (`PROOF`) and read-only auditing.
