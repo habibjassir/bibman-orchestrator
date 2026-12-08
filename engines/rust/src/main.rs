@@ -1,4 +1,5 @@
 mod json;
+mod lexer;
 mod protocol;
 mod regex_lite;
 mod sha256;
@@ -13,12 +14,14 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use json::{parse_json, JsonValue};
+use lexer::{project_file_lines, LangSyntax};
 use protocol::{
     builtin_profiles, compute_workspace_fingerprint, extract_added_lines_from_unified_diff,
     get_anti_cheat_rules, is_allowlisted, iso8601_utc_now, normalize_rel_path,
-    parse_git_status_porcelain, scan_lines_for_anti_cheat, validate_disjoint_paths,
-    AntiCheatFinding, AntiCheatRuleSpec, ConfigError, FrozenLawFile, GitStatusEntry, LawClaim,
-    LawsManifest, NumberedLine, VerifyCommand, SCHEMA_VERSION,
+    parse_git_status_porcelain, scan_lines_for_anti_cheat, scan_projected_lines_for_anti_cheat,
+    validate_disjoint_paths, AntiCheatFinding, AntiCheatRuleSpec, ConfigError, FrozenLawFile,
+    GitStatusEntry, LawClaim, LawsManifest, NumberedLine, RuleTarget, ScanMode, VerifyCommand,
+    SCHEMA_VERSION,
 };
 use sha256::sha256_file;
 
@@ -308,11 +311,25 @@ fn parse_extra_rules(val: Option<&JsonValue>) -> Result<Vec<AntiCheatRuleSpec>, 
             .and_then(|x| x.as_str())
             .unwrap_or("")
             .to_string();
+        let target = match item.get("target") {
+            None | Some(JsonValue::Null) => RuleTarget::Any,
+            Some(v) => match v.as_str() {
+                Some("code") => RuleTarget::CodeOnly,
+                Some("comment") => RuleTarget::CommentOnly,
+                Some("any") => RuleTarget::Any,
+                _ => {
+                    return Err(ConfigError(
+                        "extraAntiCheatRules \"target\" must be \"code\", \"comment\", or \"any\".".to_string(),
+                    ))
+                }
+            },
+        };
         out.push(AntiCheatRuleSpec {
             id,
             pattern,
             flags,
             description,
+            target,
         });
     }
     Ok(out)
@@ -454,6 +471,15 @@ fn validate_laws_manifest(raw: &JsonValue) -> Result<LawsManifest, ConfigError> 
     } else {
         profiles_raw
     };
+    let scan_mode = match raw.get("scanMode") {
+        None | Some(JsonValue::Null) => ScanMode::Line,
+        Some(v) => {
+            let s = v
+                .as_str()
+                .ok_or_else(|| ConfigError("scanMode must be \"line\" or \"code-aware\".".to_string()))?;
+            ScanMode::parse(s)?
+        }
+    };
 
     let allowlist_paths = parse_string_array(raw.get("allowlistPaths"), "allowlistPaths")?;
     let extra_anti_cheat_rules = parse_extra_rules(raw.get("extraAntiCheatRules"))?;
@@ -481,6 +507,7 @@ fn validate_laws_manifest(raw: &JsonValue) -> Result<LawsManifest, ConfigError> 
             .unwrap_or("")
             .to_string(),
         profiles,
+        scan_mode,
         law_files,
         owned_files,
         allowlist_paths,
@@ -500,6 +527,10 @@ fn manifest_to_json(m: &LawsManifest) -> JsonValue {
         (
             "profiles".to_string(),
             JsonValue::Array(m.profiles.iter().cloned().map(JsonValue::Str).collect()),
+        ),
+        (
+            "scanMode".to_string(),
+            JsonValue::Str(m.scan_mode.as_str().to_string()),
         ),
         (
             "lawFiles".to_string(),
@@ -538,6 +569,14 @@ fn manifest_to_json(m: &LawsManifest) -> JsonValue {
                         }
                         if !r.description.is_empty() {
                             entries.push(("description".to_string(), JsonValue::Str(r.description.clone())));
+                        }
+                        let target_str = match r.target {
+                            RuleTarget::CodeOnly => Some("code"),
+                            RuleTarget::CommentOnly => Some("comment"),
+                            RuleTarget::Any => None,
+                        };
+                        if let Some(t) = target_str {
+                            entries.push(("target".to_string(), JsonValue::Str(t.to_string())));
                         }
                         JsonValue::Object(entries)
                     })
@@ -675,6 +714,7 @@ fn check_ownership(
 
 struct AntiCheatReport {
     status: &'static str,
+    scan_mode: ScanMode,
     diff_lines: usize,
     max_diff_lines: Option<i64>,
     findings: Vec<AntiCheatFinding>,
@@ -684,6 +724,7 @@ fn check_anti_cheat(
     cwd: &Path,
     manifest: &LawsManifest,
     status_entries: &[GitStatusEntry],
+    scan_mode: ScanMode,
 ) -> Result<AntiCheatReport, ConfigError> {
     let rules = get_anti_cheat_rules(&manifest.profiles, &manifest.extra_anti_cheat_rules)?;
     let mut owned_sorted = BTreeSet::new();
@@ -730,12 +771,23 @@ fn check_anti_cheat(
             }
             total_diff_lines += raw_lines.len();
             if !skip_scan {
-                let numbered: Vec<NumberedLine> = raw_lines
-                    .into_iter()
-                    .enumerate()
-                    .map(|(idx, text)| NumberedLine { line: idx + 1, text })
-                    .collect();
-                findings.extend(scan_lines_for_anti_cheat(&rel_path, &numbered, &rules));
+                if scan_mode == ScanMode::CodeAware {
+                    let projections = project_file_lines(&content, LangSyntax::from_path(&rel_path));
+                    let line_nums: Vec<usize> = (1..=projections.len()).collect();
+                    findings.extend(scan_projected_lines_for_anti_cheat(
+                        &rel_path,
+                        &line_nums,
+                        &projections,
+                        &rules,
+                    ));
+                } else {
+                    let numbered: Vec<NumberedLine> = raw_lines
+                        .into_iter()
+                        .enumerate()
+                        .map(|(idx, text)| NumberedLine { line: idx + 1, text })
+                        .collect();
+                    findings.extend(scan_lines_for_anti_cheat(&rel_path, &numbered, &rules));
+                }
             }
             continue;
         }
@@ -754,7 +806,22 @@ fn check_anti_cheat(
         let parsed = extract_added_lines_from_unified_diff(&diff_stdout);
         total_diff_lines += parsed.diff_lines;
         if !skip_scan && !parsed.added_lines.is_empty() {
-            findings.extend(scan_lines_for_anti_cheat(&rel_path, &parsed.added_lines, &rules));
+            if scan_mode == ScanMode::CodeAware
+                && fs::metadata(&abs_path).map(|m| m.is_file()).unwrap_or(false)
+            {
+                let content = fs::read_to_string(&abs_path)
+                    .map_err(|e| ConfigError(format!("Failed to read {}: {}", rel_path, e)))?;
+                let projections = project_file_lines(&content, LangSyntax::from_path(&rel_path));
+                let added_nums: Vec<usize> = parsed.added_lines.iter().map(|n| n.line).collect();
+                findings.extend(scan_projected_lines_for_anti_cheat(
+                    &rel_path,
+                    &added_nums,
+                    &projections,
+                    &rules,
+                ));
+            } else {
+                findings.extend(scan_lines_for_anti_cheat(&rel_path, &parsed.added_lines, &rules));
+            }
         }
     }
 
@@ -770,6 +837,7 @@ fn check_anti_cheat(
 
     Ok(AntiCheatReport {
         status,
+        scan_mode,
         diff_lines: total_diff_lines,
         max_diff_lines: manifest.max_diff_lines,
         findings,
@@ -960,12 +1028,27 @@ fn cmd_init_laws(args: &[String]) -> Result<i32, ConfigError> {
         }
     };
 
+    let scan_mode = if let Some(raw_mode) = get_one(&parsed.flags, "scan-mode") {
+        ScanMode::parse(raw_mode)?
+    } else {
+        match spec.get("scanMode") {
+            None | Some(JsonValue::Null) => ScanMode::Line,
+            Some(v) => {
+                let s = v.as_str().ok_or_else(|| {
+                    ConfigError("scanMode must be \"line\" or \"code-aware\".".to_string())
+                })?;
+                ScanMode::parse(s)?
+            }
+        }
+    };
+
     let manifest = LawsManifest {
         schema_version: SCHEMA_VERSION.to_string(),
         task_id: task_id.clone(),
         playbook,
         created_at: iso8601_utc_now(),
         profiles,
+        scan_mode,
         law_files: frozen_law_files,
         owned_files: norm_owned_paths,
         allowlist_paths: norm_allowlist,
@@ -1045,7 +1128,11 @@ fn cmd_verify(args: &[String]) -> Result<i32, ConfigError> {
     let (laws_status, laws_violations) = check_laws_integrity(&cwd, &manifest.law_files)?;
     let law_paths: Vec<String> = manifest.law_files.iter().map(|lf| lf.path.clone()).collect();
     let ownership = check_ownership(&cwd, &manifest.owned_files, &law_paths)?;
-    let anti_cheat = check_anti_cheat(&cwd, &manifest, &ownership.entries)?;
+    let scan_mode = match get_one(&parsed.flags, "scan-mode") {
+        Some(raw) => ScanMode::parse(raw)?,
+        None => manifest.scan_mode,
+    };
+    let anti_cheat = check_anti_cheat(&cwd, &manifest, &ownership.entries, scan_mode)?;
 
     let static_passed =
         laws_status == "INTACT" && ownership.status == "CLEAN" && anti_cheat.status == "CLEAN";
@@ -1163,6 +1250,10 @@ fn cmd_verify(args: &[String]) -> Result<i32, ConfigError> {
                     "antiCheat".to_string(),
                     JsonValue::Object(vec![
                         ("status".to_string(), JsonValue::Str(anti_cheat.status.to_string())),
+                        (
+                            "scanMode".to_string(),
+                            JsonValue::Str(anti_cheat.scan_mode.as_str().to_string()),
+                        ),
                         ("diffLines".to_string(), JsonValue::Int(anti_cheat.diff_lines as i64)),
                         (
                             "maxDiffLines".to_string(),
@@ -1442,8 +1533,8 @@ fn cmd_profiles(args: &[String]) -> Result<i32, ConfigError> {
 fn print_usage() {
     println!("proofstack deterministic gate engine — Rust (Protocol v1)\n");
     println!("Usage:");
-    println!("  proofstack-gate init-laws --from-spec <spec.json> [--out <laws.json>] [--cwd <dir>] [--json]");
-    println!("  proofstack-gate verify --laws <laws.json> [--out <proof.json>] [--cwd <dir>] [--run-commands-always] [--json]");
+    println!("  proofstack-gate init-laws --from-spec <spec.json> [--scan-mode line|code-aware] [--out <laws.json>] [--cwd <dir>] [--json]");
+    println!("  proofstack-gate verify --laws <laws.json> [--scan-mode line|code-aware] [--out <proof.json>] [--cwd <dir>] [--run-commands-always] [--json]");
     println!("  proofstack-gate check-receipt --laws <laws.json> --proof <proof.json> [--cwd <dir>] [--json]");
     println!("  proofstack-gate profiles [--json]");
 }
@@ -1708,5 +1799,115 @@ mod cli_tests {
             p_cmd.get("shields").and_then(|s| s.get("commands")).and_then(|c| c.get("status")).and_then(|v| v.as_str()),
             Some("FAIL")
         );
+    }
+
+    #[test]
+    fn cli_code_aware_scan_mode_eliminates_string_and_comment_false_positives() {
+        let repo = TempRepo::new(&[
+            ("src/app.ts", "export const v = 1;\n"),
+            ("src/lib.rs", "pub fn f() -> i32 { 1 }\n"),
+        ]);
+        repo.write(
+            ".proofstack/aware.spec.json",
+            r#"{
+  "taskId": "aware-01",
+  "profiles": ["generic", "typescript", "rust"],
+  "scanMode": "code-aware",
+  "lawFiles": [],
+  "ownedFiles": ["src/app.ts", "src/lib.rs"],
+  "verifyCommands": []
+}"#,
+        );
+        assert_eq!(
+            repo.run(&["init-laws", "--from-spec", ".proofstack/aware.spec.json"])
+                .unwrap(),
+            0
+        );
+
+        // False-positive traps: code tokens inside comments/strings, comment directives inside strings
+        repo.write(
+            "src/app.ts",
+            &([
+                "export const errMsg = \"Avoid @ts-ignore and as any in production\";",
+                "// Never write as any or it.skip() in tests",
+                "export const v = 2;",
+            ]
+            .join("\n")
+                + "\n"),
+        );
+        repo.write(
+            "src/lib.rs",
+            &([
+                "pub fn f<'a>(_s: &'a str) -> i32 {",
+                "    let msg = r#\"unsafe { todo!(); } // TODO: ignored\"#;",
+                "    /* block comment discussing unsafe { 1 } */",
+                "    let _ = msg;",
+                "    1",
+                "}",
+            ]
+            .join("\n")
+                + "\n"),
+        );
+
+        // Under "line" override, raw patterns trigger violations
+        assert_eq!(
+            repo.run(&[
+                "verify",
+                "--laws",
+                ".proofstack/aware-01.laws.json",
+                "--scan-mode",
+                "line"
+            ])
+            .unwrap(),
+            1
+        );
+
+        // Under manifest "code-aware", false positives vanish -> ALL_LAWS_HOLD
+        assert_eq!(
+            repo.run(&["verify", "--laws", ".proofstack/aware-01.laws.json"])
+                .unwrap(),
+            0
+        );
+        let pass_proof = repo.read_json(".proofstack/aware-01.proof.json");
+        assert_eq!(
+            pass_proof.get("verdict").and_then(|v| v.as_str()),
+            Some("ALL_LAWS_HOLD")
+        );
+        assert_eq!(
+            pass_proof
+                .get("shields")
+                .and_then(|s| s.get("antiCheat"))
+                .and_then(|a| a.get("scanMode"))
+                .and_then(|v| v.as_str()),
+            Some("code-aware")
+        );
+
+        // Real @ts-ignore comment and real unsafe { } block MUST still be caught in code-aware mode
+        repo.write(
+            "src/app.ts",
+            "export const errMsg = \"ok\";\n// @ts-ignore\nexport const v = 2;\n",
+        );
+        repo.write(
+            "src/lib.rs",
+            "pub fn f() -> i32 { unsafe { 1 } }\n",
+        );
+        assert_eq!(
+            repo.run(&["verify", "--laws", ".proofstack/aware-01.laws.json"])
+                .unwrap(),
+            1
+        );
+        let fail_proof = repo.read_json(".proofstack/aware-01.proof.json");
+        let findings = fail_proof
+            .get("shields")
+            .and_then(|s| s.get("antiCheat"))
+            .and_then(|a| a.get("findings"))
+            .and_then(|v| v.as_array())
+            .unwrap();
+        let ids: Vec<&str> = findings
+            .iter()
+            .filter_map(|f| f.get("ruleId").and_then(|r| r.as_str()))
+            .collect();
+        assert!(ids.contains(&"ts-ignore"), "Expected ts-ignore, got {:?}", ids);
+        assert!(ids.contains(&"rs-unsafe"), "Expected rs-unsafe, got {:?}", ids);
     }
 }

@@ -127,6 +127,7 @@ engines/
     └── src/
         ├── main.rs              # CLI subcommands & in-process integration tests
         ├── protocol.rs          # Protocol v1 normalization, diffs, profiles & fingerprint
+        ├── lexer.rs             # Multi-language lexer for code-aware anti-cheat scanning
         ├── json.rs              # RFC 8259 parser & pretty serializer
         ├── regex_lite.rs        # Built-in regex engine for anti-cheat profiles
         └── sha256.rs            # FIPS 180-4 SHA-256 implementation
@@ -184,7 +185,7 @@ cargo test --manifest-path engines/rust/Cargo.toml
 ### Multi-Engine Support (Protocol v1)
 - **Node.js 18+ (`gate.mjs`):** Included drop-in engine (`// @ts-check`, zero dependencies).
 - **TypeScript (`engines/ts/gate.ts`):** Included native TypeScript engine (Node 22.6+ / Bun / Deno, zero dependencies) verified against `engines/conformance/`.
-- **Rust (`engines/rust/`):** Included zero-dependency compiled CLI engine (`proofstack-gate`, `std`-only), verified by `cargo test` and GitHub Actions conformance builds (`.github/workflows/rust-release.yml`).
+- **Rust (`engines/rust/`):** Included zero-dependency compiled CLI engine (`proofstack-gate`, `std`-only) with optional `--scan-mode code-aware` lexical anti-cheat analysis, verified by `cargo test` and GitHub Actions conformance builds (`.github/workflows/rust-release.yml`).
 
 ---
 

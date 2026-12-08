@@ -50,7 +50,7 @@ Every Protocol v1 gate engine evaluates four sequential shields during `verify`:
 
 1. **`lawsIntegrity` (`INTACT` | `TAMPERED`):** Compares raw-byte SHA-256 hashes of every declared `lawFile` against the frozen `.laws.json` manifest.
 2. **`ownership` (`CLEAN` | `VIOLATION`):** Runs `git status --porcelain -uall` (excluding `.proofstack/**`), verifying that every modified, renamed, or untracked file belongs exclusively to `ownedFiles` and never overlaps `lawFiles`.
-3. **`antiCheat` (`CLEAN` | `VIOLATION`):** Scans added lines in tracked unified diffs (`git diff HEAD --unified=0`) and full contents of newly created untracked `ownedFiles` against built-in language profiles (`generic`, `typescript`, `javascript`, `python`, `rust`, `go`, `java`) plus optional custom rules and `maxDiffLines` budgets.
+3. **`antiCheat` (`CLEAN` | `VIOLATION`):** Scans added lines in tracked unified diffs (`git diff HEAD --unified=0`) and full contents of newly created untracked `ownedFiles` against built-in language profiles (`generic`, `typescript`, `javascript`, `python`, `rust`, `go`, `java`) plus optional custom rules and `maxDiffLines` budgets. Supports `"line"` scanning across all engines and optional `"code-aware"` lexical projection in the Rust engine to exclude string literals and comments from false positives.
 4. **`commands` (`PASS` | `FAIL` | `SKIPPED`):** Runs configured typecheck, lint, test, and build commands when Shields 1–3 pass (unless `--run-commands-always` is passed), recording exit codes, timings, and output tails.
 
 ### Receipt Freshness (`workspaceFingerprint`)
@@ -69,7 +69,7 @@ Protocol v1 ([protocol-v1.md](../.claude/skills/proofstack/references/protocol-v
 
 - **Default Drop-In Engine:** `.claude/skills/proofstack/scripts/gate.mjs` targets **Node.js 18+** with zero external dependencies and JSDoc type checking (`// @ts-check`).
 - **Native TypeScript Engine:** `engines/ts/gate.ts` provides a zero-dependency TypeScript implementation using strictly erasable syntax (Node.js 22.6+, Bun, Deno), backed by cross-engine parity tests (`engines/ts/gate.test.ts`).
-- **Compiled Rust CLI Engine:** `engines/rust/` implements `proofstack-gate` with empty `[dependencies]` (`std`-only SHA-256, JSON, and regex modules), validated via `cargo test` and CI conformance runs.
+- **Compiled Rust CLI Engine:** `engines/rust/` implements `proofstack-gate` with empty `[dependencies]` (`std`-only SHA-256, JSON, regex, and multi-language lexer modules), validated via `cargo test` and CI conformance runs.
 - **Conformance Verification:** `engines/conformance/run-conformance.mjs` runs black-box CLI tests against any engine configured via `PROOFSTACK_ENGINE_CMD`, ensuring identical exit codes, JSON schemas, anti-cheat detection, and `workspaceFingerprint` hashes across Node.js, TypeScript, and Rust engines.
 
 ---

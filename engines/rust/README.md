@@ -4,8 +4,9 @@ Zero-dependency compiled **Rust** implementation of **Protocol v1** ([protocol-v
 
 ## Design
 
-- **Empty `[dependencies]`:** Built-in FIPS 180-4 SHA-256, RFC 8259 JSON parser/serializer, pure-Rust regex engine, and UTC ISO-8601 clock without external crates.
+- **Empty `[dependencies]`:** Built-in FIPS 180-4 SHA-256, RFC 8259 JSON parser/serializer, pure-Rust regex engine, multi-language lexer (`lexer.rs`), and UTC ISO-8601 clock without external crates.
 - **Drop-in Protocol v1 parity:** Implements `init-laws`, `verify`, `check-receipt`, and `profiles` with identical exit codes (`0`, `1`, `2`), JSON schemas, anti-cheat rules, and `workspaceFingerprint`.
+- **Code-aware anti-cheat scanning (`--scan-mode code-aware`):** Projects source files into code and comment channels (TypeScript/JS/Java, Rust, Go, Python) so code rules ignore comments/strings and comment-directive rules ignore string literals.
 
 ## Build & Test
 

@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Code-aware anti-cheat scanning (`engines/rust/src/lexer.rs`):** Added multi-language lexical projection (`--scan-mode code-aware` / `"scanMode": "code-aware"`) in the Rust gate engine covering TypeScript/JS/Java, Rust, Go, and Python so code rules ignore comments/strings and comment-directive rules ignore string literals.
 - **Multi-provider presets & portable installer (`adapters/`):** Added `presets.json` (`default`, `tiered-strict`, `openai`, `local-oss`, `open-weights`, `abstract`), zero-dependency `install.mjs` targeting `.claude/`, `.agents/skills/` (with `.agents/roles.json`), or dual layouts with selectable gate engines (`node`, `ts`, `rust`), plus unit and CLI tests (`install.test.mjs`).
 - **Zero-dependency Rust CLI gate engine (`engines/rust/`):** Standalone `proofstack-gate` crate using only the Rust standard library (built-in SHA-256, RFC 8259 JSON, regex engine, Protocol v1 shields, and unit + end-to-end CLI tests).
 - **GitHub Actions CI & release workflows (`.github/workflows/`):** Added `ci.yml` (conformance checks on PRs and `main` with path-filtered Rust jobs) and `rust-release.yml` (cross-platform binary builds on `v*` tags or manual dispatch), plus `engines/rust/target/` in `.gitignore`.
