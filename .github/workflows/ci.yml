@@ -31,6 +31,9 @@ jobs:
           PROOFSTACK_ENGINE_CMD: node engines/ts/gate.ts
         run: node --test engines/conformance/run-conformance.mjs
 
+      - name: Run multi-provider installer tests
+        run: node --test adapters/install.test.mjs
+
   detect-rust-changes:
     name: Detect Rust Engine Changes
     runs-on: ubuntu-latest

@@ -96,6 +96,12 @@ Both skills compose cleanly: `/orchestrator` can activate **Law-Guided Waves** s
     ├── ci.yml                   # PR & main conformance checks (path-filtered Rust job)
     └── rust-release.yml         # Cross-platform binary builds on tags / manual dispatch
 
+adapters/
+├── README.md                    # Portable packaging & preset usage
+├── presets.json                 # Multi-provider tier presets (default, openai, local-oss, etc.)
+├── install.mjs                  # Zero-dependency installer (.claude/, .agents/skills/, dual)
+└── install.test.mjs             # Unit & CLI integration tests
+
 assets/
 ├── banner-dark.svg
 ├── banner-light.svg
@@ -148,7 +154,16 @@ cp -r .claude/skills/proofstack ~/.claude/skills/
 cp .claude/agents/*.md ~/.claude/agents/
 ```
 
-For other Open Agent Skills runners, see [.claude/skills/proofstack/references/harness-adapters.md](.claude/skills/proofstack/references/harness-adapters.md).
+### Portable Multi-Provider Installer (`.claude/`, `.agents/skills/`, or Dual)
+
+Package skills, `.gitignore` rules, model-tier presets (`default`, `tiered-strict`, `openai`, `local-oss`, `open-weights`, `abstract`), and gate engine selection (`node`, `ts`, `rust`) using [adapters/install.mjs](adapters/install.mjs):
+
+```bash
+node adapters/install.mjs list-presets --json
+node adapters/install.mjs install --dest /path/to/your-project --target dual --preset openai --engine ts
+```
+
+See [adapters/README.md](adapters/README.md) and [.claude/skills/proofstack/references/harness-adapters.md](.claude/skills/proofstack/references/harness-adapters.md) for all flags and `.agents/roles.json` output.
 
 ---
 
@@ -162,6 +177,7 @@ Run the shared Protocol v1 conformance suite, TypeScript parity tests, and Rust 
 node --test engines/conformance/run-conformance.mjs
 node --test engines/ts/gate.test.ts
 PROOFSTACK_ENGINE_CMD="node engines/ts/gate.ts" node --test engines/conformance/run-conformance.mjs
+node --test adapters/install.test.mjs
 cargo test --manifest-path engines/rust/Cargo.toml
 ```
 

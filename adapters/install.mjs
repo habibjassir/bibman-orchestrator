@@ -1,0 +1,494 @@
+#!/usr/bin/env node
+// @ts-check
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+/**
+ * @typedef {'highTier' | 'lowTier' | 'readOnly'} TierName
+ * @typedef {{ highTier: string, lowTier: string, readOnly: string }} TierModels
+ * @typedef {{ skill: 'orchestrator' | 'proofstack', tier: TierName, access: string }} RoleSpec
+ * @typedef {{ description: string, highTier: string, lowTier: string, readOnly: string }} PresetSpec
+ * @typedef {{
+ *   schemaVersion: string,
+ *   roles: Record<string, RoleSpec>,
+ *   presets: Record<string, PresetSpec>
+ * }} PresetsCatalog
+ */
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '..');
+const DEFAULT_PRESETS_PATH = path.join(__dirname, 'presets.json');
+
+const VALID_TARGETS = new Set(['claude', 'open-skills', 'dual']);
+const VALID_SKILLS = new Set(['all', 'proofstack', 'orchestrator']);
+const VALID_ENGINES = new Set(['node', 'ts', 'rust']);
+
+class ConfigError extends Error {
+  /** @param {string} message */
+  constructor(message) {
+    super(message);
+    this.name = 'ConfigError';
+  }
+}
+
+/**
+ * Load and validate presets catalog JSON.
+ * @param {string} [presetsPath]
+ * @returns {PresetsCatalog}
+ */
+export function loadPresets(presetsPath = DEFAULT_PRESETS_PATH) {
+  if (!fs.existsSync(presetsPath)) {
+    throw new ConfigError(`Presets file not found: ${presetsPath}`);
+  }
+  /** @type {any} */
+  let raw;
+  try {
+    raw = JSON.parse(fs.readFileSync(presetsPath, 'utf8'));
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new ConfigError(`Invalid JSON in presets file: ${msg}`);
+  }
+  if (!raw || raw.schemaVersion !== '1.0' || !raw.presets || !raw.roles) {
+    throw new ConfigError('Presets file must have schemaVersion "1.0", "roles", and "presets".');
+  }
+  return raw;
+}
+
+/**
+ * Resolve model tiers from a named preset plus optional per-tier overrides.
+ * @param {PresetsCatalog} catalog
+ * @param {string} presetName
+ * @param {Partial<TierModels>} [overrides]
+ * @returns {TierModels}
+ */
+export function resolveModelTiers(catalog, presetName, overrides = {}) {
+  const base = catalog.presets[presetName];
+  if (!base) {
+    const available = Object.keys(catalog.presets).join(', ');
+    throw new ConfigError(`Unknown preset "${presetName}". Available: ${available}`);
+  }
+  const highTier = overrides.highTier && overrides.highTier.trim() ? overrides.highTier.trim() : base.highTier;
+  const lowTier = overrides.lowTier && overrides.lowTier.trim() ? overrides.lowTier.trim() : base.lowTier;
+  const readOnly = overrides.readOnly && overrides.readOnly.trim() ? overrides.readOnly.trim() : base.readOnly;
+  return { highTier, lowTier, readOnly };
+}
+
+/**
+ * Rewrite only the `model:` field inside YAML frontmatter of an agent markdown file.
+ * @param {string} markdownContent
+ * @param {string} newModel
+ * @returns {string}
+ */
+export function rewriteAgentFrontmatterModel(markdownContent, newModel) {
+  if (!newModel || !newModel.trim()) {
+    throw new ConfigError('Replacement model identifier cannot be empty.');
+  }
+  const eol = markdownContent.includes('\r\n') ? '\r\n' : '\n';
+  const lines = markdownContent.split(/\r?\n/);
+  if (lines[0] !== '---') {
+    throw new ConfigError('Agent file does not start with YAML frontmatter (---).');
+  }
+
+  let endIdx = -1;
+  for (let i = 1; i < lines.length; i++) {
+    if (lines[i] === '---') {
+      endIdx = i;
+      break;
+    }
+  }
+  if (endIdx === -1) {
+    throw new ConfigError('Agent file has unclosed YAML frontmatter.');
+  }
+
+  let replaced = false;
+  for (let i = 1; i < endIdx; i++) {
+    if (/^model:\s*/.test(lines[i])) {
+      lines[i] = `model: ${newModel.trim()}`;
+      replaced = true;
+      break;
+    }
+  }
+  if (!replaced) {
+    throw new ConfigError('Agent frontmatter is missing a "model:" field.');
+  }
+  return lines.join(eol);
+}
+
+/**
+ * Idempotently ensure a line entry (such as `.proofstack/`) is present in `.gitignore` text.
+ * @param {string} existingContent
+ * @param {string} [entry]
+ * @returns {{ content: string, changed: boolean }}
+ */
+export function ensureGitignoreEntry(existingContent, entry = '.proofstack/') {
+  const normalizedTarget = entry.trim().replace(/\/+$/, '');
+  const lines = existingContent ? existingContent.split(/\r?\n/) : [];
+  for (const line of lines) {
+    const clean = line.trim().replace(/\/+$/, '');
+    if (clean === normalizedTarget) {
+      return { content: existingContent, changed: false };
+    }
+  }
+  const eol = existingContent.includes('\r\n') ? '\r\n' : '\n';
+  let prefix = existingContent;
+  if (prefix.length > 0 && !prefix.endsWith('\n') && !prefix.endsWith('\r')) {
+    prefix += eol;
+  }
+  return {
+    content: prefix + entry + eol,
+    changed: true
+  };
+}
+
+/**
+ * Build portable `.agents/roles.json` manifest for Open Agent Skills runners.
+ * @param {{
+ *   catalog: PresetsCatalog,
+ *   skills: string[],
+ *   engine: string,
+ *   preset: string,
+ *   tiers: TierModels,
+ *   gateCommand: string | null
+ * }} opts
+ * @returns {object}
+ */
+export function buildRolesManifest(opts) {
+  const skillSet = new Set(opts.skills);
+  /** @type {Record<string, object>} */
+  const roles = {};
+
+  for (const [roleName, spec] of Object.entries(opts.catalog.roles)) {
+    if (!skillSet.has(spec.skill)) continue;
+    roles[roleName] = {
+      skill: spec.skill,
+      tier: spec.tier,
+      model: opts.tiers[spec.tier],
+      access: spec.access,
+      skillEntry: `.agents/skills/${spec.skill}/SKILL.md`
+    };
+  }
+
+  return {
+    schemaVersion: '1.0',
+    preset: opts.preset,
+    tiers: opts.tiers,
+    skills: opts.skills,
+    gateEngine: {
+      type: opts.engine,
+      command: opts.gateCommand
+    },
+    roles
+  };
+}
+
+/**
+ * Parse CLI arguments supporting `--key val`, `--key=val`, and boolean switches.
+ * @param {string[]} args
+ * @param {Set<string>} booleanFlags
+ * @returns {Record<string, string>}
+ */
+function parseArgs(args, booleanFlags) {
+  /** @type {Record<string, string>} */
+  const flags = {};
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i];
+    if (!token.startsWith('--')) {
+      throw new ConfigError(`Unexpected positional argument "${token}".`);
+    }
+    const eqIdx = token.indexOf('=');
+    if (eqIdx !== -1) {
+      flags[token.slice(2, eqIdx)] = token.slice(eqIdx + 1);
+      continue;
+    }
+    const key = token.slice(2);
+    if (booleanFlags.has(key)) {
+      flags[key] = 'true';
+      continue;
+    }
+    const next = args[i + 1];
+    if (next === undefined || next.startsWith('--')) {
+      throw new ConfigError(`Missing value for flag --${key}`);
+    }
+    flags[key] = next;
+    i++;
+  }
+  return flags;
+}
+
+/**
+ * @param {string} srcDir
+ * @param {string} dstDir
+ * @param {boolean} dryRun
+ * @param {string[]} plannedFiles
+ */
+function copyDirTree(srcDir, dstDir, dryRun, plannedFiles) {
+  if (!fs.existsSync(srcDir)) {
+    throw new ConfigError(`Source skill directory missing: ${srcDir}`);
+  }
+  collectFilesRelative(srcDir, dstDir, plannedFiles);
+  if (!dryRun) {
+    fs.mkdirSync(path.dirname(dstDir), { recursive: true });
+    fs.cpSync(srcDir, dstDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * @param {string} srcDir
+ * @param {string} dstDir
+ * @param {string[]} out
+ */
+function collectFilesRelative(srcDir, dstDir, out) {
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const s = path.join(srcDir, entry.name);
+    const d = path.join(dstDir, entry.name);
+    if (entry.isDirectory()) {
+      collectFilesRelative(s, d, out);
+    } else {
+      out.push(d);
+    }
+  }
+}
+
+/**
+ * @param {string} engine
+ * @param {string} skillRootRel
+ * @returns {string}
+ */
+function resolveGateCommand(engine, skillRootRel) {
+  if (engine === 'node') return `node ${skillRootRel}/proofstack/scripts/gate.mjs`;
+  if (engine === 'ts') return `node ${skillRootRel}/proofstack/scripts/gate.ts`;
+  return 'proofstack-gate';
+}
+
+/**
+ * @param {string[]} args
+ * @returns {number}
+ */
+function cmdListPresets(args) {
+  const flags = parseArgs(args, new Set(['json']));
+  const catalog = loadPresets();
+  if (flags.json === 'true') {
+    process.stdout.write(JSON.stringify(catalog, null, 2) + '\n');
+  } else {
+    for (const [name, p] of Object.entries(catalog.presets)) {
+      process.stdout.write(
+        `${name}: high=${p.highTier}, low=${p.lowTier}, readOnly=${p.readOnly} — ${p.description}\n`
+      );
+    }
+  }
+  return 0;
+}
+
+/**
+ * @param {string[]} args
+ * @returns {number}
+ */
+function cmdInstall(args) {
+  const flags = parseArgs(args, new Set(['json', 'dry-run', 'no-gitignore']));
+  const destRaw = flags.dest;
+  if (!destRaw || !destRaw.trim()) {
+    throw new ConfigError('install requires --dest <path>.');
+  }
+  const dest = path.resolve(destRaw);
+  const target = flags.target || 'claude';
+  const skillsOpt = flags.skills || 'all';
+  const preset = flags.preset || 'default';
+  const engine = flags.engine || 'node';
+  const dryRun = flags['dry-run'] === 'true';
+  const updateGitignore = flags['no-gitignore'] !== 'true';
+  const jsonOut = flags.json === 'true';
+
+  if (!VALID_TARGETS.has(target)) {
+    throw new ConfigError(`Invalid --target "${target}". Expected: claude, open-skills, dual.`);
+  }
+  if (!VALID_SKILLS.has(skillsOpt)) {
+    throw new ConfigError(`Invalid --skills "${skillsOpt}". Expected: all, proofstack, orchestrator.`);
+  }
+  if (!VALID_ENGINES.has(engine)) {
+    throw new ConfigError(`Invalid --engine "${engine}". Expected: node, ts, rust.`);
+  }
+
+  const catalog = loadPresets();
+  const tiers = resolveModelTiers(catalog, preset, {
+    highTier: flags['high-model'],
+    lowTier: flags['low-model'],
+    readOnly: flags['readonly-model']
+  });
+
+  const selectedSkills = skillsOpt === 'all' ? ['orchestrator', 'proofstack'] : [skillsOpt];
+  const selectedSkillSet = new Set(selectedSkills);
+  /** @type {string[]} */
+  const writtenAbsPaths = [];
+
+  const installClaude = target === 'claude' || target === 'dual';
+  const installOpenSkills = target === 'open-skills' || target === 'dual';
+
+  if (installClaude) {
+    for (const skillName of selectedSkills) {
+      const srcSkill = path.join(REPO_ROOT, '.claude', 'skills', skillName);
+      const dstSkill = path.join(dest, '.claude', 'skills', skillName);
+      copyDirTree(srcSkill, dstSkill, dryRun, writtenAbsPaths);
+
+      if (skillName === 'proofstack' && engine === 'ts') {
+        const srcTs = path.join(REPO_ROOT, 'engines', 'ts', 'gate.ts');
+        const dstTs = path.join(dstSkill, 'scripts', 'gate.ts');
+        writtenAbsPaths.push(dstTs);
+        if (!dryRun) {
+          fs.mkdirSync(path.dirname(dstTs), { recursive: true });
+          fs.copyFileSync(srcTs, dstTs);
+        }
+      }
+    }
+
+    for (const [roleName, spec] of Object.entries(catalog.roles)) {
+      if (!selectedSkillSet.has(spec.skill)) continue;
+      const srcAgent = path.join(REPO_ROOT, '.claude', 'agents', `${roleName}.md`);
+      const dstAgent = path.join(dest, '.claude', 'agents', `${roleName}.md`);
+      const rawAgent = fs.readFileSync(srcAgent, 'utf8');
+      const rewritten = rewriteAgentFrontmatterModel(rawAgent, tiers[spec.tier]);
+      writtenAbsPaths.push(dstAgent);
+      if (!dryRun) {
+        fs.mkdirSync(path.dirname(dstAgent), { recursive: true });
+        fs.writeFileSync(dstAgent, rewritten, 'utf8');
+      }
+    }
+  }
+
+  if (installOpenSkills) {
+    for (const skillName of selectedSkills) {
+      const srcSkill = path.join(REPO_ROOT, '.claude', 'skills', skillName);
+      const dstSkill = path.join(dest, '.agents', 'skills', skillName);
+      copyDirTree(srcSkill, dstSkill, dryRun, writtenAbsPaths);
+
+      if (skillName === 'proofstack' && engine === 'ts') {
+        const srcTs = path.join(REPO_ROOT, 'engines', 'ts', 'gate.ts');
+        const dstTs = path.join(dstSkill, 'scripts', 'gate.ts');
+        writtenAbsPaths.push(dstTs);
+        if (!dryRun) {
+          fs.mkdirSync(path.dirname(dstTs), { recursive: true });
+          fs.copyFileSync(srcTs, dstTs);
+        }
+      }
+    }
+
+    const gateCmd = selectedSkillSet.has('proofstack')
+      ? resolveGateCommand(engine, '.agents/skills')
+      : null;
+    const rolesManifest = buildRolesManifest({
+      catalog,
+      skills: selectedSkills,
+      engine,
+      preset,
+      tiers,
+      gateCommand: gateCmd
+    });
+    const rolesPath = path.join(dest, '.agents', 'roles.json');
+    writtenAbsPaths.push(rolesPath);
+    if (!dryRun) {
+      fs.mkdirSync(path.dirname(rolesPath), { recursive: true });
+      fs.writeFileSync(rolesPath, JSON.stringify(rolesManifest, null, 2) + '\n', 'utf8');
+    }
+  }
+
+  let gitignoreUpdated = false;
+  if (updateGitignore && selectedSkillSet.has('proofstack')) {
+    const gitignorePath = path.join(dest, '.gitignore');
+    const current = fs.existsSync(gitignorePath) ? fs.readFileSync(gitignorePath, 'utf8') : '';
+    const next = ensureGitignoreEntry(current, '.proofstack/');
+    gitignoreUpdated = next.changed;
+    if (next.changed) {
+      writtenAbsPaths.push(gitignorePath);
+      if (!dryRun) {
+        fs.mkdirSync(dest, { recursive: true });
+        fs.writeFileSync(gitignorePath, next.content, 'utf8');
+      }
+    }
+  }
+
+  const relFiles = Array.from(
+    new Set(writtenAbsPaths.map((p) => path.relative(dest, p).replace(/\\/g, '/')))
+  ).sort();
+
+  const result = {
+    schemaVersion: '1.0',
+    status: dryRun ? 'DRY_RUN' : 'INSTALLED',
+    dest,
+    target,
+    skills: selectedSkills,
+    preset,
+    tiers,
+    engine,
+    gitignoreUpdated,
+    filesCount: relFiles.length,
+    files: relFiles
+  };
+
+  if (jsonOut) {
+    process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+  } else {
+    process.stdout.write(
+      `[proofstack-installer] ${result.status} target=${target} preset=${preset} engine=${engine} files=${relFiles.length} dest=${dest}\n`
+    );
+  }
+  return 0;
+}
+
+function printUsage() {
+  process.stdout.write(
+    [
+      'Proofstack & Orchestrator Portable Multi-Provider Installer',
+      '',
+      'Usage:',
+      '  install.mjs list-presets [--json]',
+      '  install.mjs install --dest <dir> [--target claude|open-skills|dual] [--skills all|proofstack|orchestrator]',
+      '                      [--preset <name>] [--high-model <id>] [--low-model <id>] [--readonly-model <id>]',
+      '                      [--engine node|ts|rust] [--no-gitignore] [--dry-run] [--json]',
+      ''
+    ].join('\n')
+  );
+}
+
+/**
+ * @param {string[]} argv
+ * @returns {number}
+ */
+export function main(argv) {
+  const [subcommand, ...rest] = argv;
+  try {
+    if (!subcommand || subcommand === '--help' || subcommand === '-h') {
+      printUsage();
+      return subcommand ? 0 : 2;
+    }
+    if (subcommand === 'list-presets') return cmdListPresets(rest);
+    if (subcommand === 'install') return cmdInstall(rest);
+    throw new ConfigError(`Unknown subcommand "${subcommand}". Run with --help for usage.`);
+  } catch (err) {
+    if (err instanceof ConfigError) {
+      process.stderr.write(`[proofstack-installer] CONFIG_ERROR: ${err.message}\n`);
+      return 2;
+    }
+    const msg = err instanceof Error ? err.stack || err.message : String(err);
+    process.stderr.write(`[proofstack-installer] INTERNAL_ERROR: ${msg}\n`);
+    return 2;
+  }
+}
+
+/**
+ * @returns {boolean}
+ */
+function isExecutedDirectly() {
+  if (!process.argv[1]) return false;
+  try {
+    const entryHref = pathToFileURL(fs.realpathSync(process.argv[1])).href;
+    return entryHref === import.meta.url;
+  } catch {
+    return pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+  }
+}
+
+if (isExecutedDirectly()) {
+  process.exitCode = main(process.argv.slice(2));
+}

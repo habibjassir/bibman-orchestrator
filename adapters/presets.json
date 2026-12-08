@@ -1,0 +1,78 @@
+{
+  "schemaVersion": "1.0",
+  "roles": {
+    "explorer": {
+      "skill": "orchestrator",
+      "tier": "readOnly",
+      "access": "read-only"
+    },
+    "implementer": {
+      "skill": "orchestrator",
+      "tier": "highTier",
+      "access": "owned-write"
+    },
+    "reviewer": {
+      "skill": "orchestrator",
+      "tier": "highTier",
+      "access": "read-only"
+    },
+    "verifier": {
+      "skill": "orchestrator",
+      "tier": "readOnly",
+      "access": "read-only-exec"
+    },
+    "lawgiver": {
+      "skill": "proofstack",
+      "tier": "highTier",
+      "access": "law-write"
+    },
+    "worker-lite": {
+      "skill": "proofstack",
+      "tier": "lowTier",
+      "access": "owned-write"
+    },
+    "formal-auditor": {
+      "skill": "proofstack",
+      "tier": "highTier",
+      "access": "read-only"
+    }
+  },
+  "presets": {
+    "default": {
+      "description": "Repository default asymmetric tiers (inherit high, haiku low, sonnet read-only)",
+      "highTier": "inherit",
+      "lowTier": "haiku",
+      "readOnly": "sonnet"
+    },
+    "tiered-strict": {
+      "description": "Explicit strict tiers with dedicated high-reasoning model",
+      "highTier": "opus",
+      "lowTier": "haiku",
+      "readOnly": "sonnet"
+    },
+    "openai": {
+      "description": "OpenAI GPT-4.1 flagship and mini model tiers",
+      "highTier": "gpt-4.1",
+      "lowTier": "gpt-4.1-mini",
+      "readOnly": "gpt-4.1-mini"
+    },
+    "local-oss": {
+      "description": "Local open-weights coding models (Ollama / vLLM naming)",
+      "highTier": "qwen2.5-coder:32b",
+      "lowTier": "qwen2.5-coder:7b",
+      "readOnly": "qwen2.5-coder:14b"
+    },
+    "open-weights": {
+      "description": "Reasoning + coding open-weights split",
+      "highTier": "deepseek-r1:32b",
+      "lowTier": "deepseek-coder-v2:16b",
+      "readOnly": "qwen2.5-coder:14b"
+    },
+    "abstract": {
+      "description": "Provider-agnostic abstract tier placeholders",
+      "highTier": "high-tier",
+      "lowTier": "low-tier",
+      "readOnly": "read-only"
+    }
+  }
+}

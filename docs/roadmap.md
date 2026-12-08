@@ -12,11 +12,14 @@ Planned capabilities and engine implementations for the skills pack.
 - **Native TypeScript Gate Engine (`engines/ts/`):** Zero-dependency TypeScript implementation of Protocol v1 targeting Node 22.6+, Bun, and Deno, verified against `engines/conformance/` and cross-engine parity tests.
 - **Compiled Rust CLI Gate Engine (`engines/rust/`):** Zero-dependency `proofstack-gate` binary (`std`-only) validated via `cargo test` and GitHub Actions CI/release workflows.
 - **Shared Conformance Suite (`engines/conformance/`):** Black-box Protocol v1 test suite for cross-engine parity.
+- **Multi-Provider Presets & Portable Installer (`adapters/`):** Zero-dependency packaging CLI supporting `.claude/`, `.agents/skills/` (`.agents/roles.json`), and dual layouts across model-tier presets and selectable gate engines.
 - **Subagent Adapters (`.claude/agents/`):** Specialized definitions for `explorer`, `implementer`, `reviewer`, `verifier`, `lawgiver`, `worker-lite`, and `formal-auditor`.
 
 ---
 
 ## Planned
 
-1. **Additional Runner & Model-Tier Adapters:**
-   - Dedicated installation presets and `.agents/skills/` packaging helpers for multi-provider environments.
+1. **AST-Aware Anti-Cheat Analysis:**
+   - Optional structural scanning mode in the Rust engine to ignore comments/string literals when evaluating anti-cheat rules.
+2. **Release Packaging (`v0.1.0`):**
+   - Consolidated flight testing and promotion from `develop` to `main` with tagged Rust release binaries.
