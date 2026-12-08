@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **SignPath Foundation policies:** Added [docs/code-signing-policy.md](docs/code-signing-policy.md) and [docs/privacy-policy.md](docs/privacy-policy.md), with links and SignPath Foundation attribution in `README.md` and `docs/signing-and-verification.md`.
 - **Sigstore build provenance & `SHA256SUMS.txt`:** Added `actions/attest-build-provenance@v2` across Linux, Windows, and macOS release builds plus consolidated `SHA256SUMS.txt` in `.github/workflows/rust-release.yml`.
 - **Windows SignPath Foundation signing hook:** Added optional `signpath/github-action-submit-signing-request@v3` integration in `rust-release.yml` gated on repository secrets/variables, running before checksum and attestation generation.
 - **Homebrew packaging (`packaging/homebrew/`):** Added source-build formula (`proofstack-gate.rb`), deterministic renderer (`render-formula.mjs`), and tests (`render-formula.test.mjs`) wired into CI.
