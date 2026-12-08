@@ -3,52 +3,57 @@
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg" />
       <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.svg" />
-      <img alt="Bibman Orchestrator — Claude Code Multi-Agent Skill" src="assets/banner-light.svg" width="100%" />
+      <img alt="Bibman Orchestrator — Multi-Agent Skills Pack" src="assets/banner-light.svg" width="100%" />
     </picture>
   </a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Claude_Code-Skill-B8924A?style=for-the-badge&labelColor=1A2538" alt="Claude Code Skill" />
-  <img src="https://img.shields.io/badge/Subagents-4_Specialized-5E6D61?style=for-the-badge&labelColor=1A2538" alt="4 Specialized Subagents" />
-  <img src="https://img.shields.io/badge/Workflow-4--Phase_Waves-B57852?style=for-the-badge&labelColor=1A2538" alt="4-Phase Waves Workflow" />
-  <img src="https://img.shields.io/badge/Safety-Plan_Approval_Gate-3B5B8A?style=for-the-badge&labelColor=1A2538" alt="Plan Approval Gate" />
+  <img src="https://img.shields.io/badge/Skills-Orchestrator_%2B_Proofstack-B8924A?style=for-the-badge&labelColor=1A2538" alt="Skills: Orchestrator + Proofstack" />
+  <img src="https://img.shields.io/badge/Subagents-7_Specialized-5E6D61?style=for-the-badge&labelColor=1A2538" alt="7 Specialized Subagents" />
+  <img src="https://img.shields.io/badge/Verification-Deterministic_Gate_v1-B57852?style=for-the-badge&labelColor=1A2538" alt="Deterministic Gate v1" />
+  <img src="https://img.shields.io/badge/Safety-Immutable_LAWS_%2B_Approval_Gate-3B5B8A?style=for-the-badge&labelColor=1A2538" alt="Immutable LAWS and Approval Gate" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2E6F5E?style=for-the-badge&labelColor=1A2538" alt="MIT License" /></a>
 </p>
 
-A drop-in multi-agent orchestration skill and subagent pack for **Claude Code**. It turns complex, multi-file engineering tasks into a structured, dependency-ordered workflow with strict file ownership, a mandatory plan approval gate, optional Git worktree isolation, and independent verification and code review.
+A drop-in multi-agent orchestration and formal-first verification skills pack. It combines **`/orchestrator`** (dependency-ordered parallel waves, strict file ownership, approval gates, and independent review) with **`/proofstack`** (harness-agnostic `LAWS`/`PROOF` separation, low-inference work packets for lower-quota models, and a zero-token deterministic gate engine).
 
 ---
 
-## Workflow Architecture
+## Included Skills
+
+### 1. `/orchestrator` — Wave-Based Parallel Execution
+Turns complex, multi-file engineering tasks into dependency-ordered waves with disjoint `Owned Files`, optional Git worktree isolation, a mandatory Phase 2 approval gate, and independent `verifier` + `reviewer` checks.
 
 ```text
-User Request
-   │
-   ▼
-[Phase 1: Explore (Read-Only)]
-   ├── Parallel `explorer` subagents map orthogonal slices
-   └── Synthesize Context Brief + clarify ambiguities
-   │
-   ▼
-[Phase 2: Plan & Approval Gate]
-   ├── Freeze Interface Contracts across modules
-   ├── Partition Work Units into dependency-ordered Waves
-   │   (disjoint Owned Files per wave; shared vs `isolation: "worktree"`)
-   └── STOP → Present Plan & wait for explicit User Approval
-   │
-   ▼
-[Phase 3: Wave Execution & Integration]
-   ├── Launch Wave N `implementer` agents in parallel
-   ├── Reconcile worktrees (if used) & wire shared integration hotspots
-   └── Run wave-boundary smoke check → unlock Wave N+1
-   │
-   ▼
-[Phase 4: Independent Verify & Review]
-   ├── `verifier` runs build / typecheck / lint / tests (read-only)
-   ├── `reviewer` audits git diff against contracts & rubric (read-only)
-   └── Remediate Critical/High blockers (max 2 cycles) → Final Report
+Request ─▶ [Phase 1: Parallel Explore] ─▶ [Phase 2: Contracts & Waves + Approval Gate]
+        ─▶ [Phase 3: Wave Execution]   ─▶ [Phase 4: Independent Verify & Review]
 ```
+
+### 2. `/proofstack` — Immutable `LAWS`, Deterministic Gate & Formal Audit
+Inspired by **Bend 2** (`LAWS`/`PROOF` immutability and low-inference specs) and **`pstack`** (task playbooks, anti-slop hygiene, and evidence-backed *"Prove It Works"* gates), `/proofstack` lets a High-Tier role lock specifications before delegating implementation to Low-Tier workers:
+
+```text
+[High-Tier: lawgiver]
+   ├── Selects Playbook (`feature`, `bugfix`, `refactor`, `arena`)
+   ├── Writes immutable `lawFiles` & freezes SHA-256 manifest (`gate.mjs init-laws`)
+   └── Drafts Low-Inference Work Packet (disjoint `ownedFiles`)
+          │
+          ▼
+[Low-Tier: worker-lite] (max 3 closed-loop cycles)
+   └── Edits ONLY `ownedFiles` ─▶ [0-Token Gate: `gate.mjs verify`]
+                                    ├── Shield 1: `lawsIntegrity` (SHA-256 unchanged)
+                                    ├── Shield 2: `ownership` (`git status` strictly in `ownedFiles`)
+                                    ├── Shield 3: `antiCheat` (no `@ts-ignore`, `as any`, `unsafe`, `.skip`, `TODO`, over-budget diff)
+                                    └── Shield 4: `commands` (typecheck, lint, tests) ─▶ `.proof.json`
+          │
+          ▼
+[High-Tier Read-Only: formal-auditor]
+   ├── Runs `gate.mjs check-receipt` (cryptographic `workspaceFingerprint` freshness)
+   └── Audits diff & laws for vacuous proofs, over-mocking, security, and slop ─▶ SEALED / REJECTED
+```
+
+Both skills compose cleanly: `/orchestrator` can activate **Law-Guided Waves** so `lawgiver` freezes wave contracts, `worker-lite` executes bounded waves under the deterministic gate, and `formal-auditor` verifies receipts in Phase 4.
 
 ---
 
@@ -57,69 +62,103 @@ User Request
 ```text
 .claude/
 ├── agents/
-│   ├── explorer.md        # Read-only codebase investigator (sonnet)
-│   ├── implementer.md     # Scoped Work Unit implementer (inherit)
-│   ├── reviewer.md        # Read-only diff & contract auditor (inherit)
-│   └── verifier.md        # Read-only check & test runner (sonnet)
+│   ├── explorer.md              # Read-only codebase investigator
+│   ├── implementer.md           # Scoped Work Unit implementer
+│   ├── reviewer.md              # Read-only diff & contract auditor
+│   ├── verifier.md              # Read-only check & test runner
+│   ├── lawgiver.md              # High-Tier formal spec & Low-Inference Work Packet author
+│   ├── worker-lite.md           # Low-Tier bounded worker under deterministic gate
+│   └── formal-auditor.md        # High-Tier read-only receipt & anti-slop auditor
 └── skills/
-    └── orchestrator/
-        ├── SKILL.md       # Main orchestration workflow & rules
-        └── references/
-            ├── coordination-patterns.md   # Sizing, ownership, worktrees, fallbacks
-            ├── delegation-templates.md    # Self-contained briefs & output schemas
-            └── verification-checklist.md  # Phase gates & severity rubric
+    ├── orchestrator/
+    │   ├── SKILL.md
+    │   └── references/
+    │       ├── coordination-patterns.md
+    │       ├── delegation-templates.md
+    │       └── verification-checklist.md
+    └── proofstack/
+        ├── SKILL.md             # Harness-agnostic workflow (High-Tier / Low-Tier / Read-Only)
+        ├── playbooks/
+        │   ├── feature.md
+        │   ├── bugfix.md
+        │   ├── refactor.md
+        │   └── arena.md
+        ├── references/
+        │   ├── protocol-v1.md           # CLI, JSON schemas, fingerprint & exit codes
+        │   ├── bend-laws-guide.md       # Writing non-vacuous LAWS across languages
+        │   ├── work-packet-templates.md # Verbatim specs, packets & reports
+        │   └── harness-adapters.md      # Mapping tiers across runners & single-thread fallback
+        └── scripts/
+            └── gate.mjs         # Default Node.js 18+ gate engine (0 external deps)
+
+engines/
+└── conformance/
+    ├── README.md
+    └── run-conformance.mjs      # Shared Protocol v1 black-box test suite
 ```
 
 ---
 
 ## Installation
 
-### Option A: Project-Level (Recommended for Teams)
+### Project-Level (Recommended for Teams)
 
-Copy the `.claude/` directory into the root of your target repository:
+Copy `.claude/` into the root of your target repository and ensure `.proofstack/` is ignored in `.gitignore`:
 
 ```bash
 cp -r .claude /path/to/your-project/
+echo ".proofstack/" >> /path/to/your-project/.gitignore
 ```
 
-Commit `.claude/` to version control so every collaborator gets the `/orchestrator` skill and subagent definitions automatically.
-
-### Option B: Global User-Level (All Projects)
-
-Copy the skill and agents into your user `~/.claude/` directory:
+### Global Installation
 
 ```bash
 mkdir -p ~/.claude/skills ~/.claude/agents
 cp -r .claude/skills/orchestrator ~/.claude/skills/
+cp -r .claude/skills/proofstack ~/.claude/skills/
 cp .claude/agents/*.md ~/.claude/agents/
 ```
 
-> **Note:** Even if you only install `.claude/skills/orchestrator/` without `.claude/agents/`, the skill includes fallback mappings to Claude Code's built-in `Explore` and `general-purpose` subagents.
+For other Open Agent Skills runners, see [.claude/skills/proofstack/references/harness-adapters.md](.claude/skills/proofstack/references/harness-adapters.md).
+
+---
+
+## Gate Engine & Conformance Tests
+
+The default gate engine (`.claude/skills/proofstack/scripts/gate.mjs`) requires **Node.js 18+** and **zero npm dependencies**. Built-in anti-cheat profiles cover `generic`, `typescript`, `javascript`, `python`, `rust`, `go`, and `java`.
+
+Run the shared Protocol v1 conformance suite:
+
+```bash
+node --test engines/conformance/run-conformance.mjs
+```
+
+### Multi-Engine Roadmap (Protocol v1)
+- **Node.js 18+ (`gate.mjs`):** Included drop-in engine (`// @ts-check`, zero dependencies).
+- **TypeScript (`engines/ts/`):** Planned native TypeScript engine (Node 22.6+ / Bun / Deno) verified against `engines/conformance/`.
+- **Rust (`engines/rust/`):** Planned compiled CLI engine (`proofstack-gate`) verified against `engines/conformance/` and distributed via GitHub Actions.
+
+---
+
+## Documentation
+
+- Technical architecture & deterministic shields: [docs/architecture.md](docs/architecture.md)
+- Roadmap: [docs/roadmap.md](docs/roadmap.md)
+- Changelog: [CHANGELOG.md](CHANGELOG.md)
 
 ---
 
 ## Usage
 
-Invoke the skill explicitly with `/orchestrator`:
+Invoke either skill explicitly or compose them on complex changes:
 
 ```text
-/orchestrator Add multi-tenant rate limiting across API middleware, Redis store, config schema, and integration tests
+/proofstack bugfix Fix race condition in token refresh without changing public types
 ```
 
-Or describe a multi-module task naturally; Claude Code matches the `orchestrator` skill description automatically when a task benefits from parallel exploration, wave decomposition, and independent verification.
-
-During **Phase 2**, the orchestrator stops and presents the **Orchestration Plan** (frozen contracts, wave breakdown, file ownership table, and verification commands). Reply with approval or adjustments to begin **Wave 1**.
-
----
-
-## Customization
-
-All agent definitions live in `.claude/agents/` and can be tuned per project:
-
-- **Models (`model`):** `explorer` and `verifier` default to `sonnet` for fast, economical read-only execution; `implementer` and `reviewer` use `inherit` to match your active session model. Adjust either field to `opus`, `sonnet`, or `haiku`.
-- **Default Worktree Isolation:** To force every `implementer` into an isolated Git worktree by default instead of deciding per wave, add `isolation: worktree` to the frontmatter of `.claude/agents/implementer.md`.
-- **Turn Budgets (`maxTurns`):** Increase `maxTurns` (currently `20` for read-only agents and `35` for `implementer`) for exceptionally large monorepos or heavy test suites.
-- **Project Commands:** Add repo-specific build, lint, and test commands directly to your project `CLAUDE.md` so Phase 1 explorers and Phase 4 verifiers pick them up immediately.
+```text
+/orchestrator Implement multi-tenant rate limiting using Proofstack Law-Guided Waves
+```
 
 ---
 

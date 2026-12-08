@@ -75,6 +75,15 @@ Execute one wave at a time in dependency order:
 
 ---
 
+## Optional Composition: Law-Guided Waves (`/proofstack`)
+
+When delegating wave implementation to lower-quota models or enforcing immutable pre-wave invariants, compose `/orchestrator` with `/proofstack`:
+- **Phase 2 (Freeze Contracts as `LAWS`):** Have `lawgiver` author immutable `lawFiles` (frozen contracts, property/regression tests) and run `node .claude/skills/proofstack/scripts/gate.mjs init-laws --from-spec <spec.json>` per Work Unit before Wave 1 begins.
+- **Phase 3 (Law-Bounded Waves):** Run `worker-lite` subagents inside each wave's disjoint `Owned Files`, requiring `gate.mjs verify --laws <lawsPath>` (`ALL_LAWS_HOLD`, max 3 attempts) before unlocking the next wave.
+- **Phase 4 (Receipt + Formal Audit):** Include `formal-auditor` (`gate.mjs check-receipt`) alongside `verifier` and `reviewer` to confirm cryptographic receipt freshness and check for vacuous proofs.
+
+---
+
 ## Reference Map
 
 - Prompt briefs, plan format, and report schemas: [references/delegation-templates.md](references/delegation-templates.md)
