@@ -58,53 +58,6 @@ jobs:
           mkdir -p dist
           cp "engines/rust/target/release/${{ matrix.bin_name }}" "dist/proofstack-gate-${{ matrix.target_name }}${{ matrix.ext }}"
 
-      - name: Check SignPath configuration
-        id: signpath-check
-        if: matrix.os == 'windows-latest'
-        env:
-          HAS_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
-          HAS_ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
-          HAS_PROJ: ${{ vars.SIGNPATH_PROJECT_SLUG != '' }}
-        shell: bash
-        run: |
-          if [ "$HAS_TOKEN" = "true" ] && [ "$HAS_ORG" = "true" ] && [ "$HAS_PROJ" = "true" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Upload unsigned Windows binary for SignPath
-        id: upload-unsigned-win
-        if: matrix.os == 'windows-latest' && steps.signpath-check.outputs.enabled == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: unsigned-windows-${{ github.run_id }}
-          path: dist/proofstack-gate-${{ matrix.target_name }}${{ matrix.ext }}
-          retention-days: 1
-
-      - name: Sign Windows binary via SignPath Foundation
-        if: matrix.os == 'windows-latest' && steps.signpath-check.outputs.enabled == 'true'
-        uses: signpath/github-action-submit-signing-request@v3
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
-          github-artifact-id: ${{ steps.upload-unsigned-win.outputs.artifact-id }}
-          wait-for-completion: true
-          output-artifact-directory: signed-win
-
-      - name: Replace staged binary with SignPath-signed executable
-        if: matrix.os == 'windows-latest' && steps.signpath-check.outputs.enabled == 'true'
-        shell: bash
-        run: |
-          SIGNED_EXE=$(find signed-win -type f -name '*.exe' | head -n 1)
-          if [ -z "$SIGNED_EXE" ]; then
-            echo "SignPath output did not contain an .exe artifact" >&2
-            exit 1
-          fi
-          cp -f "$SIGNED_EXE" "dist/proofstack-gate-${{ matrix.target_name }}${{ matrix.ext }}"
-
       - name: Generate SHA-256 checksum
         shell: bash
         run: |

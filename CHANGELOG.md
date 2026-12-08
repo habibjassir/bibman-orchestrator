@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
 ### Added
 - **Contributing guide (`CONTRIBUTING.md`) & extracted guides:** Added [CONTRIBUTING.md](CONTRIBUTING.md) covering branching, Conventional Commits, zero-dependency rules, testing checklist, and bug reporting, alongside standalone guides [docs/workflows.md](docs/workflows.md), [docs/installation.md](docs/installation.md), and [docs/engines-and-testing.md](docs/engines-and-testing.md).
 - **Universal multi-harness layout & manifests:** Moved canonical `skills/` and `agents/` to repository root for `agentskills.io` / `npx skills add` compatibility and added native `plugin.json` (Antigravity) and `.claude-plugin/plugin.json` (Claude Code) manifests.
@@ -13,11 +15,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 - **Streamlined `README.md`:** Focused the landing page on core purpose, `/orchestrator` vs `/proofstack` comparison, Quick Start, usage examples, and a clean guide index linking to `docs/` and `CONTRIBUTING.md`.
-- **Verification & provenance clarity:** Updated `README.md`, `docs/code-signing-policy.md`, `docs/signing-and-verification.md`, and `.github/workflows/rust-release.yml` release notes to reflect real SHA-256 checksums and GitHub Artifact Attestations (Sigstore / SLSA) without premature SignPath attribution.
+- **Verification & provenance clarity:** Updated `README.md`, `docs/code-signing-policy.md`, `docs/signing-and-verification.md`, `docs/architecture.md`, `docs/roadmap.md`, and `.github/workflows/rust-release.yml` release notes to reflect real SHA-256 checksums and GitHub Artifact Attestations (Sigstore / SLSA).
 - **README branding & badges:** Replaced legacy SVG hero banners and badges with trimmed light/dark octopus logo variants (`assets/logo-light.png`, `assets/logo-dark.png`), web-optimized `assets/BibmanOrchestratorBanner.jpg`, and `style=flat` dynamic badges aligned with the banner palette (`#009CFD`, `#4214BD`, `#161616`), removing `assets/banner-*.svg` and `assets/badges/`.
 
 ### Fixed
 - **Release workflow repository context:** Passed `GH_REPO` (`${{ github.repository }}`) and `--repo "$GH_REPO"` explicitly to `gh release view`, `upload`, and `create` in `.github/workflows/rust-release.yml` so `publish-release` succeeds without a `.git` checkout.
+
+### Removed
+- **Unused SignPath CI signing hook:** Removed the unconfigured SignPath signing steps from `.github/workflows/rust-release.yml` and SignPath-specific setup instructions from active documentation (`docs/code-signing-policy.md`, `docs/signing-and-verification.md`, `docs/architecture.md`, `docs/roadmap.md`).
 
 ## [0.1.0] - 2026-12-08
 
