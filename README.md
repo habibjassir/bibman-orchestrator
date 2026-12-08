@@ -200,6 +200,8 @@ cargo test --manifest-path engines/rust/Cargo.toml
 
 - Technical architecture & deterministic shields: [docs/architecture.md](docs/architecture.md)
 - Release signing, attestations & verification: [docs/signing-and-verification.md](docs/signing-and-verification.md)
+- Code signing policy: [docs/code-signing-policy.md](docs/code-signing-policy.md)
+- Privacy policy: [docs/privacy-policy.md](docs/privacy-policy.md)
 - Roadmap: [docs/roadmap.md](docs/roadmap.md)
 - Changelog: [CHANGELOG.md](CHANGELOG.md)
 
@@ -216,6 +218,15 @@ Invoke either skill explicitly or compose them on complex changes:
 ```text
 /orchestrator Implement multi-tenant rate limiting using Proofstack Law-Guided Waves
 ```
+
+---
+
+## Code Signing
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- [Code Signing Policy](docs/code-signing-policy.md)
+- [Privacy Policy](docs/privacy-policy.md)
 
 ---
 

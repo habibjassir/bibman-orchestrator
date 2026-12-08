@@ -78,3 +78,6 @@ node packaging/homebrew/render-formula.mjs \
    - `SIGNPATH_SIGNING_POLICY_SLUG` (optional; defaults to `release-signing`)
 
 When those values are present, `rust-release.yml` signs `proofstack-gate-windows-x86_64.exe` via `signpath/github-action-submit-signing-request@v3` **before** generating `.sha256` checksums and Sigstore build provenance attestations. When omitted, builds continue unsigned with SHA-256 checksums and Sigstore attestations intact.
+
+- Code signing governance and build integrity: [docs/code-signing-policy.md](code-signing-policy.md)
+- Network disclosure and local-only guarantees: [docs/privacy-policy.md](privacy-policy.md)
