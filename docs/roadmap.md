@@ -13,13 +13,14 @@ Planned capabilities and engine implementations for the skills pack.
 - **Compiled Rust CLI Gate Engine (`engines/rust/`):** Zero-dependency `proofstack-gate` binary (`std`-only) with `--scan-mode code-aware` lexical anti-cheat filtering, validated via `cargo test` and GitHub Actions CI/release workflows.
 - **Shared Conformance Suite (`engines/conformance/`):** Black-box Protocol v1 test suite for cross-engine parity.
 - **Multi-Provider Presets & Portable Installer (`adapters/`):** Zero-dependency packaging CLI supporting `.claude/`, `.agents/skills/` (`.agents/roles.json`), and dual layouts across model-tier presets and selectable gate engines.
+- **Release Provenance, SignPath Hook & Homebrew Packaging (`packaging/homebrew/`, `.github/workflows/rust-release.yml`):** Sigstore/SLSA build attestations, consolidated `SHA256SUMS.txt`, gated SignPath Foundation Windows EV signing, and source-build Homebrew formula.
 - **Subagent Adapters (`.claude/agents/`):** Specialized definitions for `explorer`, `implementer`, `reviewer`, `verifier`, `lawgiver`, `worker-lite`, and `formal-auditor`.
 
 ---
 
 ## Planned
 
-1. **Open-Source Provenance & Signing (`v0.1.x`):**
-   - **GitHub Artifact Attestations (`Sigstore` / `SLSA`):** Free cryptographic build-provenance attestations for Linux, Windows, and macOS release artifacts.
-   - **Windows Authenticode (`SignPath Foundation`):** Free open-source EV code signing via GitHub Actions.
-   - **macOS Package Distribution (`Homebrew`):** Tap/formula distribution alongside `cargo install` for friction-free CLI installation.
+1. **SignPath Foundation Enrollment & Homebrew Tap Publishing:**
+   - Complete SignPath Foundation project registration for live Windows EV signing and publish `packaging/homebrew/proofstack-gate.rb` with tagged tarball checksums.
+2. **Code-Aware Lexical Parity in Node.js & TypeScript Engines:**
+   - Port the multi-language lexical projection (`--scan-mode code-aware`) to `gate.mjs` and `engines/ts/gate.ts`.

@@ -131,6 +131,12 @@ engines/
         ├── json.rs              # RFC 8259 parser & pretty serializer
         ├── regex_lite.rs        # Built-in regex engine for anti-cheat profiles
         └── sha256.rs            # FIPS 180-4 SHA-256 implementation
+
+packaging/
+└── homebrew/
+    ├── proofstack-gate.rb       # Homebrew formula building Rust CLI from source
+    ├── render-formula.mjs       # Deterministic formula renderer
+    └── render-formula.test.mjs  # Renderer unit & CLI tests
 ```
 
 ---
@@ -179,6 +185,7 @@ node --test engines/conformance/run-conformance.mjs
 node --test engines/ts/gate.test.ts
 PROOFSTACK_ENGINE_CMD="node engines/ts/gate.ts" node --test engines/conformance/run-conformance.mjs
 node --test adapters/install.test.mjs
+node --test packaging/homebrew/render-formula.test.mjs
 cargo test --manifest-path engines/rust/Cargo.toml
 ```
 
@@ -192,6 +199,7 @@ cargo test --manifest-path engines/rust/Cargo.toml
 ## Documentation
 
 - Technical architecture & deterministic shields: [docs/architecture.md](docs/architecture.md)
+- Release signing, attestations & verification: [docs/signing-and-verification.md](docs/signing-and-verification.md)
 - Roadmap: [docs/roadmap.md](docs/roadmap.md)
 - Changelog: [CHANGELOG.md](CHANGELOG.md)
 
