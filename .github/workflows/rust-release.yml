@@ -135,6 +135,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: proofstack-gate-*
           path: artifacts
           merge-multiple: true
 
@@ -147,9 +148,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ github.ref_name }}
+        shell: bash
         run: |
+          RELEASE_HEADER=$(cat <<'EOF'
+          ### Code Signing & Verification
+
+          Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+          - [Code Signing Policy](https://github.com/habibjassir/bibman-orchestrator/blob/main/docs/code-signing-policy.md)
+          - [Privacy Policy](https://github.com/habibjassir/bibman-orchestrator/blob/main/docs/privacy-policy.md)
+          - [Signing, Checksums & Attestation Verification](https://github.com/habibjassir/bibman-orchestrator/blob/main/docs/signing-and-verification.md)
+
+          Verify downloaded binaries with `SHA256SUMS.txt` and `gh attestation verify <binary> --repo habibjassir/bibman-orchestrator`.
+          EOF
+          )
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" artifacts/* --clobber
           else
-            gh release create "$TAG_NAME" artifacts/* --title "$TAG_NAME" --generate-notes
+            gh release create "$TAG_NAME" artifacts/* --title "$TAG_NAME" --notes "$RELEASE_HEADER" --generate-notes
           fi
