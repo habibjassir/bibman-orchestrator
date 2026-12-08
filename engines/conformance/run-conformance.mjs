@@ -50,7 +50,11 @@ function splitCommand(raw) {
  */
 function runEngine(args, cwd = REPO_ROOT) {
   const baseParts = CUSTOM_ENGINE_CMD
-    ? splitCommand(CUSTOM_ENGINE_CMD)
+    ? splitCommand(CUSTOM_ENGINE_CMD).map((tok, idx) => {
+        if (idx === 0 && !tok.includes('/') && !tok.includes('\\')) return tok;
+        const candidate = path.resolve(REPO_ROOT, tok);
+        return fs.existsSync(candidate) ? candidate : tok;
+      })
     : [process.execPath, DEFAULT_NODE_GATE];
   const [bin, ...prefix] = baseParts;
   const res = spawnSync(bin, [...prefix, ...args], {

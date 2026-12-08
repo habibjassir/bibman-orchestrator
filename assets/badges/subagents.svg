@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210" height="28" role="img" aria-label="Subagents: 7 Specialized">
+  <title>Subagents: 7 Specialized</title>
+  <g shape-rendering="crispEdges">
+    <rect width="92" height="28" fill="#1A2538" />
+    <rect x="92" width="118" height="28" fill="#5E6D61" />
+  </g>
+  <g fill="#FFFFFF" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="10">
+    <text x="46" y="17.5" letter-spacing="1">SUBAGENTS</text>
+    <text x="151" y="17.5" font-weight="bold" letter-spacing="1">7 SPECIALIZED</text>
+  </g>
+</svg>

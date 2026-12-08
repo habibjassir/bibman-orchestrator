@@ -68,7 +68,8 @@ To guarantee that no post-verification edits occurred before auditing, `verify` 
 Protocol v1 ([protocol-v1.md](../.claude/skills/proofstack/references/protocol-v1.md)) decouples the markdown skill workflow from the gate executable:
 
 - **Default Drop-In Engine:** `.claude/skills/proofstack/scripts/gate.mjs` targets **Node.js 18+** with zero external dependencies and JSDoc type checking (`// @ts-check`).
-- **Conformance Verification:** `engines/conformance/run-conformance.mjs` runs black-box CLI tests against any engine configured via `PROOFSTACK_ENGINE_CMD`, ensuring identical exit codes, JSON schemas, anti-cheat detection, and `workspaceFingerprint` hashes across future TypeScript and Rust engines.
+- **Native TypeScript Engine:** `engines/ts/gate.ts` provides a zero-dependency TypeScript implementation using strictly erasable syntax (Node.js 22.6+, Bun, Deno), backed by cross-engine parity tests (`engines/ts/gate.test.ts`).
+- **Conformance Verification:** `engines/conformance/run-conformance.mjs` runs black-box CLI tests against any engine configured via `PROOFSTACK_ENGINE_CMD`, ensuring identical exit codes, JSON schemas, anti-cheat detection, and `workspaceFingerprint` hashes across Node.js, TypeScript, and future Rust engines.
 
 ---
 

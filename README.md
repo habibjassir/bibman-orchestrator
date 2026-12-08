@@ -9,11 +9,11 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Skills-Orchestrator_%2B_Proofstack-B8924A?style=for-the-badge&labelColor=1A2538" alt="Skills: Orchestrator + Proofstack" />
-  <img src="https://img.shields.io/badge/Subagents-7_Specialized-5E6D61?style=for-the-badge&labelColor=1A2538" alt="7 Specialized Subagents" />
-  <img src="https://img.shields.io/badge/Verification-Deterministic_Gate_v1-B57852?style=for-the-badge&labelColor=1A2538" alt="Deterministic Gate v1" />
-  <img src="https://img.shields.io/badge/Safety-Immutable_LAWS_%2B_Approval_Gate-3B5B8A?style=for-the-badge&labelColor=1A2538" alt="Immutable LAWS and Approval Gate" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2E6F5E?style=for-the-badge&labelColor=1A2538" alt="MIT License" /></a>
+  <img src="assets/badges/skills.svg" alt="Skills: Orchestrator + Proofstack" />
+  <img src="assets/badges/subagents.svg" alt="7 Specialized Subagents" />
+  <img src="assets/badges/verification.svg" alt="Deterministic Gate v1" />
+  <img src="assets/badges/safety.svg" alt="Immutable LAWS and Approval Gate" />
+  <a href="LICENSE"><img src="assets/badges/license.svg" alt="MIT License" /></a>
 </p>
 
 A drop-in multi-agent orchestration and formal-first verification skills pack. It combines **`/orchestrator`** (dependency-ordered parallel waves, strict file ownership, approval gates, and independent review) with **`/proofstack`** (harness-agnostic `LAWS`/`PROOF` separation, low-inference work packets for lower-quota models, and a zero-token deterministic gate engine).
@@ -91,10 +91,25 @@ Both skills compose cleanly: `/orchestrator` can activate **Law-Guided Waves** s
         └── scripts/
             └── gate.mjs         # Default Node.js 18+ gate engine (0 external deps)
 
+assets/
+├── banner-dark.svg
+├── banner-light.svg
+└── badges/
+    ├── skills.svg
+    ├── subagents.svg
+    ├── verification.svg
+    ├── safety.svg
+    └── license.svg
+
 engines/
-└── conformance/
+├── conformance/
+│   ├── README.md
+│   └── run-conformance.mjs      # Shared Protocol v1 black-box test suite
+└── ts/
     ├── README.md
-    └── run-conformance.mjs      # Shared Protocol v1 black-box test suite
+    ├── tsconfig.json
+    ├── gate.ts                  # Native TypeScript engine (Node 22.6+ / Bun / Deno)
+    └── gate.test.ts             # Unit & cross-engine parity tests
 ```
 
 ---
@@ -127,15 +142,17 @@ For other Open Agent Skills runners, see [.claude/skills/proofstack/references/h
 
 The default gate engine (`.claude/skills/proofstack/scripts/gate.mjs`) requires **Node.js 18+** and **zero npm dependencies**. Built-in anti-cheat profiles cover `generic`, `typescript`, `javascript`, `python`, `rust`, `go`, and `java`.
 
-Run the shared Protocol v1 conformance suite:
+Run the shared Protocol v1 conformance suite and cross-engine TypeScript parity tests:
 
 ```bash
 node --test engines/conformance/run-conformance.mjs
+node --test engines/ts/gate.test.ts
+PROOFSTACK_ENGINE_CMD="node engines/ts/gate.ts" node --test engines/conformance/run-conformance.mjs
 ```
 
-### Multi-Engine Roadmap (Protocol v1)
+### Multi-Engine Support (Protocol v1)
 - **Node.js 18+ (`gate.mjs`):** Included drop-in engine (`// @ts-check`, zero dependencies).
-- **TypeScript (`engines/ts/`):** Planned native TypeScript engine (Node 22.6+ / Bun / Deno) verified against `engines/conformance/`.
+- **TypeScript (`engines/ts/gate.ts`):** Included native TypeScript engine (Node 22.6+ / Bun / Deno, zero dependencies) verified against `engines/conformance/`.
 - **Rust (`engines/rust/`):** Planned compiled CLI engine (`proofstack-gate`) verified against `engines/conformance/` and distributed via GitHub Actions.
 
 ---
