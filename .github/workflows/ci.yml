@@ -34,6 +34,9 @@ jobs:
       - name: Run multi-provider installer tests
         run: node --test adapters/install.test.mjs
 
+      - name: Run Homebrew formula renderer tests
+        run: node --test packaging/homebrew/render-formula.test.mjs
+
   detect-rust-changes:
     name: Detect Rust Engine Changes
     runs-on: ubuntu-latest
