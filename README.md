@@ -23,6 +23,7 @@
 [![Engines: Node · TS · Rust](https://img.shields.io/badge/engines-Node%20%C2%B7%20TS%20%C2%B7%20Rust-4214BD?style=flat&logo=rust&logoColor=white)](docs/engines-and-testing.md)
 [![Provenance: Sigstore SLSA](https://img.shields.io/badge/provenance-Sigstore%20SLSA-4214BD?style=flat&logo=sigstore&logoColor=white)](docs/signing-and-verification.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-161616?style=flat)](LICENSE)
+[![Idioma: Español](https://img.shields.io/badge/idioma-Espa%C3%B1ol-4214BD?style=flat)](README.es.md)
 
 <br />
 
