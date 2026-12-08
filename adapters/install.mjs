@@ -22,7 +22,7 @@ const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 const DEFAULT_PRESETS_PATH = path.join(__dirname, 'presets.json');
 
-const VALID_TARGETS = new Set(['claude', 'open-skills', 'dual']);
+const VALID_TARGETS = new Set(['claude', 'open-skills', 'dual', 'antigravity']);
 const VALID_SKILLS = new Set(['all', 'proofstack', 'orchestrator']);
 const VALID_ENGINES = new Set(['node', 'ts', 'rust']);
 
@@ -115,6 +115,25 @@ export function rewriteAgentFrontmatterModel(markdownContent, newModel) {
     throw new ConfigError('Agent frontmatter is missing a "model:" field.');
   }
   return lines.join(eol);
+}
+
+/**
+ * Rewrite canonical `skills/proofstack/scripts/gate.mjs` references in markdown files
+ * for a target layout and gate engine command.
+ * @param {string} markdownContent
+ * @param {string} gateCommand
+ * @returns {string}
+ */
+export function rewriteGateCommand(markdownContent, gateCommand) {
+  if (!gateCommand || !gateCommand.trim()) {
+    throw new ConfigError('Replacement gate command cannot be empty.');
+  }
+  const trimmed = gateCommand.trim();
+  const gatePath = trimmed.startsWith('node ') ? trimmed.slice(5).trim() : trimmed;
+  return markdownContent.replace(
+    /node skills\/proofstack\/scripts\/gate\.mjs|skills\/proofstack\/scripts\/gate\.mjs/g,
+    (match) => (match.startsWith('node ') ? trimmed : gatePath)
+  );
 }
 
 /**
@@ -283,6 +302,76 @@ function cmdListPresets(args) {
 }
 
 /**
+ * Install selected skills into a target skills root and rewrite gate paths.
+ * @param {{
+ *   selectedSkills: string[],
+ *   dstSkillsRoot: string,
+ *   engine: string,
+ *   gateCommand: string,
+ *   dryRun: boolean,
+ *   writtenAbsPaths: string[]
+ * }} opts
+ */
+function installSkillsInto({ selectedSkills, dstSkillsRoot, engine, gateCommand, dryRun, writtenAbsPaths }) {
+  for (const skillName of selectedSkills) {
+    const srcSkill = path.join(REPO_ROOT, 'skills', skillName);
+    const dstSkill = path.join(dstSkillsRoot, skillName);
+    /** @type {string[]} */
+    const skillFiles = [];
+    copyDirTree(srcSkill, dstSkill, dryRun, skillFiles);
+    writtenAbsPaths.push(...skillFiles);
+
+    if (!dryRun) {
+      for (const absFile of skillFiles) {
+        if (!absFile.endsWith('.md')) continue;
+        const raw = fs.readFileSync(absFile, 'utf8');
+        if (raw.includes('skills/proofstack/scripts/gate.mjs')) {
+          fs.writeFileSync(absFile, rewriteGateCommand(raw, gateCommand), 'utf8');
+        }
+      }
+    }
+
+    if (skillName === 'proofstack' && engine === 'ts') {
+      const srcTs = path.join(REPO_ROOT, 'engines', 'ts', 'gate.ts');
+      const dstTs = path.join(dstSkill, 'scripts', 'gate.ts');
+      writtenAbsPaths.push(dstTs);
+      if (!dryRun) {
+        fs.mkdirSync(path.dirname(dstTs), { recursive: true });
+        fs.copyFileSync(srcTs, dstTs);
+      }
+    }
+  }
+}
+
+/**
+ * Install role agent markdown files into a target agents root with rewritten model and gate command.
+ * @param {{
+ *   catalog: PresetsCatalog,
+ *   selectedSkillSet: Set<string>,
+ *   dstAgentsRoot: string,
+ *   tiers: TierModels,
+ *   gateCommand: string,
+ *   dryRun: boolean,
+ *   writtenAbsPaths: string[]
+ * }} opts
+ */
+function installAgentsInto({ catalog, selectedSkillSet, dstAgentsRoot, tiers, gateCommand, dryRun, writtenAbsPaths }) {
+  for (const [roleName, spec] of Object.entries(catalog.roles)) {
+    if (!selectedSkillSet.has(spec.skill)) continue;
+    const srcAgent = path.join(REPO_ROOT, 'agents', `${roleName}.md`);
+    const dstAgent = path.join(dstAgentsRoot, `${roleName}.md`);
+    const rawAgent = fs.readFileSync(srcAgent, 'utf8');
+    const rewrittenModel = rewriteAgentFrontmatterModel(rawAgent, tiers[spec.tier]);
+    const rewritten = rewriteGateCommand(rewrittenModel, gateCommand);
+    writtenAbsPaths.push(dstAgent);
+    if (!dryRun) {
+      fs.mkdirSync(path.dirname(dstAgent), { recursive: true });
+      fs.writeFileSync(dstAgent, rewritten, 'utf8');
+    }
+  }
+}
+
+/**
  * @param {string[]} args
  * @returns {number}
  */
@@ -295,14 +384,15 @@ function cmdInstall(args) {
   const dest = path.resolve(destRaw);
   const target = flags.target || 'claude';
   const skillsOpt = flags.skills || 'all';
-  const preset = flags.preset || 'default';
+  const defaultPreset = target === 'antigravity' ? 'antigravity' : 'default';
+  const preset = flags.preset || defaultPreset;
   const engine = flags.engine || 'node';
   const dryRun = flags['dry-run'] === 'true';
   const updateGitignore = flags['no-gitignore'] !== 'true';
   const jsonOut = flags.json === 'true';
 
   if (!VALID_TARGETS.has(target)) {
-    throw new ConfigError(`Invalid --target "${target}". Expected: claude, open-skills, dual.`);
+    throw new ConfigError(`Invalid --target "${target}". Expected: claude, open-skills, dual, antigravity.`);
   }
   if (!VALID_SKILLS.has(skillsOpt)) {
     throw new ConfigError(`Invalid --skills "${skillsOpt}". Expected: all, proofstack, orchestrator.`);
@@ -325,65 +415,47 @@ function cmdInstall(args) {
 
   const installClaude = target === 'claude' || target === 'dual';
   const installOpenSkills = target === 'open-skills' || target === 'dual';
+  const installAntigravity = target === 'antigravity';
 
   if (installClaude) {
-    for (const skillName of selectedSkills) {
-      const srcSkill = path.join(REPO_ROOT, '.claude', 'skills', skillName);
-      const dstSkill = path.join(dest, '.claude', 'skills', skillName);
-      copyDirTree(srcSkill, dstSkill, dryRun, writtenAbsPaths);
-
-      if (skillName === 'proofstack' && engine === 'ts') {
-        const srcTs = path.join(REPO_ROOT, 'engines', 'ts', 'gate.ts');
-        const dstTs = path.join(dstSkill, 'scripts', 'gate.ts');
-        writtenAbsPaths.push(dstTs);
-        if (!dryRun) {
-          fs.mkdirSync(path.dirname(dstTs), { recursive: true });
-          fs.copyFileSync(srcTs, dstTs);
-        }
-      }
-    }
-
-    for (const [roleName, spec] of Object.entries(catalog.roles)) {
-      if (!selectedSkillSet.has(spec.skill)) continue;
-      const srcAgent = path.join(REPO_ROOT, '.claude', 'agents', `${roleName}.md`);
-      const dstAgent = path.join(dest, '.claude', 'agents', `${roleName}.md`);
-      const rawAgent = fs.readFileSync(srcAgent, 'utf8');
-      const rewritten = rewriteAgentFrontmatterModel(rawAgent, tiers[spec.tier]);
-      writtenAbsPaths.push(dstAgent);
-      if (!dryRun) {
-        fs.mkdirSync(path.dirname(dstAgent), { recursive: true });
-        fs.writeFileSync(dstAgent, rewritten, 'utf8');
-      }
-    }
+    const claudeGateCmd = resolveGateCommand(engine, '.claude/skills');
+    installSkillsInto({
+      selectedSkills,
+      dstSkillsRoot: path.join(dest, '.claude', 'skills'),
+      engine,
+      gateCommand: claudeGateCmd,
+      dryRun,
+      writtenAbsPaths
+    });
+    installAgentsInto({
+      catalog,
+      selectedSkillSet,
+      dstAgentsRoot: path.join(dest, '.claude', 'agents'),
+      tiers,
+      gateCommand: claudeGateCmd,
+      dryRun,
+      writtenAbsPaths
+    });
   }
 
   if (installOpenSkills) {
-    for (const skillName of selectedSkills) {
-      const srcSkill = path.join(REPO_ROOT, '.claude', 'skills', skillName);
-      const dstSkill = path.join(dest, '.agents', 'skills', skillName);
-      copyDirTree(srcSkill, dstSkill, dryRun, writtenAbsPaths);
+    const openGateCmd = resolveGateCommand(engine, '.agents/skills');
+    installSkillsInto({
+      selectedSkills,
+      dstSkillsRoot: path.join(dest, '.agents', 'skills'),
+      engine,
+      gateCommand: openGateCmd,
+      dryRun,
+      writtenAbsPaths
+    });
 
-      if (skillName === 'proofstack' && engine === 'ts') {
-        const srcTs = path.join(REPO_ROOT, 'engines', 'ts', 'gate.ts');
-        const dstTs = path.join(dstSkill, 'scripts', 'gate.ts');
-        writtenAbsPaths.push(dstTs);
-        if (!dryRun) {
-          fs.mkdirSync(path.dirname(dstTs), { recursive: true });
-          fs.copyFileSync(srcTs, dstTs);
-        }
-      }
-    }
-
-    const gateCmd = selectedSkillSet.has('proofstack')
-      ? resolveGateCommand(engine, '.agents/skills')
-      : null;
     const rolesManifest = buildRolesManifest({
       catalog,
       skills: selectedSkills,
       engine,
       preset,
       tiers,
-      gateCommand: gateCmd
+      gateCommand: selectedSkillSet.has('proofstack') ? openGateCmd : null
     });
     const rolesPath = path.join(dest, '.agents', 'roles.json');
     writtenAbsPaths.push(rolesPath);
@@ -393,8 +465,53 @@ function cmdInstall(args) {
     }
   }
 
+  if (installAntigravity) {
+    const agyGateCmd = resolveGateCommand(engine, 'skills');
+    installSkillsInto({
+      selectedSkills,
+      dstSkillsRoot: path.join(dest, 'skills'),
+      engine,
+      gateCommand: agyGateCmd,
+      dryRun,
+      writtenAbsPaths
+    });
+    installAgentsInto({
+      catalog,
+      selectedSkillSet,
+      dstAgentsRoot: path.join(dest, 'agents'),
+      tiers,
+      gateCommand: agyGateCmd,
+      dryRun,
+      writtenAbsPaths
+    });
+
+    const srcManifest = path.join(REPO_ROOT, 'plugin.json');
+    const dstManifest = path.join(dest, 'plugin.json');
+    const manifestData = JSON.parse(fs.readFileSync(srcManifest, 'utf8'));
+    manifestData.logo = 'assets/logo.png';
+    writtenAbsPaths.push(dstManifest);
+    if (!dryRun) {
+      fs.mkdirSync(dest, { recursive: true });
+      fs.writeFileSync(dstManifest, JSON.stringify(manifestData, null, 2) + '\n', 'utf8');
+    }
+
+    for (const [srcRel, dstRel] of [
+      ['README.md', 'README.md'],
+      ['LICENSE', 'LICENSE'],
+      [path.join('assets', 'logo-dark.png'), path.join('assets', 'logo.png')]
+    ]) {
+      const srcFile = path.join(REPO_ROOT, srcRel);
+      const dstFile = path.join(dest, dstRel);
+      writtenAbsPaths.push(dstFile);
+      if (!dryRun) {
+        fs.mkdirSync(path.dirname(dstFile), { recursive: true });
+        fs.copyFileSync(srcFile, dstFile);
+      }
+    }
+  }
+
   let gitignoreUpdated = false;
-  if (updateGitignore && selectedSkillSet.has('proofstack')) {
+  if (updateGitignore && !installAntigravity && selectedSkillSet.has('proofstack')) {
     const gitignorePath = path.join(dest, '.gitignore');
     const current = fs.existsSync(gitignorePath) ? fs.readFileSync(gitignorePath, 'utf8') : '';
     const next = ensureGitignoreEntry(current, '.proofstack/');
@@ -443,7 +560,7 @@ function printUsage() {
       '',
       'Usage:',
       '  install.mjs list-presets [--json]',
-      '  install.mjs install --dest <dir> [--target claude|open-skills|dual] [--skills all|proofstack|orchestrator]',
+      '  install.mjs install --dest <dir> [--target claude|open-skills|dual|antigravity] [--skills all|proofstack|orchestrator]',
       '                      [--preset <name>] [--high-model <id>] [--low-model <id>] [--readonly-model <id>]',
       '                      [--engine node|ts|rust] [--no-gitignore] [--dry-run] [--json]',
       ''

@@ -63,21 +63,13 @@ node packaging/homebrew/render-formula.mjs \
 
 ---
 
-## 3. Enabling Free Windows EV Authenticode Signing (`SignPath Foundation`)
+## 3. Windows Authenticode Signing Status & Alternatives
 
-[SignPath Foundation](https://signpath.org) provides free EV Authenticode code signing for OSI-approved open-source projects, signing binaries under the `SignPath Foundation` publisher identity without exposing personal names or requiring hardware USB tokens.
+Precompiled Windows `.exe` binaries in tagged releases currently publish **without a commercial Authenticode signature** (they still carry `SHA256SUMS.txt` and GitHub Artifact Attestations via `actions/attest-build-provenance`). Because Windows SmartScreen / Smart App Control requires a Microsoft-trusted root certificate rather than Sigstore attestations alone:
 
-`.github/workflows/rust-release.yml` includes a pre-wired, gated SignPath integration that activates automatically once configured:
-
-1. Apply for an open-source project on [signpath.org](https://signpath.org) linking this public MIT repository and configuring the GitHub Actions artifact policy (for example `release-signing`).
-2. Add the following **GitHub Repository Secret**:
-   - `SIGNPATH_API_TOKEN`
-3. Add the following **GitHub Repository Variables** (*Settings > Secrets and variables > Actions > Variables*):
-   - `SIGNPATH_ORGANIZATION_ID`
-   - `SIGNPATH_PROJECT_SLUG`
-   - `SIGNPATH_SIGNING_POLICY_SLUG` (optional; defaults to `release-signing`)
-
-When those values are present, `rust-release.yml` signs `proofstack-gate-windows-x86_64.exe` via `signpath/github-action-submit-signing-request@v3` **before** generating `.sha256` checksums and Sigstore build provenance attestations. When omitted, builds continue unsigned with SHA-256 checksums and Sigstore attestations intact.
+- **Default zero-friction Windows option:** Use the zero-dependency Node.js (`skills/proofstack/scripts/gate.mjs`) or TypeScript (`engines/ts/gate.ts`) gate engines directly, or compile from source via `cargo install --path engines/rust`.
+- **Optional CI Authenticode hook (`SignPath` / future CA):** `.github/workflows/rust-release.yml` retains an optional SignPath step gated on `SIGNPATH_API_TOKEN`, `SIGNPATH_ORGANIZATION_ID`, and `SIGNPATH_PROJECT_SLUG` (plus optional `SIGNPATH_SIGNING_POLICY_SLUG`, defaulting to `release-signing`). When omitted, builds publish unsigned with SHA-256 checksums and Sigstore attestations intact.
+- **Individual developer alternative:** [Certum Open Source Code Signing](https://www.certum.eu/) (SimplySign) provides low-cost cloud OV certificates for individual open-source maintainers when Foundation programs require higher project maturity.
 
 - Code signing governance and build integrity: [docs/code-signing-policy.md](code-signing-policy.md)
 - Network disclosure and local-only guarantees: [docs/privacy-policy.md](privacy-policy.md)

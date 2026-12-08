@@ -96,14 +96,48 @@ describe('Multi-Provider Installer — Unit Tests', () => {
     assert.equal(noop.changed, false);
     assert.equal(noop.content, 'node_modules/\n.proofstack\n');
   });
+
+  it('rewriteGateCommand rewrites canonical gate references while preserving flags', () => {
+    const sample = [
+      'Run `node skills/proofstack/scripts/gate.mjs verify --laws .proofstack/t.laws.json`.',
+      'Or inspect `skills/proofstack/scripts/gate.mjs` directly.'
+    ].join('\n');
+
+    const claudeCmd = installer.rewriteGateCommand(sample, 'node .claude/skills/proofstack/scripts/gate.mjs');
+    assert.match(claudeCmd, /`node \.claude\/skills\/proofstack\/scripts\/gate\.mjs verify --laws/);
+    assert.match(claudeCmd, /`\.claude\/skills\/proofstack\/scripts\/gate\.mjs` directly/);
+    assert.doesNotMatch(claudeCmd, /\.claude\/\.claude/);
+
+    const openTs = installer.rewriteGateCommand(sample, 'node .agents/skills/proofstack/scripts/gate.ts');
+    assert.match(openTs, /node \.agents\/skills\/proofstack\/scripts\/gate\.ts verify --laws/);
+    assert.match(openTs, /`\.agents\/skills\/proofstack\/scripts\/gate\.ts` directly/);
+    assert.doesNotMatch(openTs, /\.agents\/.*\.agents/);
+
+    const rustCmd = installer.rewriteGateCommand(sample, 'proofstack-gate');
+    assert.match(rustCmd, /`proofstack-gate verify --laws/);
+    assert.match(rustCmd, /`proofstack-gate` directly/);
+  });
+
+  it('root plugin.json and .claude-plugin/plugin.json are valid with existing logo asset', () => {
+    const repoRoot = path.resolve(__dirname, '..');
+    const agyManifest = JSON.parse(fs.readFileSync(path.join(repoRoot, 'plugin.json'), 'utf8'));
+    assert.equal(agyManifest.name, 'bibman-orchestrator');
+    assert.ok(agyManifest.displayName);
+    assert.ok(Array.isArray(agyManifest.suggestedPrompts) && agyManifest.suggestedPrompts.length === 3);
+    assert.ok(fs.existsSync(path.join(repoRoot, agyManifest.logo)), `Missing logo: ${agyManifest.logo}`);
+
+    const claudeManifest = JSON.parse(fs.readFileSync(path.join(repoRoot, '.claude-plugin/plugin.json'), 'utf8'));
+    assert.equal(claudeManifest.name, 'bibman-orchestrator');
+    assert.equal(claudeManifest.license, 'MIT');
+  });
 });
 
 describe('Multi-Provider Installer — CLI Integration Tests', () => {
-  it('list-presets --json returns all 6 built-in presets', () => {
+  it('list-presets --json returns all 7 built-in presets', () => {
     const res = runInstaller(['list-presets', '--json']);
     assert.equal(res.status, 0, res.stderr);
     const data = JSON.parse(res.stdout);
-    for (const name of ['default', 'tiered-strict', 'openai', 'local-oss', 'open-weights', 'abstract']) {
+    for (const name of ['default', 'antigravity', 'tiered-strict', 'openai', 'local-oss', 'open-weights', 'abstract']) {
       assert.ok(data.presets[name], `Missing preset ${name}`);
     }
   });
@@ -124,6 +158,9 @@ describe('Multi-Provider Installer — CLI Integration Tests', () => {
     assert.match(explorerMd, /^model: gpt-4\.1-mini$/m);
     assert.ok(fs.existsSync(path.join(dest, '.claude/skills/orchestrator/SKILL.md')));
     assert.ok(fs.existsSync(path.join(dest, '.claude/skills/proofstack/scripts/gate.mjs')));
+    const claudeSkillMd = fs.readFileSync(path.join(dest, '.claude/skills/proofstack/SKILL.md'), 'utf8');
+    assert.match(claudeSkillMd, /node \.claude\/skills\/proofstack\/scripts\/gate\.mjs verify/);
+    assert.match(lawgiverMd, /node \.claude\/skills\/proofstack\/scripts\/gate\.mjs init-laws/);
 
     const second = runInstaller(['install', '--dest', dest, '--target', 'claude', '--preset', 'openai', '--json']);
     assert.equal(second.status, 0, second.stderr);
@@ -154,6 +191,8 @@ describe('Multi-Provider Installer — CLI Integration Tests', () => {
     assert.ok(fs.existsSync(path.join(dest, '.agents/skills/proofstack/scripts/gate.mjs')));
     assert.ok(fs.existsSync(path.join(dest, '.agents/skills/proofstack/scripts/gate.ts')));
     assert.equal(fs.existsSync(path.join(dest, '.agents/skills/orchestrator')), false);
+    const openSkillMd = fs.readFileSync(path.join(dest, '.agents/skills/proofstack/SKILL.md'), 'utf8');
+    assert.match(openSkillMd, /node \.agents\/skills\/proofstack\/scripts\/gate\.ts verify/);
 
     const roles = JSON.parse(fs.readFileSync(path.join(dest, '.agents/roles.json'), 'utf8'));
     assert.equal(roles.preset, 'local-oss');
@@ -200,6 +239,30 @@ describe('Multi-Provider Installer — CLI Integration Tests', () => {
     assert.equal(roles.gateEngine.command, 'proofstack-gate');
     assert.equal(roles.roles['worker-lite'].model, 'custom-l');
     assert.equal(roles.roles['verifier'].model, 'custom-r');
+  });
+
+  it('install --target antigravity creates standalone drop-in plugin bundle without modifying .gitignore', () => {
+    const dest = makeTempDest();
+    const res = runInstaller(['install', '--dest', dest, '--target', 'antigravity', '--json']);
+    assert.equal(res.status, 0, res.stderr);
+    const data = JSON.parse(res.stdout);
+    assert.equal(data.status, 'INSTALLED');
+    assert.equal(data.preset, 'antigravity');
+    assert.equal(data.gitignoreUpdated, false);
+    assert.equal(fs.existsSync(path.join(dest, '.gitignore')), false);
+
+    const manifest = JSON.parse(fs.readFileSync(path.join(dest, 'plugin.json'), 'utf8'));
+    assert.equal(manifest.name, 'bibman-orchestrator');
+    assert.equal(manifest.logo, 'assets/logo.png');
+    assert.ok(fs.existsSync(path.join(dest, 'assets/logo.png')));
+    assert.ok(fs.existsSync(path.join(dest, 'README.md')));
+    assert.ok(fs.existsSync(path.join(dest, 'LICENSE')));
+    assert.ok(fs.existsSync(path.join(dest, 'skills/orchestrator/SKILL.md')));
+    assert.ok(fs.existsSync(path.join(dest, 'skills/proofstack/scripts/gate.mjs')));
+
+    assert.match(fs.readFileSync(path.join(dest, 'agents/lawgiver.md'), 'utf8'), /^model: inherit$/m);
+    assert.match(fs.readFileSync(path.join(dest, 'agents/worker-lite.md'), 'utf8'), /^model: flash$/m);
+    assert.match(fs.readFileSync(path.join(dest, 'agents/verifier.md'), 'utf8'), /^model: flash_lite$/m);
   });
 
   it('--dry-run makes zero filesystem writes while reporting planned files', () => {

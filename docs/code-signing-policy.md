@@ -1,6 +1,6 @@
 # Code Signing Policy
 
-Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+> **Status:** Windows Authenticode EV signing is currently optional / unconfigured on releases while binaries ship with `SHA256SUMS.txt` and GitHub Artifact Attestations (Sigstore / SLSA). The policy below documents governance requirements if a certificate integration (such as SignPath Foundation or Certum Open Source) is enabled via repository secrets.
 
 ## Scope
 

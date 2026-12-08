@@ -1,0 +1,18 @@
+{
+  "name": "bibman-orchestrator",
+  "displayName": "Bibman Orchestrator",
+  "description": "Formal-first wave orchestration (/orchestrator) and deterministic LAWS/PROOF verification gates (/proofstack) with zero external dependencies.",
+  "version": "0.2.0",
+  "logo": "assets/logo-dark.png",
+  "author": {
+    "name": "habibjassir",
+    "url": "https://github.com/habibjassir"
+  },
+  "homepage": "https://github.com/habibjassir/bibman-orchestrator",
+  "repository": "https://github.com/habibjassir/bibman-orchestrator",
+  "suggestedPrompts": [
+    "Use /orchestrator to plan parallel dependency-ordered waves with disjoint Owned Files and an approval gate",
+    "Use /proofstack bugfix to freeze a failing regression test first and verify the fix with the deterministic gate",
+    "Run Proofstack check-receipt and perform a read-only Formal Audit on the latest implementation"
+  ]
+}

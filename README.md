@@ -26,7 +26,7 @@
 
 <br />
 
-[**Quick Start**](#installation) &nbsp;&bull;&nbsp; [Included Skills](#included-skills) &nbsp;&bull;&nbsp; [Releases](https://github.com/habibjassir/bibman-orchestrator/releases) &nbsp;&bull;&nbsp; [Verification](docs/signing-and-verification.md) &nbsp;&bull;&nbsp; [Architecture](docs/architecture.md) &nbsp;&bull;&nbsp; [Code Signing](docs/code-signing-policy.md)
+[**Quick Start**](#installation) &nbsp;&bull;&nbsp; [Included Skills](#included-skills) &nbsp;&bull;&nbsp; [Releases](https://github.com/habibjassir/bibman-orchestrator/releases) &nbsp;&bull;&nbsp; [Verification](docs/signing-and-verification.md) &nbsp;&bull;&nbsp; [Architecture](docs/architecture.md) &nbsp;&bull;&nbsp; [Privacy](docs/privacy-policy.md)
 
 </div>
 
@@ -72,46 +72,49 @@ Both skills compose cleanly: `/orchestrator` can activate **Law-Guided Waves** s
 ## Directory Layout
 
 ```text
-.claude/
-├── agents/
-│   ├── explorer.md              # Read-only codebase investigator
-│   ├── implementer.md           # Scoped Work Unit implementer
-│   ├── reviewer.md              # Read-only diff & contract auditor
-│   ├── verifier.md              # Read-only check & test runner
-│   ├── lawgiver.md              # High-Tier formal spec & Low-Inference Work Packet author
-│   ├── worker-lite.md           # Low-Tier bounded worker under deterministic gate
-│   └── formal-auditor.md        # High-Tier read-only receipt & anti-slop auditor
-└── skills/
-    ├── orchestrator/
-    │   ├── SKILL.md
-    │   └── references/
-    │       ├── coordination-patterns.md
-    │       ├── delegation-templates.md
-    │       └── verification-checklist.md
-    └── proofstack/
-        ├── SKILL.md             # Harness-agnostic workflow (High-Tier / Low-Tier / Read-Only)
-        ├── playbooks/
-        │   ├── feature.md
-        │   ├── bugfix.md
-        │   ├── refactor.md
-        │   └── arena.md
-        ├── references/
-        │   ├── protocol-v1.md           # CLI, JSON schemas, fingerprint & exit codes
-        │   ├── bend-laws-guide.md       # Writing non-vacuous LAWS across languages
-        │   ├── work-packet-templates.md # Verbatim specs, packets & reports
-        │   └── harness-adapters.md      # Mapping tiers across runners & single-thread fallback
-        └── scripts/
-            └── gate.mjs         # Default Node.js 18+ gate engine (0 external deps)
+plugin.json                      # Antigravity native plugin manifest (logo + prompts)
+.claude-plugin/plugin.json         # Claude Code native plugin manifest
+
+skills/                          # Canonical Agent Skills source (agentskills.io layout)
+├── orchestrator/
+│   ├── SKILL.md
+│   └── references/
+│       ├── coordination-patterns.md
+│       ├── delegation-templates.md
+│       └── verification-checklist.md
+└── proofstack/
+    ├── SKILL.md                 # Harness-agnostic workflow (High-Tier / Low-Tier / Read-Only)
+    ├── playbooks/
+    │   ├── feature.md
+    │   ├── bugfix.md
+    │   ├── refactor.md
+    │   └── arena.md
+    ├── references/
+    │   ├── protocol-v1.md           # CLI, JSON schemas, fingerprint & exit codes
+    │   ├── bend-laws-guide.md       # Writing non-vacuous LAWS across languages
+    │   ├── work-packet-templates.md # Verbatim specs, packets & reports
+    │   └── harness-adapters.md      # Mapping tiers across runners & single-thread fallback
+    └── scripts/
+        └── gate.mjs             # Default Node.js 18+ gate engine (0 external deps)
+
+agents/                          # Role definitions mapped to high/low/read-only tiers
+├── explorer.md                  # Read-only codebase investigator
+├── implementer.md               # Scoped Work Unit implementer
+├── reviewer.md                  # Read-only diff & contract auditor
+├── verifier.md                  # Read-only check & test runner
+├── lawgiver.md                  # High-Tier formal spec & Low-Inference Work Packet author
+├── worker-lite.md               # Low-Tier bounded worker under deterministic gate
+└── formal-auditor.md            # High-Tier read-only receipt & anti-slop auditor
 
 .github/
 └── workflows/
     ├── ci.yml                   # PR & main conformance checks (path-filtered Rust job)
-    └── rust-release.yml         # Cross-platform binary builds on tags / manual dispatch
+    └── rust-release.yml         # Cross-platform binaries + Antigravity plugin zip release
 
 adapters/
 ├── README.md                    # Portable packaging & preset usage
-├── presets.json                 # Multi-provider tier presets (default, openai, local-oss, etc.)
-├── install.mjs                  # Zero-dependency installer (.claude/, .agents/skills/, dual)
+├── presets.json                 # Multi-provider tier presets (default, antigravity, openai, local-oss, etc.)
+├── install.mjs                  # Zero-dependency installer (claude, open-skills, dual, antigravity)
 └── install.test.mjs             # Unit & CLI integration tests
 
 assets/
@@ -151,40 +154,43 @@ packaging/
 
 ## Installation
 
-### Project-Level (Recommended for Teams)
+### Universal (`npx skills`) — Any Compatible Harness
 
-Copy `.claude/` into the root of your target repository and ensure `.proofstack/` is ignored in `.gitignore`:
-
-```bash
-cp -r .claude /path/to/your-project/
-echo ".proofstack/" >> /path/to/your-project/.gitignore
-```
-
-### Global Installation
+Because `skills/` sits at the repository root following the open `agentskills.io` standard, install into Claude Code, Cursor, Codex, Windsurf, Copilot, Gemini CLI, or `.agents/skills/` with a single command:
 
 ```bash
-mkdir -p ~/.claude/skills ~/.claude/agents
-cp -r .claude/skills/orchestrator ~/.claude/skills/
-cp -r .claude/skills/proofstack ~/.claude/skills/
-cp .claude/agents/*.md ~/.claude/agents/
+npx skills add habibjassir/bibman-orchestrator
 ```
 
-### Portable Multi-Provider Installer (`.claude/`, `.agents/skills/`, or Dual)
+### Antigravity (Drop-In Plugin, No Terminal Needed)
 
-Package skills, `.gitignore` rules, model-tier presets (`default`, `tiered-strict`, `openai`, `local-oss`, `open-weights`, `abstract`), and gate engine selection (`node`, `ts`, `rust`) using [adapters/install.mjs](adapters/install.mjs):
+Download `bibman-orchestrator-antigravity-plugin.zip` from [GitHub Releases](https://github.com/habibjassir/bibman-orchestrator/releases) and extract it into `~/.gemini/config/plugins/bibman-orchestrator/`. It appears immediately under **Customizations → Installed** with the bundled Node.js `gate.mjs` engine ready to run.
+
+### Claude Code (Plugin or Project Copy)
+
+The repository includes `.claude-plugin/plugin.json` at the root, or copy/install project-scoped files into `.claude/` using the portable installer below:
+
+```bash
+node adapters/install.mjs install --dest /path/to/your-project --target claude --preset default
+```
+
+### Portable Multi-Provider Installer (`adapters/install.mjs`)
+
+Package skills, `.gitignore` rules, model-tier presets (`default`, `antigravity`, `tiered-strict`, `openai`, `local-oss`, `open-weights`, `abstract`), rewritten gate commands, and engine selection (`node`, `ts`, `rust`):
 
 ```bash
 node adapters/install.mjs list-presets --json
 node adapters/install.mjs install --dest /path/to/your-project --target dual --preset openai --engine ts
+node adapters/install.mjs install --dest ~/.gemini/config/plugins/bibman-orchestrator --target antigravity
 ```
 
-See [adapters/README.md](adapters/README.md) and [.claude/skills/proofstack/references/harness-adapters.md](.claude/skills/proofstack/references/harness-adapters.md) for all flags and `.agents/roles.json` output.
+See [adapters/README.md](adapters/README.md) and [skills/proofstack/references/harness-adapters.md](skills/proofstack/references/harness-adapters.md) for all flags and `.agents/roles.json` output.
 
 ---
 
 ## Gate Engine & Conformance Tests
 
-The default gate engine (`.claude/skills/proofstack/scripts/gate.mjs`) requires **Node.js 18+** and **zero npm dependencies**. Built-in anti-cheat profiles cover `generic`, `typescript`, `javascript`, `python`, `rust`, `go`, and `java`.
+The default gate engine (`skills/proofstack/scripts/gate.mjs`) requires **Node.js 18+** and **zero npm dependencies**. Built-in anti-cheat profiles cover `generic`, `typescript`, `javascript`, `python`, `rust`, `go`, and `java`.
 
 Run the shared Protocol v1 conformance suite, TypeScript parity tests, and Rust tests:
 
@@ -229,11 +235,11 @@ Invoke either skill explicitly or compose them on complex changes:
 
 ---
 
-## Code Signing
+## Verification & Provenance
 
-Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+All release binaries and plugin bundles are built on GitHub-hosted runners and published with `SHA256SUMS.txt` plus cryptographic **GitHub Artifact Attestations (Sigstore / SLSA)**.
 
-- [Code Signing Policy](docs/code-signing-policy.md)
+- [Signing, Checksums & Attestation Verification](docs/signing-and-verification.md)
 - [Privacy Policy](docs/privacy-policy.md)
 
 ---
