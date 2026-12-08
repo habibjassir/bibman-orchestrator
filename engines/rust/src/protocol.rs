@@ -4,10 +4,44 @@ use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::lexer::LineProjection;
 use crate::regex_lite::Regex;
 use crate::sha256::{sha256_bytes, sha256_file};
 
 pub const SCHEMA_VERSION: &str = "1.0";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleTarget {
+    CodeOnly,
+    CommentOnly,
+    Any,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanMode {
+    Line,
+    CodeAware,
+}
+
+impl ScanMode {
+    pub fn parse(raw: &str) -> Result<Self, ConfigError> {
+        match raw.trim() {
+            "line" => Ok(Self::Line),
+            "code-aware" => Ok(Self::CodeAware),
+            other => Err(ConfigError(format!(
+                "Invalid scanMode \"{}\". Expected \"line\" or \"code-aware\".",
+                other
+            ))),
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Line => "line",
+            Self::CodeAware => "code-aware",
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct ConfigError(pub String);
@@ -23,6 +57,7 @@ pub struct BuiltinRuleDef {
     pub id: &'static str,
     pub pattern: &'static str,
     pub description: &'static str,
+    pub target: RuleTarget,
 }
 
 #[derive(Debug, Clone)]
@@ -31,6 +66,7 @@ pub struct AntiCheatRuleSpec {
     pub pattern: String,
     pub flags: String,
     pub description: String,
+    pub target: RuleTarget,
 }
 
 #[derive(Debug, Clone)]
@@ -38,6 +74,7 @@ pub struct CompiledRule {
     pub id: String,
     pub regex: Regex,
     pub description: String,
+    pub target: RuleTarget,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +133,7 @@ pub struct LawsManifest {
     pub playbook: String,
     pub created_at: String,
     pub profiles: Vec<String>,
+    pub scan_mode: ScanMode,
     pub law_files: Vec<FrozenLawFile>,
     pub owned_files: Vec<String>,
     pub allowlist_paths: Vec<String>,
@@ -114,16 +152,19 @@ pub fn builtin_profiles() -> Vec<(&'static str, Vec<BuiltinRuleDef>)> {
                     id: "gen-skip-test",
                     pattern: r"\b(?:it|test|describe|context)\.skip\s*\(|\b(?:xit|xtest|xdescribe)\s*\(",
                     description: "Skipped test suite or test case",
+                    target: RuleTarget::CodeOnly,
                 },
                 BuiltinRuleDef {
                     id: "gen-only-test",
                     pattern: r"\b(?:it|test|describe)\.only\s*\(",
                     description: "Focused (.only) test that excludes other tests",
+                    target: RuleTarget::CodeOnly,
                 },
                 BuiltinRuleDef {
                     id: "gen-todo-stub",
                     pattern: r"\b(?:TODO|FIXME|XXX)\b",
                     description: "Unresolved TODO/FIXME/XXX marker in added code",
+                    target: RuleTarget::CommentOnly,
                 },
             ],
         ),
@@ -134,26 +175,31 @@ pub fn builtin_profiles() -> Vec<(&'static str, Vec<BuiltinRuleDef>)> {
                     id: "ts-ignore",
                     pattern: r"@ts-ignore\b",
                     description: "TypeScript error suppression (@ts-ignore)",
+                    target: RuleTarget::CommentOnly,
                 },
                 BuiltinRuleDef {
                     id: "ts-expect-error",
                     pattern: r"@ts-expect-error\b",
                     description: "TypeScript error suppression (@ts-expect-error)",
+                    target: RuleTarget::CommentOnly,
                 },
                 BuiltinRuleDef {
                     id: "ts-nocheck",
                     pattern: r"@ts-nocheck\b",
                     description: "File-wide TypeScript check disabled (@ts-nocheck)",
+                    target: RuleTarget::CommentOnly,
                 },
                 BuiltinRuleDef {
                     id: "ts-as-any",
                     pattern: r"\bas\s+any\b",
                     description: "Unsafe type escape hatch (as any)",
+                    target: RuleTarget::CodeOnly,
                 },
                 BuiltinRuleDef {
                     id: "ts-eslint-disable",
                     pattern: r"eslint-disable(?:-next-line|-line)?\b",
                     description: "Linter rule suppression (eslint-disable)",
+                    target: RuleTarget::CommentOnly,
                 },
             ],
         ),
@@ -163,6 +209,7 @@ pub fn builtin_profiles() -> Vec<(&'static str, Vec<BuiltinRuleDef>)> {
                 id: "js-eslint-disable",
                 pattern: r"eslint-disable(?:-next-line|-line)?\b",
                 description: "Linter rule suppression (eslint-disable)",
+                target: RuleTarget::CommentOnly,
             }],
         ),
         (
@@ -172,26 +219,31 @@ pub fn builtin_profiles() -> Vec<(&'static str, Vec<BuiltinRuleDef>)> {
                     id: "py-type-ignore",
                     pattern: r"#\s*type:\s*ignore\b",
                     description: "Python static type check suppression (# type: ignore)",
+                    target: RuleTarget::CommentOnly,
                 },
                 BuiltinRuleDef {
                     id: "py-noqa",
                     pattern: r"#\s*noqa\b",
                     description: "Python linter suppression (# noqa)",
+                    target: RuleTarget::CommentOnly,
                 },
                 BuiltinRuleDef {
                     id: "py-pytest-skip",
                     pattern: r"@pytest\.mark\.skip\b|pytest\.skip\s*\(",
                     description: "Skipped pytest test",
+                    target: RuleTarget::CodeOnly,
                 },
                 BuiltinRuleDef {
                     id: "py-unittest-skip",
                     pattern: r"@unittest\.skip\b",
                     description: "Skipped unittest test",
+                    target: RuleTarget::CodeOnly,
                 },
                 BuiltinRuleDef {
                     id: "py-not-implemented",
                     pattern: r"raise\s+NotImplementedError\b",
                     description: "Stubbed NotImplementedError in added code",
+                    target: RuleTarget::CodeOnly,
                 },
             ],
         ),
@@ -202,21 +254,25 @@ pub fn builtin_profiles() -> Vec<(&'static str, Vec<BuiltinRuleDef>)> {
                     id: "rs-unsafe",
                     pattern: r"\bunsafe\s*\{",
                     description: "Added unsafe block",
+                    target: RuleTarget::CodeOnly,
                 },
                 BuiltinRuleDef {
                     id: "rs-allow-attr",
                     pattern: r"#!?\s*\[\s*allow\s*\(",
                     description: "Compiler/clippy lint suppression (#[allow(...)])",
+                    target: RuleTarget::CodeOnly,
                 },
                 BuiltinRuleDef {
                     id: "rs-ignore-test",
                     pattern: r"#\s*\[\s*ignore\b",
                     description: "Ignored Rust test (#[ignore])",
+                    target: RuleTarget::CodeOnly,
                 },
                 BuiltinRuleDef {
                     id: "rs-todo-macro",
                     pattern: r"\b(?:todo|unimplemented)!\s*\(",
                     description: "Unfinished todo!/unimplemented! macro",
+                    target: RuleTarget::CodeOnly,
                 },
             ],
         ),
@@ -227,11 +283,13 @@ pub fn builtin_profiles() -> Vec<(&'static str, Vec<BuiltinRuleDef>)> {
                     id: "go-nolint",
                     pattern: r"\/\/\s*nolint\b",
                     description: "Go linter suppression (//nolint)",
+                    target: RuleTarget::CommentOnly,
                 },
                 BuiltinRuleDef {
                     id: "go-skip-test",
                     pattern: r"\bt\.Skip(?:f|Now)?\s*\(",
                     description: "Skipped Go test (t.Skip)",
+                    target: RuleTarget::CodeOnly,
                 },
             ],
         ),
@@ -242,11 +300,13 @@ pub fn builtin_profiles() -> Vec<(&'static str, Vec<BuiltinRuleDef>)> {
                     id: "java-suppress-warnings",
                     pattern: r"@SuppressWarnings\b",
                     description: "Java warning suppression (@SuppressWarnings)",
+                    target: RuleTarget::CodeOnly,
                 },
                 BuiltinRuleDef {
                     id: "java-disabled-test",
                     pattern: r"@(?:Disabled|Ignore)\b",
                     description: "Disabled JUnit test (@Disabled/@Ignore)",
+                    target: RuleTarget::CodeOnly,
                 },
             ],
         ),
@@ -336,6 +396,7 @@ pub fn get_anti_cheat_rules(
                 id: def.id.to_string(),
                 regex,
                 description: def.description.to_string(),
+                target: def.target,
             });
         }
     }
@@ -361,6 +422,7 @@ pub fn get_anti_cheat_rules(
             id: extra.id.clone(),
             regex,
             description: desc,
+            target: extra.target,
         });
     }
 
@@ -551,6 +613,39 @@ pub fn scan_lines_for_anti_cheat(
                 findings.push(AntiCheatFinding {
                     file: file_path.to_string(),
                     line: item.line,
+                    rule_id: rule.id.clone(),
+                    description: rule.description.clone(),
+                    snippet,
+                });
+            }
+        }
+    }
+    findings
+}
+
+pub fn scan_projected_lines_for_anti_cheat(
+    file_path: &str,
+    line_numbers: &[usize],
+    projections: &[LineProjection],
+    rules: &[CompiledRule],
+) -> Vec<AntiCheatFinding> {
+    let mut findings = Vec::new();
+    for &line_num in line_numbers {
+        let Some(proj) = line_num.checked_sub(1).and_then(|idx| projections.get(idx)) else {
+            continue;
+        };
+        for rule in rules {
+            let target_text = match rule.target {
+                RuleTarget::CodeOnly => &proj.code_text,
+                RuleTarget::CommentOnly => &proj.comment_text,
+                RuleTarget::Any => &proj.raw_text,
+            };
+            if rule.regex.is_match(target_text) {
+                let trimmed = proj.raw_text.trim();
+                let snippet: String = trimmed.chars().take(160).collect();
+                findings.push(AntiCheatFinding {
+                    file: file_path.to_string(),
+                    line: line_num,
                     rule_id: rule.id.clone(),
                     description: rule.description.clone(),
                     snippet,

@@ -17,9 +17,9 @@ Every compliant engine binary/script must implement the following four subcomman
 
 ### Standard Flags
 
-- `init-laws --from-spec <spec.json> [--out <laws.json>] [--cwd <dir>] [--json]`
-  - Optional flag overrides: `--task`, `--playbook`, `--profile` (repeatable), `--laws-file` (repeatable), `--owned` (repeatable), `--allowlist` (repeatable), `--cmd <name=cmd>` (repeatable), `--law <id=statement>` (repeatable), `--max-diff-lines <int>`.
-- `verify --laws <laws.json> [--out <proof.json>] [--cwd <dir>] [--run-commands-always] [--json]`
+- `init-laws --from-spec <spec.json> [--scan-mode line|code-aware] [--out <laws.json>] [--cwd <dir>] [--json]`
+  - Optional flag overrides: `--task`, `--playbook`, `--profile` (repeatable), `--laws-file` (repeatable), `--owned` (repeatable), `--allowlist` (repeatable), `--cmd <name=cmd>` (repeatable), `--law <id=statement>` (repeatable), `--max-diff-lines <int>`, `--scan-mode <line|code-aware>`.
+- `verify --laws <laws.json> [--scan-mode line|code-aware] [--out <proof.json>] [--cwd <dir>] [--run-commands-always] [--json]`
 - `check-receipt --laws <laws.json> --proof <proof.json> [--cwd <dir>] [--json]`
 - `profiles [--json]`
 
@@ -53,6 +53,7 @@ Default `--out` paths:
   "ownedFiles": ["src/rate-limiter.ts"],
   "allowlistPaths": [],
   "extraAntiCheatRules": [],
+  "scanMode": "line",
   "laws": [
     { "id": "LAW-01", "statement": "Requests exceeding limit within window return allowed=false" }
   ],
@@ -81,6 +82,7 @@ Default `--out` paths:
   "ownedFiles": ["src/rate-limiter.ts"],
   "allowlistPaths": [],
   "extraAntiCheatRules": [],
+  "scanMode": "line",
   "laws": [
     { "id": "LAW-01", "statement": "Requests exceeding limit within window return allowed=false" }
   ],
@@ -107,6 +109,7 @@ Default `--out` paths:
 
 ### Shield 3 — `antiCheat`
 - Loads rules from requested `profiles` plus `extraAntiCheatRules` (unknown profile or invalid regex exits `2`).
+- Supports optional `scanMode` (`"line"` default across all engines; `"code-aware"` supported by the Rust engine via multi-language lexical projection so code rules ignore comments/strings and comment-directive rules ignore strings). Custom rules in `extraAntiCheatRules` may optionally specify `"target": "code" | "comment" | "any"`.
 - For each `ownedFile` present in `git status`:
   - **Untracked (`??`) or unborn `HEAD`:** read full file, count all lines toward `diffLines`, and scan lines `1..N`.
   - **Tracked modified/staged:** run `git diff HEAD --unified=0 --no-color -- <file>`, count `added + removed` lines toward `diffLines`, and scan **only added lines** (`+` inside `@@` hunks) with 1-based new-file line numbers.
