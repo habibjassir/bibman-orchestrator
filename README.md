@@ -91,6 +91,11 @@ Both skills compose cleanly: `/orchestrator` can activate **Law-Guided Waves** s
         └── scripts/
             └── gate.mjs         # Default Node.js 18+ gate engine (0 external deps)
 
+.github/
+└── workflows/
+    ├── ci.yml                   # PR & main conformance checks (path-filtered Rust job)
+    └── rust-release.yml         # Cross-platform binary builds on tags / manual dispatch
+
 assets/
 ├── banner-dark.svg
 ├── banner-light.svg
@@ -105,11 +110,20 @@ engines/
 ├── conformance/
 │   ├── README.md
 │   └── run-conformance.mjs      # Shared Protocol v1 black-box test suite
-└── ts/
+├── ts/
+│   ├── README.md
+│   ├── tsconfig.json
+│   ├── gate.ts                  # Native TypeScript engine (Node 22.6+ / Bun / Deno)
+│   └── gate.test.ts             # Unit & cross-engine parity tests
+└── rust/
+    ├── Cargo.toml               # Zero-dependency Rust CLI engine (`std` only)
     ├── README.md
-    ├── tsconfig.json
-    ├── gate.ts                  # Native TypeScript engine (Node 22.6+ / Bun / Deno)
-    └── gate.test.ts             # Unit & cross-engine parity tests
+    └── src/
+        ├── main.rs              # CLI subcommands & in-process integration tests
+        ├── protocol.rs          # Protocol v1 normalization, diffs, profiles & fingerprint
+        ├── json.rs              # RFC 8259 parser & pretty serializer
+        ├── regex_lite.rs        # Built-in regex engine for anti-cheat profiles
+        └── sha256.rs            # FIPS 180-4 SHA-256 implementation
 ```
 
 ---
@@ -142,18 +156,19 @@ For other Open Agent Skills runners, see [.claude/skills/proofstack/references/h
 
 The default gate engine (`.claude/skills/proofstack/scripts/gate.mjs`) requires **Node.js 18+** and **zero npm dependencies**. Built-in anti-cheat profiles cover `generic`, `typescript`, `javascript`, `python`, `rust`, `go`, and `java`.
 
-Run the shared Protocol v1 conformance suite and cross-engine TypeScript parity tests:
+Run the shared Protocol v1 conformance suite, TypeScript parity tests, and Rust tests:
 
 ```bash
 node --test engines/conformance/run-conformance.mjs
 node --test engines/ts/gate.test.ts
 PROOFSTACK_ENGINE_CMD="node engines/ts/gate.ts" node --test engines/conformance/run-conformance.mjs
+cargo test --manifest-path engines/rust/Cargo.toml
 ```
 
 ### Multi-Engine Support (Protocol v1)
 - **Node.js 18+ (`gate.mjs`):** Included drop-in engine (`// @ts-check`, zero dependencies).
 - **TypeScript (`engines/ts/gate.ts`):** Included native TypeScript engine (Node 22.6+ / Bun / Deno, zero dependencies) verified against `engines/conformance/`.
-- **Rust (`engines/rust/`):** Planned compiled CLI engine (`proofstack-gate`) verified against `engines/conformance/` and distributed via GitHub Actions.
+- **Rust (`engines/rust/`):** Included zero-dependency compiled CLI engine (`proofstack-gate`, `std`-only), verified by `cargo test` and GitHub Actions conformance builds (`.github/workflows/rust-release.yml`).
 
 ---
 

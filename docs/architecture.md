@@ -69,7 +69,8 @@ Protocol v1 ([protocol-v1.md](../.claude/skills/proofstack/references/protocol-v
 
 - **Default Drop-In Engine:** `.claude/skills/proofstack/scripts/gate.mjs` targets **Node.js 18+** with zero external dependencies and JSDoc type checking (`// @ts-check`).
 - **Native TypeScript Engine:** `engines/ts/gate.ts` provides a zero-dependency TypeScript implementation using strictly erasable syntax (Node.js 22.6+, Bun, Deno), backed by cross-engine parity tests (`engines/ts/gate.test.ts`).
-- **Conformance Verification:** `engines/conformance/run-conformance.mjs` runs black-box CLI tests against any engine configured via `PROOFSTACK_ENGINE_CMD`, ensuring identical exit codes, JSON schemas, anti-cheat detection, and `workspaceFingerprint` hashes across Node.js, TypeScript, and future Rust engines.
+- **Compiled Rust CLI Engine:** `engines/rust/` implements `proofstack-gate` with empty `[dependencies]` (`std`-only SHA-256, JSON, and regex modules), validated via `cargo test` and CI conformance runs.
+- **Conformance Verification:** `engines/conformance/run-conformance.mjs` runs black-box CLI tests against any engine configured via `PROOFSTACK_ENGINE_CMD`, ensuring identical exit codes, JSON schemas, anti-cheat detection, and `workspaceFingerprint` hashes across Node.js, TypeScript, and Rust engines.
 
 ---
 
@@ -78,3 +79,14 @@ Protocol v1 ([protocol-v1.md](../.claude/skills/proofstack/references/protocol-v
 - `.claude/skills/` and `.claude/agents/` provide a self-contained drop-in installation (`cp -r .claude /path/to/project/`) with no build step required.
 - Ephemeral task manifests and proof receipts live under `.proofstack/` and are excluded from version control via `.gitignore`.
 - `engines/` houses shared conformance tests and alternative gate engine implementations without bloating `.claude/` installations.
+
+---
+
+## 6. CI & Release Workflows
+
+Automation under `.github/workflows/` minimizes runner consumption while keeping all three engines verified:
+
+- **`ci.yml`:** Triggers on `pull_request` targeting `develop` or `main` and on `push` to `main` (it does not re-run on merges into `develop`).
+  - `conformance-node-ts` runs on `ubuntu-latest` (1x minute cost) executing Node.js 18+ conformance, TypeScript parity tests, and TypeScript conformance.
+  - `conformance-rust` runs on `ubuntu-latest` only when files under `engines/rust/`, `engines/conformance/`, or `.github/workflows/ci.yml` change (or on `push` to `main`).
+- **`rust-release.yml`:** Triggers only on manual `workflow_dispatch` or `v*` tag pushes. It builds and verifies release binaries across `ubuntu-latest`, `windows-latest`, and `macos-arm64`, generates `.sha256` checksums, and publishes tag releases without compiling release binaries locally.
