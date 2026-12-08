@@ -1,0 +1,79 @@
+# Architecture
+
+Technical overview of how `/orchestrator` and `/proofstack` coordinate multi-module engineering tasks and enforce deterministic verification across languages and execution runners.
+
+---
+
+## 1. System Overview
+
+The repository separates **task coordination** from **correctness enforcement**:
+
+| Layer | Skill / Component | Responsibility |
+| :--- | :--- | :--- |
+| **Wave Coordination** | `/orchestrator` | Parallel read-only exploration, dependency-ordered wave scheduling, disjoint `Owned Files`, optional Git worktree isolation, and integration verification. |
+| **Formal Guardrails & Delegation** | `/proofstack` | Immutable `LAWS` authoring (`High-Tier`), Low-Inference Work Packets, bounded `Low-Tier` execution (max 3 cycles), zero-token deterministic gate checks, and read-only receipt auditing. |
+| **Deterministic Gate Engine** | Protocol v1 (`gate.mjs` / alternatives) | Mechanical enforcement of law integrity, file ownership, anti-cheat rules, command execution, and cryptographic workspace receipts. |
+
+Both skills work independently or compose together via **Law-Guided Waves**, where `/orchestrator` schedules parallel waves and `/proofstack` locks per-unit `LAWS` and gates every worker output.
+
+---
+
+## 2. Proofstack Execution Model
+
+```text
+[Phase 0: Triage]
+   └── Select playbook (`feature`, `bugfix`, `refactor`, `arena`) & anti-cheat profile(s)
+          │
+          ▼
+[Phase 1: Law Freeze — High-Tier (`lawgiver`)]
+   ├── Author immutable `lawFiles` (contracts, property/regression/characterization tests)
+   ├── Run `init-laws --from-spec` ─▶ `.proofstack/<taskId>.laws.json` (SHA-256 frozen)
+   └── Emit Low-Inference Work Packet (explicit signatures, invariants, disjoint `ownedFiles`)
+          │
+          ▼
+[Phase 2: Bounded Loop — Low-Tier (`worker-lite`, max 3 attempts)]
+   └── Edit ONLY `ownedFiles` ─▶ `verify --laws .proofstack/<taskId>.laws.json`
+                                    ├── Exit 1 (`GATE_FAILED`) ─▶ Fix exact shield diagnostic
+                                    └── Exit 0 (`ALL_LAWS_HOLD`) ─▶ `.proofstack/<taskId>.proof.json`
+          │
+          ▼
+[Phase 3: Independent Audit — High-Tier Read-Only (`formal-auditor`)]
+   ├── Run `check-receipt --laws ... --proof ...` ─▶ Must return `VALID`
+   └── Inspect `git diff HEAD` & `lawFiles` for vacuous proofs, security, and slop ─▶ `SEALED` / `REJECTED`
+```
+
+---
+
+## 3. The Four Deterministic Shields
+
+Every Protocol v1 gate engine evaluates four sequential shields during `verify`:
+
+1. **`lawsIntegrity` (`INTACT` | `TAMPERED`):** Compares raw-byte SHA-256 hashes of every declared `lawFile` against the frozen `.laws.json` manifest.
+2. **`ownership` (`CLEAN` | `VIOLATION`):** Runs `git status --porcelain -uall` (excluding `.proofstack/**`), verifying that every modified, renamed, or untracked file belongs exclusively to `ownedFiles` and never overlaps `lawFiles`.
+3. **`antiCheat` (`CLEAN` | `VIOLATION`):** Scans added lines in tracked unified diffs (`git diff HEAD --unified=0`) and full contents of newly created untracked `ownedFiles` against built-in language profiles (`generic`, `typescript`, `javascript`, `python`, `rust`, `go`, `java`) plus optional custom rules and `maxDiffLines` budgets.
+4. **`commands` (`PASS` | `FAIL` | `SKIPPED`):** Runs configured typecheck, lint, test, and build commands when Shields 1–3 pass (unless `--run-commands-always` is passed), recording exit codes, timings, and output tails.
+
+### Receipt Freshness (`workspaceFingerprint`)
+
+To guarantee that no post-verification edits occurred before auditing, `verify` computes a deterministic SHA-256 `workspaceFingerprint` over:
+- The raw-byte SHA-256 of `.laws.json`, and
+- The lexicographically sorted list of changed non-`.proofstack/` files paired with each file's current SHA-256 (or `DELETED`).
+
+`check-receipt` recomputes this fingerprint against the live workspace and rejects stale or tampered state (`STALE_OR_INVALID`, exit code `1`).
+
+---
+
+## 4. Multi-Engine Boundary & Conformance
+
+Protocol v1 ([protocol-v1.md](../.claude/skills/proofstack/references/protocol-v1.md)) decouples the markdown skill workflow from the gate executable:
+
+- **Default Drop-In Engine:** `.claude/skills/proofstack/scripts/gate.mjs` targets **Node.js 18+** with zero external dependencies and JSDoc type checking (`// @ts-check`).
+- **Conformance Verification:** `engines/conformance/run-conformance.mjs` runs black-box CLI tests against any engine configured via `PROOFSTACK_ENGINE_CMD`, ensuring identical exit codes, JSON schemas, anti-cheat detection, and `workspaceFingerprint` hashes across future TypeScript and Rust engines.
+
+---
+
+## 5. Repository Layout & Installation Model
+
+- `.claude/skills/` and `.claude/agents/` provide a self-contained drop-in installation (`cp -r .claude /path/to/project/`) with no build step required.
+- Ephemeral task manifests and proof receipts live under `.proofstack/` and are excluded from version control via `.gitignore`.
+- `engines/` houses shared conformance tests and alternative gate engine implementations without bloating `.claude/` installations.

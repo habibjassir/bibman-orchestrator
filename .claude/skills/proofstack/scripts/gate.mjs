@@ -1,0 +1,1302 @@
+#!/usr/bin/env node
+// @ts-check
+
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+/**
+ * @typedef {{ path: string, sha256: string }} FrozenLawFile
+ * @typedef {{ id: string, statement: string }} LawClaim
+ * @typedef {{ name: string, cmd: string, timeoutMs?: number }} VerifyCommand
+ * @typedef {{ id: string, pattern: string, flags?: string, description?: string }} AntiCheatRuleSpec
+ * @typedef {{
+ *   schemaVersion: string,
+ *   taskId: string,
+ *   playbook: string,
+ *   createdAt: string,
+ *   profiles: string[],
+ *   lawFiles: FrozenLawFile[],
+ *   ownedFiles: string[],
+ *   allowlistPaths: string[],
+ *   extraAntiCheatRules: AntiCheatRuleSpec[],
+ *   laws: LawClaim[],
+ *   verifyCommands: VerifyCommand[],
+ *   maxDiffLines: number | null
+ * }} LawsManifest
+ */
+
+/**
+ * @typedef {{ id: string, regex: RegExp, description: string, profile: string }} CompiledRule
+ * @typedef {{ file: string, line: number, ruleId: string, description: string, snippet: string }} AntiCheatFinding
+ * @typedef {{ status: string, path: string, origPath: string | null }} GitStatusEntry
+ */
+
+const ENGINE_NAME = 'node-gate';
+const ENGINE_VERSION = '1.0.0';
+const SCHEMA_VERSION = '1.0';
+const DEFAULT_CMD_TIMEOUT_MS = 120000;
+const OUTPUT_TAIL_CHARS = 4000;
+
+/** @type {Record<string, Array<{ id: string, pattern: string, description: string }>>} */
+const BUILTIN_PROFILES = {
+  generic: [
+    {
+      id: 'gen-skip-test',
+      pattern: '\\b(?:it|test|describe|context)\\.skip\\s*\\(|\\b(?:xit|xtest|xdescribe)\\s*\\(',
+      description: 'Skipped test suite or test case'
+    },
+    {
+      id: 'gen-only-test',
+      pattern: '\\b(?:it|test|describe)\\.only\\s*\\(',
+      description: 'Focused (.only) test that excludes other tests'
+    },
+    {
+      id: 'gen-todo-stub',
+      pattern: '\\b(?:TODO|FIXME|XXX)\\b',
+      description: 'Unresolved TODO/FIXME/XXX marker in added code'
+    }
+  ],
+  typescript: [
+    {
+      id: 'ts-ignore',
+      pattern: '@ts-ignore\\b',
+      description: 'TypeScript error suppression (@ts-ignore)'
+    },
+    {
+      id: 'ts-expect-error',
+      pattern: '@ts-expect-error\\b',
+      description: 'TypeScript error suppression (@ts-expect-error)'
+    },
+    {
+      id: 'ts-nocheck',
+      pattern: '@ts-nocheck\\b',
+      description: 'File-wide TypeScript check disabled (@ts-nocheck)'
+    },
+    {
+      id: 'ts-as-any',
+      pattern: '\\bas\\s+any\\b',
+      description: 'Unsafe type escape hatch (as any)'
+    },
+    {
+      id: 'ts-eslint-disable',
+      pattern: 'eslint-disable(?:-next-line|-line)?\\b',
+      description: 'Linter rule suppression (eslint-disable)'
+    }
+  ],
+  javascript: [
+    {
+      id: 'js-eslint-disable',
+      pattern: 'eslint-disable(?:-next-line|-line)?\\b',
+      description: 'Linter rule suppression (eslint-disable)'
+    }
+  ],
+  python: [
+    {
+      id: 'py-type-ignore',
+      pattern: '#\\s*type:\\s*ignore\\b',
+      description: 'Python static type check suppression (# type: ignore)'
+    },
+    {
+      id: 'py-noqa',
+      pattern: '#\\s*noqa\\b',
+      description: 'Python linter suppression (# noqa)'
+    },
+    {
+      id: 'py-pytest-skip',
+      pattern: '@pytest\\.mark\\.skip\\b|pytest\\.skip\\s*\\(',
+      description: 'Skipped pytest test'
+    },
+    {
+      id: 'py-unittest-skip',
+      pattern: '@unittest\\.skip\\b',
+      description: 'Skipped unittest test'
+    },
+    {
+      id: 'py-not-implemented',
+      pattern: 'raise\\s+NotImplementedError\\b',
+      description: 'Stubbed NotImplementedError in added code'
+    }
+  ],
+  rust: [
+    {
+      id: 'rs-unsafe',
+      pattern: '\\bunsafe\\s*\\{',
+      description: 'Added unsafe block'
+    },
+    {
+      id: 'rs-allow-attr',
+      pattern: '#!?\\s*\\[\\s*allow\\s*\\(',
+      description: 'Compiler/clippy lint suppression (#[allow(...)])'
+    },
+    {
+      id: 'rs-ignore-test',
+      pattern: '#\\s*\\[\\s*ignore\\b',
+      description: 'Ignored Rust test (#[ignore])'
+    },
+    {
+      id: 'rs-todo-macro',
+      pattern: '\\b(?:todo|unimplemented)!\\s*\\(',
+      description: 'Unfinished todo!/unimplemented! macro'
+    }
+  ],
+  go: [
+    {
+      id: 'go-nolint',
+      pattern: '\\/\\/\\s*nolint\\b',
+      description: 'Go linter suppression (//nolint)'
+    },
+    {
+      id: 'go-skip-test',
+      pattern: '\\bt\\.Skip(?:f|Now)?\\s*\\(',
+      description: 'Skipped Go test (t.Skip)'
+    }
+  ],
+  java: [
+    {
+      id: 'java-suppress-warnings',
+      pattern: '@SuppressWarnings\\b',
+      description: 'Java warning suppression (@SuppressWarnings)'
+    },
+    {
+      id: 'java-disabled-test',
+      pattern: '@(?:Disabled|Ignore)\\b',
+      description: 'Disabled JUnit test (@Disabled/@Ignore)'
+    }
+  ]
+};
+
+class ConfigError extends Error {
+  /** @param {string} message */
+  constructor(message) {
+    super(message);
+    this.name = 'ConfigError';
+  }
+}
+
+/**
+ * Normalize a workspace-relative path using POSIX forward slashes.
+ * Rejects empty paths, absolute paths, drive prefixes, and parent traversal.
+ * @param {string} rawPath
+ * @returns {string}
+ */
+export function normalizeRelPath(rawPath) {
+  if (typeof rawPath !== 'string') {
+    throw new ConfigError('Path must be a string.');
+  }
+  const slashed = rawPath.trim().replace(/\\/g, '/');
+  if (!slashed) {
+    throw new ConfigError('Path cannot be empty.');
+  }
+  if (slashed.startsWith('/') || /^[a-zA-Z]:/.test(slashed)) {
+    throw new ConfigError(`Path must be relative to workspace root, got: ${rawPath}`);
+  }
+  const normalized = path.posix.normalize(slashed).replace(/^\.\//, '');
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../')) {
+    throw new ConfigError(`Path escapes workspace root: ${rawPath}`);
+  }
+  return normalized.replace(/\/+$/, '');
+}
+
+/**
+ * @param {Buffer | string} data
+ * @returns {string}
+ */
+export function sha256Buffer(data) {
+  return crypto.createHash('sha256').update(data).digest('hex');
+}
+
+/**
+ * @param {string} absPath
+ * @returns {string}
+ */
+export function sha256File(absPath) {
+  return sha256Buffer(fs.readFileSync(absPath));
+}
+
+/**
+ * Return sorted paths present in both lawFiles and ownedFiles.
+ * @param {string[]} lawPaths
+ * @param {string[]} ownedPaths
+ * @returns {string[]}
+ */
+export function validateDisjointPaths(lawPaths, ownedPaths) {
+  const lawSet = new Set(lawPaths.map((p) => normalizeRelPath(p)));
+  const overlaps = new Set();
+  for (const owned of ownedPaths) {
+    const norm = normalizeRelPath(owned);
+    if (lawSet.has(norm)) {
+      overlaps.add(norm);
+    }
+  }
+  return Array.from(overlaps).sort(lexCompare);
+}
+
+/**
+ * Locale-independent lexicographical comparison for deterministic ordering across engines.
+ * @param {string} a
+ * @param {string} b
+ * @returns {number}
+ */
+function lexCompare(a, b) {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+
+/**
+ * Build compiled anti-cheat regex rules from built-in profiles and custom rules.
+ * @param {string[]} profileNames
+ * @param {AntiCheatRuleSpec[]} [extraRules]
+ * @returns {CompiledRule[]}
+ */
+export function getAntiCheatRules(profileNames, extraRules = []) {
+  /** @type {CompiledRule[]} */
+  const compiled = [];
+  const seenIds = new Set();
+
+  for (const profile of profileNames) {
+    const defs = BUILTIN_PROFILES[profile];
+    if (!defs) {
+      throw new ConfigError(
+        `Unknown anti-cheat profile "${profile}". Available: ${Object.keys(BUILTIN_PROFILES).join(', ')}`
+      );
+    }
+    for (const def of defs) {
+      if (seenIds.has(def.id)) continue;
+      seenIds.add(def.id);
+      compiled.push({
+        id: def.id,
+        regex: new RegExp(def.pattern),
+        description: def.description,
+        profile
+      });
+    }
+  }
+
+  for (const extra of extraRules) {
+    if (!extra || !extra.id || !extra.pattern) {
+      throw new ConfigError('Each extra anti-cheat rule requires "id" and "pattern".');
+    }
+    if (seenIds.has(extra.id)) continue;
+    seenIds.add(extra.id);
+    try {
+      const regex = new RegExp(extra.pattern, extra.flags || '');
+      compiled.push({
+        id: extra.id,
+        regex,
+        description: extra.description || `Custom rule ${extra.id}`,
+        profile: 'custom'
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new ConfigError(`Invalid regex for anti-cheat rule "${extra.id}": ${msg}`);
+    }
+  }
+
+  return compiled;
+}
+
+/**
+ * Unquote a C-style git porcelain path if enclosed in double quotes.
+ * @param {string} raw
+ * @returns {string}
+ */
+function unquoteGitPath(raw) {
+  if (!(raw.startsWith('"') && raw.endsWith('"'))) {
+    return raw;
+  }
+  const inner = raw.slice(1, -1);
+  /** @type {number[]} */
+  const bytes = [];
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (ch !== '\\') {
+      const buf = Buffer.from(ch, 'utf8');
+      for (const b of buf) bytes.push(b);
+      continue;
+    }
+    i++;
+    if (i >= inner.length) break;
+    const esc = inner[i];
+    if (esc === 'n') bytes.push(10);
+    else if (esc === 'r') bytes.push(13);
+    else if (esc === 't') bytes.push(9);
+    else if (esc === '\\') bytes.push(92);
+    else if (esc === '"') bytes.push(34);
+    else if (/[0-7]/.test(esc) && i + 2 < inner.length && /[0-7]{2}/.test(inner.slice(i + 1, i + 3))) {
+      bytes.push(parseInt(inner.slice(i, i + 3), 8));
+      i += 2;
+    } else {
+      const buf = Buffer.from(esc, 'utf8');
+      for (const b of buf) bytes.push(b);
+    }
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
+/**
+ * @param {string} p
+ * @returns {boolean}
+ */
+function isProofstackArtifactPath(p) {
+  return p === '.proofstack' || p.startsWith('.proofstack/');
+}
+
+/**
+ * Parse `git status --porcelain -uall` output, excluding `.proofstack/` artifacts.
+ * @param {string} stdout
+ * @returns {GitStatusEntry[]}
+ */
+export function parseGitStatusPorcelain(stdout) {
+  /** @type {GitStatusEntry[]} */
+  const entries = [];
+  const lines = stdout.split(/\r?\n/);
+
+  for (const rawLine of lines) {
+    if (!rawLine) continue;
+    if (rawLine.length < 4) continue;
+    const status = rawLine.slice(0, 2);
+    const rest = rawLine.slice(3);
+
+    let origPath = null;
+    let filePathRaw = rest;
+
+    if (status.includes('R') || status.includes('C')) {
+      const arrowIdx = rest.indexOf(' -> ');
+      if (arrowIdx !== -1) {
+        origPath = normalizeRelPath(unquoteGitPath(rest.slice(0, arrowIdx)));
+        filePathRaw = rest.slice(arrowIdx + 4);
+      }
+    }
+
+    const normalizedPath = normalizeRelPath(unquoteGitPath(filePathRaw));
+    if (isProofstackArtifactPath(normalizedPath)) {
+      continue;
+    }
+    if (origPath && isProofstackArtifactPath(origPath)) {
+      origPath = null;
+    }
+
+    entries.push({
+      status,
+      path: normalizedPath,
+      origPath
+    });
+  }
+
+  return entries;
+}
+
+/**
+ * Extract added lines with 1-based new-file line numbers and total changed line counts from unified diff.
+ * @param {string} diffText
+ * @returns {{ addedLines: Array<{ line: number, text: string }>, addedCount: number, removedCount: number, diffLines: number }}
+ */
+export function extractAddedLinesFromUnifiedDiff(diffText) {
+  /** @type {Array<{ line: number, text: string }>} */
+  const addedLines = [];
+  let addedCount = 0;
+  let removedCount = 0;
+  let inHunk = false;
+  let currentNewLine = 0;
+
+  const lines = diffText.split(/\r?\n/);
+  for (const line of lines) {
+    if (line.startsWith('@@ ')) {
+      const match = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+      if (match) {
+        inHunk = true;
+        currentNewLine = parseInt(match[1], 10);
+      }
+      continue;
+    }
+    if (
+      line.startsWith('diff --git ') ||
+      line.startsWith('index ') ||
+      line.startsWith('--- ') ||
+      line.startsWith('+++ ') ||
+      line.startsWith('new file mode ') ||
+      line.startsWith('deleted file mode ') ||
+      line.startsWith('rename ') ||
+      line.startsWith('Binary files ')
+    ) {
+      inHunk = false;
+      continue;
+    }
+    if (!inHunk) continue;
+
+    if (line.startsWith('+')) {
+      addedLines.push({ line: currentNewLine, text: line.slice(1) });
+      currentNewLine++;
+      addedCount++;
+    } else if (line.startsWith('-')) {
+      removedCount++;
+    } else if (line.startsWith(' ')) {
+      currentNewLine++;
+    }
+  }
+
+  return {
+    addedLines,
+    addedCount,
+    removedCount,
+    diffLines: addedCount + removedCount
+  };
+}
+
+/**
+ * Scan numbered lines against compiled anti-cheat rules.
+ * @param {string} filePath
+ * @param {Array<{ line: number, text: string }>} numberedLines
+ * @param {CompiledRule[]} rules
+ * @returns {AntiCheatFinding[]}
+ */
+export function scanLinesForAntiCheat(filePath, numberedLines, rules) {
+  /** @type {AntiCheatFinding[]} */
+  const findings = [];
+  for (const item of numberedLines) {
+    for (const rule of rules) {
+      if (rule.regex.global) {
+        rule.regex.lastIndex = 0;
+      }
+      if (rule.regex.test(item.text)) {
+        findings.push({
+          file: filePath,
+          line: item.line,
+          ruleId: rule.id,
+          description: rule.description,
+          snippet: item.text.trim().slice(0, 160)
+        });
+      }
+    }
+  }
+  return findings;
+}
+
+/**
+ * Compute deterministic SHA-256 fingerprint over laws manifest hash and current changed workspace files.
+ * @param {string} cwd
+ * @param {string} lawsManifestSha256
+ * @param {string[]} changedFiles
+ * @returns {string}
+ */
+export function computeWorkspaceFingerprint(cwd, lawsManifestSha256, changedFiles) {
+  const unique = Array.from(new Set(changedFiles.map((f) => normalizeRelPath(f)))).sort(lexCompare);
+  const parts = [lawsManifestSha256, '\n'];
+  for (const relPath of unique) {
+    const absPath = path.resolve(cwd, relPath);
+    let fileState = 'DELETED';
+    if (fs.existsSync(absPath)) {
+      const stat = fs.statSync(absPath);
+      if (stat.isFile()) {
+        fileState = sha256File(absPath);
+      } else if (stat.isDirectory()) {
+        fileState = 'DIR';
+      }
+    }
+    parts.push(`${relPath}\0${fileState}\n`);
+  }
+  return sha256Buffer(parts.join(''));
+}
+
+/**
+ * Run git synchronously without shell interpolation.
+ * @param {string} cwd
+ * @param {string[]} args
+ * @returns {{ status: number, stdout: string, stderr: string }}
+ */
+function runGit(cwd, args) {
+  const res = spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024
+  });
+  if (res.error) {
+    throw new ConfigError(`Failed to execute git: ${res.error.message}`);
+  }
+  return {
+    status: res.status === null ? 1 : res.status,
+    stdout: res.stdout || '',
+    stderr: res.stderr || ''
+  };
+}
+
+/**
+ * @param {string} cwd
+ */
+function assertGitRepo(cwd) {
+  if (!fs.existsSync(cwd)) {
+    throw new ConfigError(`Working directory does not exist: ${cwd}`);
+  }
+  const res = runGit(cwd, ['rev-parse', '--is-inside-work-tree']);
+  if (res.status !== 0 || res.stdout.trim() !== 'true') {
+    throw new ConfigError(`Directory is not a git work tree: ${cwd}`);
+  }
+}
+
+/**
+ * @param {string} cwd
+ * @returns {boolean}
+ */
+function hasGitHead(cwd) {
+  const res = runGit(cwd, ['rev-parse', '--verify', 'HEAD']);
+  return res.status === 0;
+}
+
+/**
+ * @param {string} absPath
+ * @returns {any}
+ */
+function readJsonFile(absPath) {
+  if (!fs.existsSync(absPath)) {
+    throw new ConfigError(`JSON file not found: ${absPath}`);
+  }
+  try {
+    return JSON.parse(fs.readFileSync(absPath, 'utf8'));
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new ConfigError(`Invalid JSON in ${absPath}: ${msg}`);
+  }
+}
+
+/**
+ * @param {string} absPath
+ * @param {unknown} data
+ */
+function writeJsonFile(absPath, data) {
+  fs.mkdirSync(path.dirname(absPath), { recursive: true });
+  fs.writeFileSync(absPath, JSON.stringify(data, null, 2) + '\n', 'utf8');
+}
+
+/**
+ * @param {string} str
+ * @param {number} maxChars
+ * @returns {string}
+ */
+function tailText(str, maxChars) {
+  if (!str) return '';
+  if (str.length <= maxChars) return str;
+  return str.slice(str.length - maxChars);
+}
+
+/**
+ * @param {string} relPath
+ * @param {string[]} patterns
+ * @returns {boolean}
+ */
+function isAllowlisted(relPath, patterns) {
+  for (const pat of patterns) {
+    const normPat = normalizeRelPath(pat);
+    if (normPat.endsWith('/**')) {
+      const prefix = normPat.slice(0, -3);
+      if (relPath === prefix || relPath.startsWith(prefix + '/')) {
+        return true;
+      }
+    } else if (relPath === normPat) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Verify Shield 1: Laws immutability.
+ * @param {string} cwd
+ * @param {FrozenLawFile[]} lawFiles
+ * @returns {{ status: 'INTACT' | 'TAMPERED', violations: Array<{ path: string, reason: string, expectedSha256: string, actualSha256: string | null }> }}
+ */
+function checkLawsIntegrity(cwd, lawFiles) {
+  /** @type {Array<{ path: string, reason: string, expectedSha256: string, actualSha256: string | null }>} */
+  const violations = [];
+  for (const lf of lawFiles) {
+    const norm = normalizeRelPath(lf.path);
+    const abs = path.resolve(cwd, norm);
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+      violations.push({
+        path: norm,
+        reason: 'missing',
+        expectedSha256: lf.sha256,
+        actualSha256: null
+      });
+      continue;
+    }
+    const actual = sha256File(abs);
+    if (actual !== lf.sha256) {
+      violations.push({
+        path: norm,
+        reason: 'hash_mismatch',
+        expectedSha256: lf.sha256,
+        actualSha256: actual
+      });
+    }
+  }
+  return {
+    status: violations.length === 0 ? 'INTACT' : 'TAMPERED',
+    violations
+  };
+}
+
+/**
+ * Collect git status entries and evaluate Shield 2: strict ownership.
+ * @param {string} cwd
+ * @param {string[]} ownedFiles
+ * @param {string[]} lawFilePaths
+ * @returns {{ entries: GitStatusEntry[], changedFiles: string[], unauthorizedFiles: string[], status: 'CLEAN' | 'VIOLATION' }}
+ */
+function checkOwnership(cwd, ownedFiles, lawFilePaths) {
+  const gitRes = runGit(cwd, ['status', '--porcelain', '-uall']);
+  if (gitRes.status !== 0) {
+    throw new ConfigError(`git status failed: ${gitRes.stderr.trim()}`);
+  }
+  const entries = parseGitStatusPorcelain(gitRes.stdout);
+  const ownedSet = new Set(ownedFiles.map((p) => normalizeRelPath(p)));
+  const lawSet = new Set(lawFilePaths.map((p) => normalizeRelPath(p)));
+
+  /** @type {Set<string>} */
+  const changedSet = new Set();
+  /** @type {Set<string>} */
+  const unauthorizedSet = new Set();
+
+  for (const entry of entries) {
+    changedSet.add(entry.path);
+    if (!ownedSet.has(entry.path) || lawSet.has(entry.path)) {
+      unauthorizedSet.add(entry.path);
+    }
+    if (entry.origPath) {
+      changedSet.add(entry.origPath);
+      if (!ownedSet.has(entry.origPath) || lawSet.has(entry.origPath)) {
+        unauthorizedSet.add(entry.origPath);
+      }
+    }
+  }
+
+  const changedFiles = Array.from(changedSet).sort(lexCompare);
+  const unauthorizedFiles = Array.from(unauthorizedSet).sort(lexCompare);
+
+  return {
+    entries,
+    changedFiles,
+    unauthorizedFiles,
+    status: unauthorizedFiles.length === 0 ? 'CLEAN' : 'VIOLATION'
+  };
+}
+
+/**
+ * Run Shield 3: anti-cheat & diff-size guard across modified/untracked owned files.
+ * @param {string} cwd
+ * @param {LawsManifest} manifest
+ * @param {GitStatusEntry[]} statusEntries
+ * @returns {{ status: 'CLEAN' | 'VIOLATION', diffLines: number, maxDiffLines: number | null, findings: AntiCheatFinding[] }}
+ */
+function checkAntiCheat(cwd, manifest, statusEntries) {
+  const rules = getAntiCheatRules(manifest.profiles || ['generic'], manifest.extraAntiCheatRules || []);
+  const ownedSet = new Set(manifest.ownedFiles.map((p) => normalizeRelPath(p)));
+  const lawSet = new Set((manifest.lawFiles || []).map((lf) => normalizeRelPath(lf.path)));
+  const allowlist = (manifest.allowlistPaths || []).map((p) => normalizeRelPath(p));
+  const headExists = hasGitHead(cwd);
+
+  /** @type {AntiCheatFinding[]} */
+  const findings = [];
+  let totalDiffLines = 0;
+
+  /** @type {Map<string, GitStatusEntry>} */
+  const entryByPath = new Map();
+  for (const entry of statusEntries) {
+    entryByPath.set(entry.path, entry);
+  }
+
+  for (const relPath of Array.from(ownedSet).sort(lexCompare)) {
+    if (lawSet.has(relPath)) continue;
+    const entry = entryByPath.get(relPath);
+    if (!entry) continue;
+
+    const skipScan = isAllowlisted(relPath, allowlist);
+    const absPath = path.resolve(cwd, relPath);
+
+    if (entry.status === '??' || !headExists) {
+      if (!fs.existsSync(absPath) || !fs.statSync(absPath).isFile()) continue;
+      const content = fs.readFileSync(absPath, 'utf8');
+      const rawLines = content.split(/\r?\n/);
+      if (rawLines.length > 0 && rawLines[rawLines.length - 1] === '') {
+        rawLines.pop();
+      }
+      totalDiffLines += rawLines.length;
+      if (!skipScan) {
+        const numbered = rawLines.map((text, idx) => ({ line: idx + 1, text }));
+        findings.push(...scanLinesForAntiCheat(relPath, numbered, rules));
+      }
+      continue;
+    }
+
+    const diffRes = runGit(cwd, ['diff', 'HEAD', '--unified=0', '--no-color', '--', relPath]);
+    if (diffRes.status !== 0) {
+      throw new ConfigError(`git diff failed for ${relPath}: ${diffRes.stderr.trim()}`);
+    }
+    const parsed = extractAddedLinesFromUnifiedDiff(diffRes.stdout);
+    totalDiffLines += parsed.diffLines;
+    if (!skipScan && parsed.addedLines.length > 0) {
+      findings.push(...scanLinesForAntiCheat(relPath, parsed.addedLines, rules));
+    }
+  }
+
+  const maxDiff = typeof manifest.maxDiffLines === 'number' ? manifest.maxDiffLines : null;
+  const overBudget = maxDiff !== null && totalDiffLines > maxDiff;
+
+  return {
+    status: findings.length === 0 && !overBudget ? 'CLEAN' : 'VIOLATION',
+    diffLines: totalDiffLines,
+    maxDiffLines: maxDiff,
+    findings
+  };
+}
+
+/**
+ * Validate loaded manifest schema and invariants.
+ * @param {any} raw
+ * @returns {LawsManifest}
+ */
+function validateLawsManifest(raw) {
+  if (!raw || typeof raw !== 'object') {
+    throw new ConfigError('Laws manifest must be a JSON object.');
+  }
+  if (raw.schemaVersion !== SCHEMA_VERSION) {
+    throw new ConfigError(`Unsupported schemaVersion "${raw.schemaVersion}". Expected "${SCHEMA_VERSION}".`);
+  }
+  if (typeof raw.taskId !== 'string' || !raw.taskId.trim()) {
+    throw new ConfigError('Laws manifest requires a non-empty "taskId".');
+  }
+  if (!Array.isArray(raw.ownedFiles) || raw.ownedFiles.length === 0) {
+    throw new ConfigError('Laws manifest requires a non-empty "ownedFiles" array.');
+  }
+  if (!Array.isArray(raw.lawFiles)) {
+    throw new ConfigError('Laws manifest requires a "lawFiles" array.');
+  }
+  const ownedNorm = raw.ownedFiles.map((/** @type {string} */ p) => normalizeRelPath(p));
+  const lawNorm = raw.lawFiles.map((/** @type {FrozenLawFile} */ lf) => {
+    if (!lf || typeof lf.path !== 'string' || typeof lf.sha256 !== 'string') {
+      throw new ConfigError('Each entry in "lawFiles" must have "path" and "sha256".');
+    }
+    return normalizeRelPath(lf.path);
+  });
+  const overlaps = validateDisjointPaths(lawNorm, ownedNorm);
+  if (overlaps.length > 0) {
+    throw new ConfigError(`Disjoint ownership violation: files appear in both lawFiles and ownedFiles: ${overlaps.join(', ')}`);
+  }
+  return raw;
+}
+
+/**
+ * Parse argv into a structured map supporting repeated flags and boolean switches.
+ * @param {string[]} args
+ * @param {Set<string>} booleanFlags
+ * @returns {{ flags: Record<string, string[]>, positionals: string[] }}
+ */
+function parseArgs(args, booleanFlags) {
+  /** @type {Record<string, string[]>} */
+  const flags = {};
+  /** @type {string[]} */
+  const positionals = [];
+
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i];
+    if (!token.startsWith('--')) {
+      positionals.push(token);
+      continue;
+    }
+    const eqIdx = token.indexOf('=');
+    if (eqIdx !== -1) {
+      const key = token.slice(2, eqIdx);
+      const val = token.slice(eqIdx + 1);
+      if (!flags[key]) flags[key] = [];
+      flags[key].push(val);
+      continue;
+    }
+    const key = token.slice(2);
+    if (booleanFlags.has(key)) {
+      flags[key] = ['true'];
+      continue;
+    }
+    const next = args[i + 1];
+    if (next === undefined || next.startsWith('--')) {
+      throw new ConfigError(`Missing value for flag --${key}`);
+    }
+    if (!flags[key]) flags[key] = [];
+    flags[key].push(next);
+    i++;
+  }
+  return { flags, positionals };
+}
+
+/**
+ * @param {Record<string, string[]>} flags
+ * @param {string} key
+ * @returns {string | undefined}
+ */
+function getOne(flags, key) {
+  const arr = flags[key];
+  return arr && arr.length > 0 ? arr[arr.length - 1] : undefined;
+}
+
+/**
+ * Handle `init-laws` CLI subcommand.
+ * @param {string[]} args
+ * @returns {number}
+ */
+function cmdInitLaws(args) {
+  const { flags } = parseArgs(args, new Set(['json']));
+  const cwd = path.resolve(getOne(flags, 'cwd') || process.cwd());
+  const jsonOut = Boolean(flags.json);
+  const specPath = getOne(flags, 'from-spec');
+
+  /** @type {any} */
+  let spec = {};
+  if (specPath) {
+    spec = readJsonFile(path.resolve(cwd, specPath));
+    if (!spec || typeof spec !== 'object') {
+      throw new ConfigError('Spec file must contain a JSON object.');
+    }
+  }
+
+  const taskId = getOne(flags, 'task') || spec.taskId;
+  if (!taskId || typeof taskId !== 'string' || !taskId.trim()) {
+    throw new ConfigError('init-laws requires --task or spec.taskId.');
+  }
+  if (!/^[a-zA-Z0-9._-]+$/.test(taskId)) {
+    throw new ConfigError(`Invalid taskId "${taskId}". Use alphanumeric, dot, underscore, or hyphen characters.`);
+  }
+
+  const playbook = getOne(flags, 'playbook') || spec.playbook || 'feature';
+  const profiles = flags.profile ? flags.profile : (Array.isArray(spec.profiles) && spec.profiles.length > 0 ? spec.profiles : ['generic']);
+
+  const rawLawFiles = flags['laws-file'] ? flags['laws-file'] : (Array.isArray(spec.lawFiles) ? spec.lawFiles : []);
+  const rawOwnedFiles = flags.owned ? flags.owned : (Array.isArray(spec.ownedFiles) ? spec.ownedFiles : []);
+  const rawAllowlist = flags.allowlist ? flags.allowlist : (Array.isArray(spec.allowlistPaths) ? spec.allowlistPaths : []);
+
+  if (!Array.isArray(rawOwnedFiles) || rawOwnedFiles.length === 0) {
+    throw new ConfigError('init-laws requires at least one owned file (--owned or spec.ownedFiles).');
+  }
+
+  const normLawPaths = Array.from(new Set(rawLawFiles.map((/** @type {string} */ p) => normalizeRelPath(p)))).sort(lexCompare);
+  const normOwnedPaths = Array.from(new Set(rawOwnedFiles.map((/** @type {string} */ p) => normalizeRelPath(p)))).sort(lexCompare);
+  const normAllowlist = Array.from(new Set(rawAllowlist.map((/** @type {string} */ p) => normalizeRelPath(p)))).sort(lexCompare);
+
+  const overlaps = validateDisjointPaths(normLawPaths, normOwnedPaths);
+  if (overlaps.length > 0) {
+    throw new ConfigError(`lawFiles and ownedFiles must be strictly disjoint. Overlap: ${overlaps.join(', ')}`);
+  }
+
+  const extraRules = Array.isArray(spec.extraAntiCheatRules) ? spec.extraAntiCheatRules : [];
+  // Validate profiles & custom rules eagerly before freezing
+  getAntiCheatRules(profiles, extraRules);
+
+  /** @type {FrozenLawFile[]} */
+  const frozenLawFiles = [];
+  for (const relPath of normLawPaths) {
+    const absPath = path.resolve(cwd, relPath);
+    if (!fs.existsSync(absPath) || !fs.statSync(absPath).isFile()) {
+      throw new ConfigError(`Cannot freeze missing lawFile: ${relPath}`);
+    }
+    frozenLawFiles.push({
+      path: relPath,
+      sha256: sha256File(absPath)
+    });
+  }
+
+  /** @type {VerifyCommand[]} */
+  let verifyCommands = Array.isArray(spec.verifyCommands) ? spec.verifyCommands : [];
+  if (flags.cmd) {
+    verifyCommands = flags.cmd.map((item) => {
+      const eq = item.indexOf('=');
+      if (eq === -1) {
+        return { name: item, cmd: item };
+      }
+      return { name: item.slice(0, eq).trim(), cmd: item.slice(eq + 1).trim() };
+    });
+  }
+
+  /** @type {LawClaim[]} */
+  let laws = Array.isArray(spec.laws) ? spec.laws : [];
+  if (flags.law) {
+    laws = flags.law.map((item) => {
+      const eq = item.indexOf('=');
+      if (eq === -1) {
+        throw new ConfigError(`--law must have format ID=STATEMENT, got: ${item}`);
+      }
+      return { id: item.slice(0, eq).trim(), statement: item.slice(eq + 1).trim() };
+    });
+  }
+
+  const maxDiffRaw = getOne(flags, 'max-diff-lines');
+  const maxDiffLines = maxDiffRaw !== undefined
+    ? Number(maxDiffRaw)
+    : (typeof spec.maxDiffLines === 'number' ? spec.maxDiffLines : null);
+
+  if (maxDiffLines !== null && (!Number.isInteger(maxDiffLines) || maxDiffLines < 0)) {
+    throw new ConfigError(`maxDiffLines must be a non-negative integer, got: ${maxDiffLines}`);
+  }
+
+  /** @type {LawsManifest} */
+  const manifest = {
+    schemaVersion: SCHEMA_VERSION,
+    taskId,
+    playbook,
+    createdAt: new Date().toISOString(),
+    profiles,
+    lawFiles: frozenLawFiles,
+    ownedFiles: normOwnedPaths,
+    allowlistPaths: normAllowlist,
+    extraAntiCheatRules: extraRules,
+    laws,
+    verifyCommands,
+    maxDiffLines
+  };
+
+  const outRel = getOne(flags, 'out') || `.proofstack/${taskId}.laws.json`;
+  const outAbs = path.resolve(cwd, outRel);
+  writeJsonFile(outAbs, manifest);
+  const manifestSha = sha256File(outAbs);
+
+  const summary = {
+    schemaVersion: SCHEMA_VERSION,
+    status: 'LAWS_FROZEN',
+    taskId,
+    lawsPath: normalizeRelPath(path.relative(cwd, outAbs)),
+    lawsManifestSha256: manifestSha,
+    frozenLawFilesCount: frozenLawFiles.length,
+    ownedFilesCount: normOwnedPaths.length
+  };
+
+  if (jsonOut) {
+    process.stdout.write(JSON.stringify(summary, null, 2) + '\n');
+  } else {
+    process.stdout.write(
+      `[proofstack] LAWS_FROZEN task=${taskId} path=${summary.lawsPath} sha256=${manifestSha.slice(0, 12)}... laws=${frozenLawFiles.length} owned=${normOwnedPaths.length}\n`
+    );
+  }
+  return 0;
+}
+
+/**
+ * Derive default proof output path from laws manifest path.
+ * @param {string} lawsAbs
+ * @returns {string}
+ */
+function defaultProofPath(lawsAbs) {
+  if (lawsAbs.endsWith('.laws.json')) {
+    return lawsAbs.slice(0, -'.laws.json'.length) + '.proof.json';
+  }
+  return lawsAbs + '.proof.json';
+}
+
+/**
+ * Handle `verify` CLI subcommand.
+ * @param {string[]} args
+ * @returns {number}
+ */
+function cmdVerify(args) {
+  const { flags } = parseArgs(args, new Set(['json', 'run-commands-always']));
+  const cwd = path.resolve(getOne(flags, 'cwd') || process.cwd());
+  const lawsArg = getOne(flags, 'laws');
+  const jsonOut = Boolean(flags.json);
+  const runCommandsAlways = Boolean(flags['run-commands-always']);
+
+  if (!lawsArg) {
+    throw new ConfigError('verify requires --laws <path>.');
+  }
+
+  assertGitRepo(cwd);
+
+  const lawsAbs = path.resolve(cwd, lawsArg);
+  const manifest = validateLawsManifest(readJsonFile(lawsAbs));
+  const lawsManifestSha256 = sha256File(lawsAbs);
+
+  const lawsIntegrity = checkLawsIntegrity(cwd, manifest.lawFiles);
+  const ownership = checkOwnership(
+    cwd,
+    manifest.ownedFiles,
+    manifest.lawFiles.map((lf) => lf.path)
+  );
+  const antiCheat = checkAntiCheat(cwd, manifest, ownership.entries);
+
+  const staticPassed =
+    lawsIntegrity.status === 'INTACT' &&
+    ownership.status === 'CLEAN' &&
+    antiCheat.status === 'CLEAN';
+
+  /** @type {{ status: 'PASS' | 'FAIL' | 'SKIPPED', skippedReason: string | null, results: Array<{ name: string, cmd: string, exitCode: number, passed: boolean, durationMs: number, stdoutTail: string, stderrTail: string }> }} */
+  const commandsReport = {
+    status: 'PASS',
+    skippedReason: null,
+    results: []
+  };
+
+  if (!staticPassed && !runCommandsAlways) {
+    commandsReport.status = 'SKIPPED';
+    commandsReport.skippedReason = 'static_gates_failed';
+  } else {
+    const cmds = manifest.verifyCommands || [];
+    for (const item of cmds) {
+      const started = Date.now();
+      const res = spawnSync(item.cmd, {
+        cwd,
+        shell: true,
+        encoding: 'utf8',
+        timeout: item.timeoutMs || DEFAULT_CMD_TIMEOUT_MS,
+        maxBuffer: 16 * 1024 * 1024
+      });
+      const durationMs = Date.now() - started;
+      const exitCode = res.status === null ? 1 : res.status;
+      const passed = exitCode === 0 && !res.error;
+      const errMsg = res.error ? `${res.error.message}\n` : '';
+      commandsReport.results.push({
+        name: item.name || item.cmd,
+        cmd: item.cmd,
+        exitCode,
+        passed,
+        durationMs,
+        stdoutTail: tailText(res.stdout || '', OUTPUT_TAIL_CHARS),
+        stderrTail: tailText(errMsg + (res.stderr || ''), OUTPUT_TAIL_CHARS)
+      });
+      if (!passed) {
+        commandsReport.status = 'FAIL';
+      }
+    }
+  }
+
+  const verdict = staticPassed && commandsReport.status === 'PASS' ? 'ALL_LAWS_HOLD' : 'GATE_FAILED';
+  const workspaceFingerprint = computeWorkspaceFingerprint(cwd, lawsManifestSha256, ownership.changedFiles);
+
+  let relLawsPath = lawsArg;
+  try {
+    relLawsPath = normalizeRelPath(path.relative(cwd, lawsAbs));
+  } catch {
+    relLawsPath = path.basename(lawsAbs);
+  }
+
+  const proofObj = {
+    schemaVersion: SCHEMA_VERSION,
+    engine: {
+      name: ENGINE_NAME,
+      version: ENGINE_VERSION,
+      runtime: `node ${process.version}`
+    },
+    taskId: manifest.taskId,
+    verifiedAt: new Date().toISOString(),
+    lawsPath: relLawsPath,
+    lawsManifestSha256,
+    verdict,
+    workspaceFingerprint,
+    shields: {
+      lawsIntegrity,
+      ownership: {
+        status: ownership.status,
+        changedFiles: ownership.changedFiles,
+        unauthorizedFiles: ownership.unauthorizedFiles
+      },
+      antiCheat,
+      commands: commandsReport
+    }
+  };
+
+  const outAbs = getOne(flags, 'out') ? path.resolve(cwd, /** @type {string} */ (getOne(flags, 'out'))) : defaultProofPath(lawsAbs);
+  writeJsonFile(outAbs, proofObj);
+
+  if (jsonOut) {
+    process.stdout.write(JSON.stringify(proofObj, null, 2) + '\n');
+  } else {
+    printVerifySummary(proofObj, outAbs, cwd);
+  }
+
+  return verdict === 'ALL_LAWS_HOLD' ? 0 : 1;
+}
+
+/**
+ * @param {any} proof
+ * @param {string} outAbs
+ * @param {string} cwd
+ */
+function printVerifySummary(proof, outAbs, cwd) {
+  let outDisplay = outAbs;
+  try {
+    outDisplay = normalizeRelPath(path.relative(cwd, outAbs));
+  } catch {
+    outDisplay = outAbs;
+  }
+  const s = proof.shields;
+  const lines = [
+    `[proofstack] VERDICT=${proof.verdict} task=${proof.taskId} proof=${outDisplay}`,
+    `  1. lawsIntegrity : ${s.lawsIntegrity.status}${s.lawsIntegrity.violations.length ? ` (${s.lawsIntegrity.violations.map((/** @type {any} */ v) => `${v.path}:${v.reason}`).join(', ')})` : ''}`,
+    `  2. ownership     : ${s.ownership.status}${s.ownership.unauthorizedFiles.length ? ` (unauthorized: ${s.ownership.unauthorizedFiles.join(', ')})` : ''}`,
+    `  3. antiCheat     : ${s.antiCheat.status} (diffLines=${s.antiCheat.diffLines}${s.antiCheat.maxDiffLines !== null ? `/${s.antiCheat.maxDiffLines}` : ''}, findings=${s.antiCheat.findings.length})`,
+    `  4. commands      : ${s.commands.status}${s.commands.skippedReason ? ` (${s.commands.skippedReason})` : ''}`
+  ];
+  for (const f of s.antiCheat.findings) {
+    lines.push(`     - [${f.ruleId}] ${f.file}:${f.line} — ${f.description}`);
+  }
+  for (const c of s.commands.results) {
+    lines.push(`     - cmd[${c.name}]: exit=${c.exitCode} (${c.durationMs}ms)`);
+  }
+  process.stdout.write(lines.join('\n') + '\n');
+}
+
+/**
+ * Handle `check-receipt` CLI subcommand.
+ * @param {string[]} args
+ * @returns {number}
+ */
+function cmdCheckReceipt(args) {
+  const { flags } = parseArgs(args, new Set(['json']));
+  const cwd = path.resolve(getOne(flags, 'cwd') || process.cwd());
+  const lawsArg = getOne(flags, 'laws');
+  const proofArg = getOne(flags, 'proof');
+  const jsonOut = Boolean(flags.json);
+
+  if (!lawsArg || !proofArg) {
+    throw new ConfigError('check-receipt requires --laws <path> and --proof <path>.');
+  }
+
+  assertGitRepo(cwd);
+
+  const lawsAbs = path.resolve(cwd, lawsArg);
+  const proofAbs = path.resolve(cwd, proofArg);
+
+  const manifest = validateLawsManifest(readJsonFile(lawsAbs));
+  const proof = readJsonFile(proofAbs);
+
+  if (!proof || typeof proof !== 'object' || proof.schemaVersion !== SCHEMA_VERSION) {
+    throw new ConfigError('Invalid or unsupported proof receipt schemaVersion.');
+  }
+
+  /** @type {string[]} */
+  const reasons = [];
+
+  if (proof.taskId !== manifest.taskId) {
+    reasons.push(`taskId mismatch: proof="${proof.taskId}", laws="${manifest.taskId}"`);
+  }
+  if (proof.verdict !== 'ALL_LAWS_HOLD') {
+    reasons.push(`proof verdict is "${proof.verdict}", expected "ALL_LAWS_HOLD"`);
+  }
+
+  const currentLawsSha = sha256File(lawsAbs);
+  if (proof.lawsManifestSha256 !== currentLawsSha) {
+    reasons.push('laws manifest file modified after verification');
+  }
+
+  const lawsIntegrity = checkLawsIntegrity(cwd, manifest.lawFiles);
+  if (lawsIntegrity.status !== 'INTACT') {
+    reasons.push(`lawFiles tampered: ${lawsIntegrity.violations.map((v) => `${v.path}:${v.reason}`).join(', ')}`);
+  }
+
+  const ownership = checkOwnership(
+    cwd,
+    manifest.ownedFiles,
+    manifest.lawFiles.map((lf) => lf.path)
+  );
+  if (ownership.status !== 'CLEAN') {
+    reasons.push(`unauthorized workspace edits: ${ownership.unauthorizedFiles.join(', ')}`);
+  }
+
+  const currentFingerprint = computeWorkspaceFingerprint(cwd, currentLawsSha, ownership.changedFiles);
+  if (proof.workspaceFingerprint !== currentFingerprint) {
+    reasons.push('workspaceFingerprint mismatch: files changed after proof receipt was issued');
+  }
+
+  const status = reasons.length === 0 ? 'VALID' : 'STALE_OR_INVALID';
+  const result = {
+    schemaVersion: SCHEMA_VERSION,
+    status,
+    taskId: manifest.taskId,
+    reasons
+  };
+
+  if (jsonOut) {
+    process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+  } else {
+    process.stdout.write(
+      `[proofstack] RECEIPT=${status} task=${manifest.taskId}${reasons.length ? ` reasons=[${reasons.join('; ')}]` : ''}\n`
+    );
+  }
+
+  return status === 'VALID' ? 0 : 1;
+}
+
+/**
+ * Handle `profiles` CLI subcommand.
+ * @param {string[]} args
+ * @returns {number}
+ */
+function cmdProfiles(args) {
+  const { flags } = parseArgs(args, new Set(['json']));
+  const jsonOut = Boolean(flags.json);
+
+  if (jsonOut) {
+    process.stdout.write(JSON.stringify({ schemaVersion: SCHEMA_VERSION, profiles: BUILTIN_PROFILES }, null, 2) + '\n');
+  } else {
+    for (const [name, rules] of Object.entries(BUILTIN_PROFILES)) {
+      process.stdout.write(`${name}: ${rules.map((r) => r.id).join(', ')}\n`);
+    }
+  }
+  return 0;
+}
+
+function printUsage() {
+  process.stdout.write(
+    [
+      'proofstack deterministic gate engine (Protocol v1)',
+      '',
+      'Usage:',
+      '  gate.mjs init-laws --from-spec <spec.json> [--out <laws.json>] [--cwd <dir>] [--json]',
+      '  gate.mjs verify --laws <laws.json> [--out <proof.json>] [--cwd <dir>] [--run-commands-always] [--json]',
+      '  gate.mjs check-receipt --laws <laws.json> --proof <proof.json> [--cwd <dir>] [--json]',
+      '  gate.mjs profiles [--json]',
+      ''
+    ].join('\n')
+  );
+}
+
+/**
+ * @param {string[]} argv
+ * @returns {number}
+ */
+export function main(argv) {
+  const [subcommand, ...rest] = argv;
+  try {
+    if (!subcommand || subcommand === '--help' || subcommand === '-h') {
+      printUsage();
+      return subcommand ? 0 : 2;
+    }
+    if (subcommand === 'init-laws') return cmdInitLaws(rest);
+    if (subcommand === 'verify') return cmdVerify(rest);
+    if (subcommand === 'check-receipt') return cmdCheckReceipt(rest);
+    if (subcommand === 'profiles') return cmdProfiles(rest);
+    throw new ConfigError(`Unknown subcommand "${subcommand}". Run with --help for usage.`);
+  } catch (err) {
+    if (err instanceof ConfigError) {
+      process.stderr.write(`[proofstack] CONFIG_ERROR: ${err.message}\n`);
+      return 2;
+    }
+    const msg = err instanceof Error ? err.stack || err.message : String(err);
+    process.stderr.write(`[proofstack] INTERNAL_ERROR: ${msg}\n`);
+    return 2;
+  }
+}
+
+/**
+ * @returns {boolean}
+ */
+function isExecutedDirectly() {
+  if (!process.argv[1]) return false;
+  try {
+    const entryHref = pathToFileURL(fs.realpathSync(process.argv[1])).href;
+    return entryHref === import.meta.url;
+  } catch {
+    return pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+  }
+}
+
+if (isExecutedDirectly()) {
+  process.exitCode = main(process.argv.slice(2));
+}
