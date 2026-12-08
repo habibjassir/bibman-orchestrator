@@ -147,6 +147,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ github.ref_name }}
         shell: bash
         run: |
@@ -162,8 +163,8 @@ jobs:
           Verify downloaded binaries with `SHA256SUMS.txt` and `gh attestation verify <binary> --repo habibjassir/bibman-orchestrator`.
           EOF
           )
-          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" artifacts/* --clobber
+          if gh release view "$TAG_NAME" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" artifacts/* --repo "$GH_REPO" --clobber
           else
-            gh release create "$TAG_NAME" artifacts/* --title "$TAG_NAME" --notes "$RELEASE_HEADER" --generate-notes
+            gh release create "$TAG_NAME" artifacts/* --repo "$GH_REPO" --title "$TAG_NAME" --notes "$RELEASE_HEADER" --generate-notes
           fi
