@@ -1,0 +1,76 @@
+# Workflows & Subagent Roles
+
+Bibman Orchestrator provides two composable workflows: **`/orchestrator`** for wave-based parallel execution and **`/proofstack`** for formal-first immutable contracts and zero-token verification gates.
+
+---
+
+## 1. `/orchestrator` — Wave-Based Parallel Execution
+
+Turns complex, multi-file engineering tasks into dependency-ordered waves with disjoint `Owned Files`, optional Git worktree isolation, a mandatory Phase 2 approval gate, and independent `verifier` + `reviewer` checks.
+
+```text
+Request ─▶ [Phase 1: Parallel Explore] ─▶ [Phase 2: Contracts & Waves + Approval Gate]
+        ─▶ [Phase 3: Wave Execution]   ─▶ [Phase 4: Independent Verify & Review]
+```
+
+- Entry point: [skills/orchestrator/SKILL.md](../skills/orchestrator/SKILL.md)
+- Coordination & worktree rules: [coordination-patterns.md](../skills/orchestrator/references/coordination-patterns.md)
+- Delegation brief schemas: [delegation-templates.md](../skills/orchestrator/references/delegation-templates.md)
+- Phase-gate checklist & severity rubric: [verification-checklist.md](../skills/orchestrator/references/verification-checklist.md)
+
+---
+
+## 2. `/proofstack` — Immutable `LAWS`, Deterministic Gate & Formal Audit
+
+Inspired by **Bend 2** (`LAWS`/`PROOF` immutability and low-inference specs) and **`pstack`** (task playbooks, anti-slop hygiene, and evidence-backed *"Prove It Works"* gates), `/proofstack` lets a High-Tier role lock specifications before delegating implementation to Low-Tier workers:
+
+```text
+[High-Tier: lawgiver]
+   ├── Selects Playbook (`feature`, `bugfix`, `refactor`, `arena`)
+   ├── Writes immutable `lawFiles` & freezes SHA-256 manifest (`gate.mjs init-laws`)
+   └── Drafts Low-Inference Work Packet (disjoint `ownedFiles`)
+          │
+          ▼
+[Low-Tier: worker-lite] (max 3 closed-loop cycles)
+   └── Edits ONLY `ownedFiles` ─▶ [0-Token Gate: `gate.mjs verify`]
+                                    ├── Shield 1: `lawsIntegrity` (SHA-256 unchanged)
+                                    ├── Shield 2: `ownership` (`git status` strictly in `ownedFiles`)
+                                    ├── Shield 3: `antiCheat` (no `@ts-ignore`, `as any`, `unsafe`, `.skip`, `TODO`, over-budget diff)
+                                    └── Shield 4: `commands` (typecheck, lint, tests) ─▶ `.proof.json`
+          │
+          ▼
+[High-Tier Read-Only: formal-auditor]
+   ├── Runs `gate.mjs check-receipt` (cryptographic `workspaceFingerprint` freshness)
+   └── Audits diff & laws for vacuous proofs, over-mocking, security, and slop ─▶ SEALED / REJECTED
+```
+
+### Playbooks & References
+- Entry point: [skills/proofstack/SKILL.md](../skills/proofstack/SKILL.md)
+- Playbooks: [feature.md](../skills/proofstack/playbooks/feature.md), [bugfix.md](../skills/proofstack/playbooks/bugfix.md), [refactor.md](../skills/proofstack/playbooks/refactor.md), [arena.md](../skills/proofstack/playbooks/arena.md)
+- CLI & receipt spec: [protocol-v1.md](../skills/proofstack/references/protocol-v1.md)
+- Writing non-vacuous specs: [bend-laws-guide.md](../skills/proofstack/references/bend-laws-guide.md)
+- Packet & report templates: [work-packet-templates.md](../skills/proofstack/references/work-packet-templates.md)
+- Harness & model tier mapping: [harness-adapters.md](../skills/proofstack/references/harness-adapters.md)
+
+---
+
+## 3. Composing `/orchestrator` + `/proofstack` (Law-Guided Waves)
+
+On large tasks spanning multiple modules, `/orchestrator` activates **Law-Guided Waves**:
+1. **Phase 2:** `lawgiver` freezes per-wave `.laws.json` manifests alongside interface contracts and disjoint `ownedFiles`.
+2. **Phase 3:** Each Work Unit runs inside `worker-lite`, bounded by `gate.mjs verify --laws <manifest>` (max 3 attempts).
+3. **Phase 4:** `formal-auditor` validates cryptographic receipt freshness via `check-receipt` alongside `verifier` and `reviewer`.
+
+---
+
+## 4. Subagent Role Roster
+
+| Role | Skill | Tier | Scope & Responsibility | Definition |
+| :--- | :--- | :--- | :--- | :--- |
+| `explorer` | `/orchestrator` | `readOnly` | Maps callers, conventions, tests, and risks | [agents/explorer.md](../agents/explorer.md) |
+| `implementer` | `/orchestrator` | `highTier` | Implements one scoped Work Unit inside `Owned Files` | [agents/implementer.md](../agents/implementer.md) |
+| `reviewer` | `/orchestrator` | `highTier` | Read-only diff, contract, and security audit | [agents/reviewer.md](../agents/reviewer.md) |
+| `verifier` | `/orchestrator` | `readOnly` | Executes build, lint, typecheck, and tests | [agents/verifier.md](../agents/verifier.md) |
+| `lawgiver` | `/proofstack` | `highTier` | Authors `lawFiles`, freezes `.laws.json`, writes packets | [agents/lawgiver.md](../agents/lawgiver.md) |
+| `worker-lite` | `/proofstack` | `lowTier` | Edits `ownedFiles` only; loops against `verify` (max 3) | [agents/worker-lite.md](../agents/worker-lite.md) |
+| `formal-auditor` | `/proofstack` | `highTier` | Read-only `check-receipt` + semantic proof audit | [agents/formal-auditor.md](../agents/formal-auditor.md) |

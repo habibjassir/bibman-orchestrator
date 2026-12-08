@@ -1,6 +1,6 @@
 # Multi-Provider Presets & Portable Installer
 
-Package `/orchestrator` and `/proofstack` into any repository using `.claude/`, portable `.agents/skills/` (Open Agent Skills), or dual layouts — with customizable model-provider presets and gate engine selection (`node`, `ts`, `rust`).
+Package `/orchestrator` and `/proofstack` into any repository or plugin bundle using `.claude/`, portable `.agents/skills/` (Open Agent Skills), `dual`, or standalone `antigravity` plugin layouts — with customizable model-provider presets, automatic gate command rewriting, and gate engine selection (`node`, `ts`, `rust`).
 
 ---
 
@@ -26,14 +26,17 @@ node adapters/install.mjs install --dest /path/to/project --target dual --preset
 
 # Override individual tiers on top of any preset
 node adapters/install.mjs install --dest /path/to/project --target dual --preset default --low-model fast-model-id --engine rust
+
+# Build standalone Antigravity drop-in plugin bundle
+node adapters/install.mjs install --dest ~/.gemini/config/plugins/bibman-orchestrator --target antigravity --preset antigravity --engine node
 ```
 
 ### Flags
 
-- `--dest <path>`: Target project root directory (required).
-- `--target claude|open-skills|dual`: Output layout (`claude` default).
+- `--dest <path>`: Target project root or plugin output directory (required).
+- `--target claude|open-skills|dual|antigravity`: Output layout (`claude` default).
 - `--skills all|proofstack|orchestrator`: Which skills to install (`all` default).
-- `--preset <name>`: Model-tier preset from `adapters/presets.json` (`default` default).
+- `--preset <name>`: Model-tier preset from `adapters/presets.json` (`antigravity` default when `--target antigravity`; `default` otherwise).
 - `--high-model <id>`, `--low-model <id>`, `--readonly-model <id>`: Per-tier overrides.
 - `--engine node|ts|rust`: Gate engine configured for Proofstack (`node` default; `ts` copies `engines/ts/gate.ts` into `proofstack/scripts/gate.ts`).
 - `--no-gitignore`: Skip appending `.proofstack/` to `<dest>/.gitignore`.
@@ -47,6 +50,7 @@ node adapters/install.mjs install --dest /path/to/project --target dual --preset
 | Preset | `highTier` (`lawgiver`, `formal-auditor`, `implementer`, `reviewer`) | `lowTier` (`worker-lite`) | `readOnly` (`explorer`, `verifier`) |
 | :--- | :--- | :--- | :--- |
 | `default` | `inherit` | `haiku` | `sonnet` |
+| `antigravity` | `inherit` | `flash` | `flash_lite` |
 | `tiered-strict` | `opus` | `haiku` | `sonnet` |
 | `openai` | `gpt-4.1` | `gpt-4.1-mini` | `gpt-4.1-mini` |
 | `local-oss` | `qwen2.5-coder:32b` | `qwen2.5-coder:7b` | `qwen2.5-coder:14b` |

@@ -6,8 +6,8 @@ This program will not transfer any information to other networked systems unless
 
 This policy applies to all software components published from `https://github.com/habibjassir/bibman-orchestrator` under the [MIT License](../LICENSE), including:
 
-- `proofstack-gate` (`engines/rust/`), including the Windows signed binary `proofstack-gate-windows-x86_64.exe`
-- `gate.mjs` (`.claude/skills/proofstack/scripts/gate.mjs`)
+- `proofstack-gate` (`engines/rust/`), including the Windows binary `proofstack-gate-windows-x86_64.exe`
+- `gate.mjs` (`skills/proofstack/scripts/gate.mjs`)
 - `gate.ts` (`engines/ts/gate.ts`)
 - `adapters/install.mjs`
 

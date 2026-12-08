@@ -65,9 +65,9 @@ To guarantee that no post-verification edits occurred before auditing, `verify` 
 
 ## 4. Multi-Engine Boundary & Conformance
 
-Protocol v1 ([protocol-v1.md](../.claude/skills/proofstack/references/protocol-v1.md)) decouples the markdown skill workflow from the gate executable:
+Protocol v1 ([protocol-v1.md](../skills/proofstack/references/protocol-v1.md)) decouples the markdown skill workflow from the gate executable:
 
-- **Default Drop-In Engine:** `.claude/skills/proofstack/scripts/gate.mjs` targets **Node.js 18+** with zero external dependencies and JSDoc type checking (`// @ts-check`).
+- **Default Drop-In Engine:** `skills/proofstack/scripts/gate.mjs` targets **Node.js 18+** with zero external dependencies and JSDoc type checking (`// @ts-check`).
 - **Native TypeScript Engine:** `engines/ts/gate.ts` provides a zero-dependency TypeScript implementation using strictly erasable syntax (Node.js 22.6+, Bun, Deno), backed by cross-engine parity tests (`engines/ts/gate.test.ts`).
 - **Compiled Rust CLI Engine:** `engines/rust/` implements `proofstack-gate` with empty `[dependencies]` (`std`-only SHA-256, JSON, regex, and multi-language lexer modules), validated via `cargo test` and CI conformance runs.
 - **Conformance Verification:** `engines/conformance/run-conformance.mjs` runs black-box CLI tests against any engine configured via `PROOFSTACK_ENGINE_CMD`, ensuring identical exit codes, JSON schemas, anti-cheat detection, and `workspaceFingerprint` hashes across Node.js, TypeScript, and Rust engines.
@@ -76,10 +76,10 @@ Protocol v1 ([protocol-v1.md](../.claude/skills/proofstack/references/protocol-v
 
 ## 5. Repository Layout & Installation Model
 
-- `.claude/skills/` and `.claude/agents/` provide a self-contained drop-in installation (`cp -r .claude /path/to/project/`) with no build step required.
-- `adapters/` provides `presets.json` and `install.mjs` to package `.claude/`, portable `.agents/skills/` (with `.agents/roles.json`), or dual layouts with customized provider models and gate engine bindings (`node`, `ts`, `rust`).
+- `skills/` and `agents/` follow the open `agentskills.io` root structure, paired with `plugin.json` (Antigravity) and `.claude-plugin/plugin.json` (Claude Code) so the repository works directly as a native plugin or via `npx skills add`.
+- `adapters/` provides `presets.json` and `install.mjs` to package `claude` (`.claude/`), portable `open-skills` (`.agents/skills/` with `.agents/roles.json`), `dual`, or standalone `antigravity` plugin bundles with customized provider models, rewritten gate commands, and engine bindings (`node`, `ts`, `rust`).
 - Ephemeral task manifests and proof receipts live under `.proofstack/` and are excluded from version control via `.gitignore`.
-- `engines/` houses shared conformance tests and alternative gate engine implementations without bloating `.claude/` installations.
+- `engines/` houses shared conformance tests and alternative gate engine implementations without bloating skill or plugin installations.
 
 ---
 
@@ -90,4 +90,4 @@ Automation under `.github/workflows/` minimizes runner consumption while keeping
 - **`ci.yml`:** Triggers on `pull_request` targeting `develop` or `main` and on `push` to `main` (it does not re-run on merges into `develop`).
   - `conformance-node-ts` runs on `ubuntu-latest` (1x minute cost) executing Node.js 18+ conformance, TypeScript parity tests, TypeScript conformance, multi-provider installer tests (`adapters/install.test.mjs`), and Homebrew formula renderer tests (`packaging/homebrew/render-formula.test.mjs`).
   - `conformance-rust` runs on `ubuntu-latest` only when files under `engines/rust/`, `engines/conformance/`, or `.github/workflows/ci.yml` change (or on `push` to `main`).
-- **`rust-release.yml`:** Triggers only on manual `workflow_dispatch` or `v*` tag pushes. It builds and verifies release binaries across `ubuntu-latest`, `windows-latest`, and `macos-arm64`, optionally signs the Windows binary via SignPath Foundation when configured, generates per-binary `.sha256` checksums plus consolidated `SHA256SUMS.txt`, issues free Sigstore/SLSA build provenance attestations (`actions/attest-build-provenance@v2`), and publishes tag releases without compiling release binaries locally.
+- **`rust-release.yml`:** Triggers only on manual `workflow_dispatch` or `v*` tag pushes. It builds and verifies release binaries across `ubuntu-latest`, `windows-latest`, and `macos-arm64`, packages `bibman-orchestrator-antigravity-plugin.zip`, generates per-artifact `.sha256` checksums plus consolidated `SHA256SUMS.txt`, issues free Sigstore/SLSA build provenance attestations (`actions/attest-build-provenance@v2`), and publishes tag releases without compiling release binaries locally.
