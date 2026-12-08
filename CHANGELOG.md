@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [0.2.0] - 2026-12-08
 
 ### Added
+- **Spanish README (`README.es.md`):** Added [README.es.md](README.es.md) and clickable `style=flat` language-switch badges linking between English and Spanish READMEs.
 - **Contributing guide (`CONTRIBUTING.md`) & extracted guides:** Added [CONTRIBUTING.md](CONTRIBUTING.md) covering branching, Conventional Commits, zero-dependency rules, testing checklist, and bug reporting, alongside standalone guides [docs/workflows.md](docs/workflows.md), [docs/installation.md](docs/installation.md), and [docs/engines-and-testing.md](docs/engines-and-testing.md).
 - **Universal multi-harness layout & manifests:** Moved canonical `skills/` and `agents/` to repository root for `agentskills.io` / `npx skills add` compatibility and added native `plugin.json` (Antigravity) and `.claude-plugin/plugin.json` (Claude Code) manifests.
 - **Antigravity installer target & release zip:** Added preset `antigravity` (`inherit` / `flash` / `flash_lite`) and `--target antigravity` in `adapters/install.mjs` (plus automatic gate command rewriting across targets) and `package-plugin` job in `.github/workflows/rust-release.yml` producing `bibman-orchestrator-antigravity-plugin.zip` with Sigstore attestation.
