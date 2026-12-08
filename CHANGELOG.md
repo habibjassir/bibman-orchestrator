@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- **README branding & badges:** Replaced legacy SVG hero banners and badges with trimmed light/dark octopus logo variants (`assets/logo-light.png`, `assets/logo-dark.png`), web-optimized `assets/BibmanOrchestratorBanner.jpg`, and `style=flat` dynamic badges aligned with the banner palette (`#009CFD`, `#4214BD`, `#161616`), removing `assets/banner-*.svg` and `assets/badges/`.
+
 ### Fixed
 - **Release workflow repository context:** Passed `GH_REPO` (`${{ github.repository }}`) and `--repo "$GH_REPO"` explicitly to `gh release view`, `upload`, and `create` in `.github/workflows/rust-release.yml` so `publish-release` succeeds without a `.git` checkout.
 
