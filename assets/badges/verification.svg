@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="292" height="28" role="img" aria-label="Verification: Deterministic Gate v1">
+  <title>Verification: Deterministic Gate v1</title>
+  <g shape-rendering="crispEdges">
+    <rect width="110" height="28" fill="#1A2538" />
+    <rect x="110" width="182" height="28" fill="#B57852" />
+  </g>
+  <g fill="#FFFFFF" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="10">
+    <text x="55" y="17.5" letter-spacing="1">VERIFICATION</text>
+    <text x="201" y="17.5" font-weight="bold" letter-spacing="1">DETERMINISTIC GATE V1</text>
+  </g>
+</svg>

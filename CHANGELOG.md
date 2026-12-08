@@ -1,0 +1,30 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-08
+
+### Added
+- **Code-aware anti-cheat scanning (`engines/rust/src/lexer.rs`):** Added multi-language lexical projection (`--scan-mode code-aware` / `"scanMode": "code-aware"`) in the Rust gate engine covering TypeScript/JS/Java, Rust, Go, and Python so code rules ignore comments/strings and comment-directive rules ignore string literals.
+- **Multi-provider presets & portable installer (`adapters/`):** Added `presets.json` (`default`, `tiered-strict`, `openai`, `local-oss`, `open-weights`, `abstract`), zero-dependency `install.mjs` targeting `.claude/`, `.agents/skills/` (with `.agents/roles.json`), or dual layouts with selectable gate engines (`node`, `ts`, `rust`), plus unit and CLI tests (`install.test.mjs`).
+- **Zero-dependency Rust CLI gate engine (`engines/rust/`):** Standalone `proofstack-gate` crate using only the Rust standard library (built-in SHA-256, RFC 8259 JSON, regex engine, Protocol v1 shields, and unit + end-to-end CLI tests).
+- **GitHub Actions CI & release workflows (`.github/workflows/`):** Added `ci.yml` (conformance checks on PRs and `main` with path-filtered Rust jobs) and `rust-release.yml` (cross-platform binary builds on `v*` tags or manual dispatch), plus `engines/rust/target/` in `.gitignore`.
+- **Native TypeScript gate engine (`engines/ts/`):** Zero-dependency Protocol v1 implementation (`gate.ts`) using strictly erasable syntax for Node.js 22.6+, Bun, and Deno, paired with unit and cross-engine parity tests (`gate.test.ts`) and `tsconfig.json`.
+- **Self-hosted README badges (`assets/badges/`):** Local SVG badges for skills, subagents, verification, safety, and license.
+- **Proofstack skill (`.claude/skills/proofstack/`):** Formal-first delegation workflow separating immutable specifications (`LAWS`) from bounded implementation (`PROOF`) and read-only auditing.
+- **Playbooks:** Structured workflows for `feature`, `bugfix`, `refactor`, and `arena` tasks.
+- **Protocol v1 specification:** Standardized CLI subcommands (`init-laws`, `verify`, `check-receipt`, `profiles`), `.laws.json` / `.proof.json` schemas, exit codes, and deterministic `workspaceFingerprint` algorithm.
+- **Node.js 18+ deterministic gate engine (`gate.mjs`):** Zero-dependency verification script enforcing SHA-256 law immutability, strict `ownedFiles` boundaries via `git status`, anti-cheat scanning across 7 built-in profiles (`generic`, `typescript`, `javascript`, `python`, `rust`, `go`, `java`), diff-line budgets, and command execution receipts.
+- **Shared conformance suite (`engines/conformance/`):** Black-box Protocol v1 test suite reusable across alternative gate engine implementations.
+- **Subagent adapters (`.claude/agents/`):** Added `lawgiver`, `worker-lite`, and `formal-auditor` definitions.
+- **Technical documentation:** Added `docs/architecture.md` and `docs/roadmap.md`, and ignored ephemeral `.proofstack/` artifacts in `.gitignore`.
+
+### Changed
+- **README badges & layout:** Replaced external `img.shields.io` badge URLs with self-hosted SVGs in `assets/badges/` and documented `engines/ts/`.
+- **Conformance runner:** Resolved relative `PROOFSTACK_ENGINE_CMD` script paths against the repository root before spawning isolated temp-repo checks.
+- **Orchestrator composition:** Added an optional Law-Guided Waves integration hook to `.claude/skills/orchestrator/SKILL.md`.
+- **README:** Updated installation, layout, gate engine, and documentation sections.

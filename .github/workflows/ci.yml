@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  conformance-node-ts:
+    name: Node.js & TypeScript Conformance
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run Node.js 18+ engine conformance & unit tests
+        run: node --test engines/conformance/run-conformance.mjs
+
+      - name: Run TypeScript parity & unit tests
+        run: node --test engines/ts/gate.test.ts
+
+      - name: Run TypeScript engine conformance tests
+        env:
+          PROOFSTACK_ENGINE_CMD: node engines/ts/gate.ts
+        run: node --test engines/conformance/run-conformance.mjs
+
+      - name: Run multi-provider installer tests
+        run: node --test adapters/install.test.mjs
+
+  detect-rust-changes:
+    name: Detect Rust Engine Changes
+    runs-on: ubuntu-latest
+    outputs:
+      run_rust: ${{ steps.filter.outputs.run_rust }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+
+      - id: filter
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "run_rust=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.sha }}")
+          if echo "$CHANGED" | grep -Eq '^(engines/rust/|engines/conformance/|\.github/workflows/ci\.yml)'; then
+            echo "run_rust=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_rust=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  conformance-rust:
+    name: Rust Gate Engine Conformance
+    needs: detect-rust-changes
+    if: needs.detect-rust-changes.outputs.run_rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path engines/rust/Cargo.toml
+
+      - name: Build Rust gate binary
+        run: cargo build --manifest-path engines/rust/Cargo.toml
+
+      - name: Run Rust engine conformance tests
+        env:
+          PROOFSTACK_ENGINE_CMD: ./engines/rust/target/debug/proofstack-gate
+        run: node --test engines/conformance/run-conformance.mjs

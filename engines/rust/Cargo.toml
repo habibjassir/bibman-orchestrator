@@ -1,0 +1,8 @@
+[package]
+name = "proofstack-gate"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+description = "Zero-dependency deterministic verification gate engine for Proofstack Protocol v1"
+
+[dependencies]
