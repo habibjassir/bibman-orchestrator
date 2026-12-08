@@ -1,0 +1,92 @@
+# Multi-Provider Presets & Portable Installer
+
+Package `/orchestrator` and `/proofstack` into any repository using `.claude/`, portable `.agents/skills/` (Open Agent Skills), or dual layouts — with customizable model-provider presets and gate engine selection (`node`, `ts`, `rust`).
+
+---
+
+## Commands
+
+### List Built-In Presets
+
+```bash
+node adapters/install.mjs list-presets --json
+```
+
+### Install Into a Target Project
+
+```bash
+# Default .claude/ layout with repository defaults
+node adapters/install.mjs install --dest /path/to/project --target claude --preset default
+
+# Portable .agents/skills/ layout using OpenAI tiers and native TypeScript gate engine
+node adapters/install.mjs install --dest /path/to/project --target open-skills --preset openai --engine ts
+
+# Dual layout with local open-weights models
+node adapters/install.mjs install --dest /path/to/project --target dual --preset local-oss
+
+# Override individual tiers on top of any preset
+node adapters/install.mjs install --dest /path/to/project --target dual --preset default --low-model fast-model-id --engine rust
+```
+
+### Flags
+
+- `--dest <path>`: Target project root directory (required).
+- `--target claude|open-skills|dual`: Output layout (`claude` default).
+- `--skills all|proofstack|orchestrator`: Which skills to install (`all` default).
+- `--preset <name>`: Model-tier preset from `adapters/presets.json` (`default` default).
+- `--high-model <id>`, `--low-model <id>`, `--readonly-model <id>`: Per-tier overrides.
+- `--engine node|ts|rust`: Gate engine configured for Proofstack (`node` default; `ts` copies `engines/ts/gate.ts` into `proofstack/scripts/gate.ts`).
+- `--no-gitignore`: Skip appending `.proofstack/` to `<dest>/.gitignore`.
+- `--dry-run`: Preview resolved tiers and target file paths without writing files.
+- `--json`: Machine-readable JSON output.
+
+---
+
+## Built-In Model Presets
+
+| Preset | `highTier` (`lawgiver`, `formal-auditor`, `implementer`, `reviewer`) | `lowTier` (`worker-lite`) | `readOnly` (`explorer`, `verifier`) |
+| :--- | :--- | :--- | :--- |
+| `default` | `inherit` | `haiku` | `sonnet` |
+| `tiered-strict` | `opus` | `haiku` | `sonnet` |
+| `openai` | `gpt-4.1` | `gpt-4.1-mini` | `gpt-4.1-mini` |
+| `local-oss` | `qwen2.5-coder:32b` | `qwen2.5-coder:7b` | `qwen2.5-coder:14b` |
+| `open-weights` | `deepseek-r1:32b` | `deepseek-coder-v2:16b` | `qwen2.5-coder:14b` |
+| `abstract` | `high-tier` | `low-tier` | `read-only` |
+
+---
+
+## Portable `.agents/roles.json` Manifest
+
+When `--target open-skills` or `--target dual` is used, `install.mjs` writes `<dest>/.agents/roles.json` (`schemaVersion: "1.0"`):
+
+```json
+{
+  "schemaVersion": "1.0",
+  "preset": "local-oss",
+  "tiers": {
+    "highTier": "qwen2.5-coder:32b",
+    "lowTier": "qwen2.5-coder:7b",
+    "readOnly": "qwen2.5-coder:14b"
+  },
+  "skills": ["orchestrator", "proofstack"],
+  "gateEngine": {
+    "type": "ts",
+    "command": "node .agents/skills/proofstack/scripts/gate.ts"
+  },
+  "roles": {
+    "lawgiver": {
+      "skill": "proofstack",
+      "tier": "highTier",
+      "model": "qwen2.5-coder:32b",
+      "access": "law-write",
+      "skillEntry": ".agents/skills/proofstack/SKILL.md"
+    }
+  }
+}
+```
+
+## Verification
+
+```bash
+node --test adapters/install.test.mjs
+```

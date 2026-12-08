@@ -77,6 +77,7 @@ Protocol v1 ([protocol-v1.md](../.claude/skills/proofstack/references/protocol-v
 ## 5. Repository Layout & Installation Model
 
 - `.claude/skills/` and `.claude/agents/` provide a self-contained drop-in installation (`cp -r .claude /path/to/project/`) with no build step required.
+- `adapters/` provides `presets.json` and `install.mjs` to package `.claude/`, portable `.agents/skills/` (with `.agents/roles.json`), or dual layouts with customized provider models and gate engine bindings (`node`, `ts`, `rust`).
 - Ephemeral task manifests and proof receipts live under `.proofstack/` and are excluded from version control via `.gitignore`.
 - `engines/` houses shared conformance tests and alternative gate engine implementations without bloating `.claude/` installations.
 
@@ -87,6 +88,6 @@ Protocol v1 ([protocol-v1.md](../.claude/skills/proofstack/references/protocol-v
 Automation under `.github/workflows/` minimizes runner consumption while keeping all three engines verified:
 
 - **`ci.yml`:** Triggers on `pull_request` targeting `develop` or `main` and on `push` to `main` (it does not re-run on merges into `develop`).
-  - `conformance-node-ts` runs on `ubuntu-latest` (1x minute cost) executing Node.js 18+ conformance, TypeScript parity tests, and TypeScript conformance.
+  - `conformance-node-ts` runs on `ubuntu-latest` (1x minute cost) executing Node.js 18+ conformance, TypeScript parity tests, TypeScript conformance, and multi-provider installer tests (`adapters/install.test.mjs`).
   - `conformance-rust` runs on `ubuntu-latest` only when files under `engines/rust/`, `engines/conformance/`, or `.github/workflows/ci.yml` change (or on `push` to `main`).
 - **`rust-release.yml`:** Triggers only on manual `workflow_dispatch` or `v*` tag pushes. It builds and verifies release binaries across `ubuntu-latest`, `windows-latest`, and `macos-arm64`, generates `.sha256` checksums, and publishes tag releases without compiling release binaries locally.

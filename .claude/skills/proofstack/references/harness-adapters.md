@@ -48,3 +48,16 @@ Every harness invokes the exact same CLI contract (`init-laws`, `verify`, `check
 - **Default (Node.js 18+, zero deps):** `node .claude/skills/proofstack/scripts/gate.mjs`
 - **TypeScript engine (when installed):** `node engines/ts/gate.ts` (or `bun` / `deno`)
 - **Rust CLI engine (when installed):** `proofstack-gate`
+
+---
+
+## 5. Automated Packaging & Provider Presets
+
+Use `adapters/install.mjs` and `adapters/presets.json` to install `.claude/`, portable `.agents/skills/`, or dual layouts with provider-specific model tiers:
+
+```bash
+node adapters/install.mjs list-presets --json
+node adapters/install.mjs install --dest /path/to/project --target open-skills --preset openai --engine ts
+```
+
+See `adapters/README.md` for all flags and `.agents/roles.json` schema details.
