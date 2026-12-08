@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Native TypeScript gate engine (`engines/ts/`):** Zero-dependency Protocol v1 implementation (`gate.ts`) using strictly erasable syntax for Node.js 22.6+, Bun, and Deno, paired with unit and cross-engine parity tests (`gate.test.ts`) and `tsconfig.json`.
+- **Self-hosted README badges (`assets/badges/`):** Local SVG badges for skills, subagents, verification, safety, and license.
 - **Proofstack skill (`.claude/skills/proofstack/`):** Formal-first delegation workflow separating immutable specifications (`LAWS`) from bounded implementation (`PROOF`) and read-only auditing.
 - **Playbooks:** Structured workflows for `feature`, `bugfix`, `refactor`, and `arena` tasks.
 - **Protocol v1 specification:** Standardized CLI subcommands (`init-laws`, `verify`, `check-receipt`, `profiles`), `.laws.json` / `.proof.json` schemas, exit codes, and deterministic `workspaceFingerprint` algorithm.
@@ -16,5 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Technical documentation:** Added `docs/architecture.md` and `docs/roadmap.md`, and ignored ephemeral `.proofstack/` artifacts in `.gitignore`.
 
 ### Changed
+- **README badges & layout:** Replaced external `img.shields.io` badge URLs with self-hosted SVGs in `assets/badges/` and documented `engines/ts/`.
+- **Conformance runner:** Resolved relative `PROOFSTACK_ENGINE_CMD` script paths against the repository root before spawning isolated temp-repo checks.
 - **Orchestrator composition:** Added an optional Law-Guided Waves integration hook to `.claude/skills/orchestrator/SKILL.md`.
 - **README:** Updated installation, layout, gate engine, and documentation sections.

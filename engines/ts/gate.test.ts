@@ -1,0 +1,106 @@
+import { describe, it, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import * as tsGate from './gate.ts';
+import * as nodeGate from '../../.claude/skills/proofstack/scripts/gate.mjs';
+
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir && fs.existsSync(dir)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe('TypeScript Gate Engine — Unit & Cross-Engine Parity', () => {
+  it('normalizeRelPath matches Node engine behavior and rejects unsafe paths', () => {
+    const valid = ['.\\src\\a\\b.ts', './src//foo/./bar.ts', 'README.md'];
+    for (const sample of valid) {
+      assert.equal(tsGate.normalizeRelPath(sample), nodeGate.normalizeRelPath(sample));
+    }
+    for (const bad of ['../escape.ts', '/abs/path.ts', 'C:\\Windows\\file.txt', '']) {
+      assert.throws(() => tsGate.normalizeRelPath(bad));
+      assert.throws(() => nodeGate.normalizeRelPath(bad));
+    }
+  });
+
+  it('validateDisjointPaths returns identical overlaps', () => {
+    const laws = ['laws/a.ts', 'src\\shared.ts'];
+    const owned = ['src/shared.ts', 'src/impl.ts'];
+    assert.deepEqual(
+      tsGate.validateDisjointPaths(laws, owned),
+      nodeGate.validateDisjointPaths(laws, owned)
+    );
+  });
+
+  it('getAntiCheatRules exposes identical rule IDs across all 7 profiles', () => {
+    const profiles = ['generic', 'typescript', 'javascript', 'python', 'rust', 'go', 'java'];
+    const tsIds = tsGate.getAntiCheatRules(profiles).map((r) => r.id);
+    const nodeIds = nodeGate.getAntiCheatRules(profiles).map((r) => r.id);
+    assert.deepEqual(tsIds, nodeIds);
+  });
+
+  it('parseGitStatusPorcelain matches Node engine output including renames and .proofstack filtering', () => {
+    const porcelain = [
+      ' M src/a.ts',
+      '?? .proofstack/task.laws.json',
+      '?? "src/with spaces.ts"',
+      'R  src/old.ts -> src/new.ts'
+    ].join('\n');
+    assert.deepEqual(
+      tsGate.parseGitStatusPorcelain(porcelain),
+      nodeGate.parseGitStatusPorcelain(porcelain)
+    );
+  });
+
+  it('extractAddedLinesFromUnifiedDiff and scanLinesForAntiCheat match Node engine', () => {
+    const diff = [
+      'diff --git a/src/a.ts b/src/a.ts',
+      'index 111..222 100644',
+      '--- a/src/a.ts',
+      '+++ b/src/a.ts',
+      '@@ -1,1 +1,3 @@',
+      '-const oldVal = 1;',
+      '+const newVal = 2;',
+      '+export const x = (1 as any);'
+    ].join('\n');
+
+    const tsParsed = tsGate.extractAddedLinesFromUnifiedDiff(diff);
+    const nodeParsed = nodeGate.extractAddedLinesFromUnifiedDiff(diff);
+    assert.deepEqual(tsParsed, nodeParsed);
+
+    const tsFindings = tsGate.scanLinesForAntiCheat(
+      'src/a.ts',
+      tsParsed.addedLines,
+      tsGate.getAntiCheatRules(['generic', 'typescript'])
+    );
+    const nodeFindings = nodeGate.scanLinesForAntiCheat(
+      'src/a.ts',
+      nodeParsed.addedLines,
+      nodeGate.getAntiCheatRules(['generic', 'typescript'])
+    );
+    assert.deepEqual(tsFindings, nodeFindings);
+  });
+
+  it('computeWorkspaceFingerprint produces byte-identical SHA-256 across engines', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proofstack-ts-parity-'));
+    tempDirs.push(dir);
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'src/b.ts'), 'export const b = 2;\n', 'utf8');
+    fs.writeFileSync(path.join(dir, 'src/a.ts'), 'export const a = 1;\n', 'utf8');
+
+    const manifestHash = tsGate.sha256Buffer('manifest-content');
+    const changed = ['src/b.ts', 'src/a.ts', 'src/deleted.ts'];
+
+    assert.equal(
+      tsGate.computeWorkspaceFingerprint(dir, manifestHash, changed),
+      nodeGate.computeWorkspaceFingerprint(dir, manifestHash, changed)
+    );
+  });
+});
