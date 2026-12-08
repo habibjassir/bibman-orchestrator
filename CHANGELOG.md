@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- **Release workflow repository context:** Passed `GH_REPO` (`${{ github.repository }}`) and `--repo "$GH_REPO"` explicitly to `gh release view`, `upload`, and `create` in `.github/workflows/rust-release.yml` so `publish-release` succeeds without a `.git` checkout.
+
 ## [0.1.0] - 2026-12-08
 
 ### Added
