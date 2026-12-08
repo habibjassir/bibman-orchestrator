@@ -7,12 +7,16 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
-    name: Build & Verify (${{ matrix.target_name }})
+    name: Build, Sign & Attest (${{ matrix.target_name }})
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -48,17 +52,73 @@ jobs:
           PROOFSTACK_ENGINE_CMD: engines/rust/target/release/${{ matrix.bin_name }}
         run: node --test engines/conformance/run-conformance.mjs
 
-      - name: Package binary and SHA-256 checksum
+      - name: Stage release binary
         shell: bash
         run: |
           mkdir -p dist
-          OUT="dist/proofstack-gate-${{ matrix.target_name }}${{ matrix.ext }}"
-          cp "engines/rust/target/release/${{ matrix.bin_name }}" "$OUT"
-          if command -v sha256sum >/dev/null 2>&1; then
-            (cd dist && sha256sum "$(basename "$OUT")" > "$(basename "$OUT").sha256")
+          cp "engines/rust/target/release/${{ matrix.bin_name }}" "dist/proofstack-gate-${{ matrix.target_name }}${{ matrix.ext }}"
+
+      - name: Check SignPath configuration
+        id: signpath-check
+        if: matrix.os == 'windows-latest'
+        env:
+          HAS_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+          HAS_ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+          HAS_PROJ: ${{ vars.SIGNPATH_PROJECT_SLUG != '' }}
+        shell: bash
+        run: |
+          if [ "$HAS_TOKEN" = "true" ] && [ "$HAS_ORG" = "true" ] && [ "$HAS_PROJ" = "true" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
-            (cd dist && shasum -a 256 "$(basename "$OUT")" > "$(basename "$OUT").sha256")
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Upload unsigned Windows binary for SignPath
+        id: upload-unsigned-win
+        if: matrix.os == 'windows-latest' && steps.signpath-check.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-windows-${{ github.run_id }}
+          path: dist/proofstack-gate-${{ matrix.target_name }}${{ matrix.ext }}
+          retention-days: 1
+
+      - name: Sign Windows binary via SignPath Foundation
+        if: matrix.os == 'windows-latest' && steps.signpath-check.outputs.enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.upload-unsigned-win.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-win
+
+      - name: Replace staged binary with SignPath-signed executable
+        if: matrix.os == 'windows-latest' && steps.signpath-check.outputs.enabled == 'true'
+        shell: bash
+        run: |
+          SIGNED_EXE=$(find signed-win -type f -name '*.exe' | head -n 1)
+          if [ -z "$SIGNED_EXE" ]; then
+            echo "SignPath output did not contain an .exe artifact" >&2
+            exit 1
+          fi
+          cp -f "$SIGNED_EXE" "dist/proofstack-gate-${{ matrix.target_name }}${{ matrix.ext }}"
+
+      - name: Generate SHA-256 checksum
+        shell: bash
+        run: |
+          OUT="proofstack-gate-${{ matrix.target_name }}${{ matrix.ext }}"
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd dist && sha256sum "$OUT" > "$OUT.sha256")
+          else
+            (cd dist && shasum -a 256 "$OUT" > "$OUT.sha256")
+          fi
+
+      - name: Attest build provenance (Sigstore / SLSA)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/proofstack-gate-${{ matrix.target_name }}${{ matrix.ext }}
 
       - uses: actions/upload-artifact@v4
         with:
@@ -70,11 +130,18 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
+
+      - name: Build consolidated SHA256SUMS.txt
+        shell: bash
+        run: |
+          (cd artifacts && LC_ALL=C ls -1 *.sha256 | sort | xargs cat > SHA256SUMS.txt)
 
       - name: Create or update GitHub Release
         env:
