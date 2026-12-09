@@ -48,18 +48,19 @@ Both skills work independently or compose together via **Law-Guided Waves**, whe
 
 Every Protocol v1 gate engine evaluates four sequential shields during `verify`:
 
-1. **`lawsIntegrity` (`INTACT` | `TAMPERED`):** Compares raw-byte SHA-256 hashes of every declared `lawFile` against the frozen `.laws.json` manifest.
-2. **`ownership` (`CLEAN` | `VIOLATION`):** Runs `git status --porcelain -uall` (excluding `.proofstack/**`), verifying that every modified, renamed, or untracked file belongs exclusively to `ownedFiles` and never overlaps `lawFiles`.
-3. **`antiCheat` (`CLEAN` | `VIOLATION`):** Scans added lines in tracked unified diffs (`git diff HEAD --unified=0`) and full contents of newly created untracked `ownedFiles` against built-in language profiles (`generic`, `typescript`, `javascript`, `python`, `rust`, `go`, `java`) plus optional custom rules and `maxDiffLines` budgets. Supports `"line"` scanning across all engines and optional `"code-aware"` lexical projection in the Node.js and Rust engines to exclude string literals and comments from false positives.
+1. **`lawsIntegrity` (`INTACT` | `TAMPERED`):** Compares raw-byte SHA-256 hashes of every declared `lawFile` against the frozen `.laws.json` manifest and, when `--expected-laws-sha256` is supplied, verifies the `.laws.json` manifest digest itself (`ANCHORED` vs `UNANCHORED`).
+2. **`ownership` (`CLEAN` | `VIOLATION`):** Anchors comparisons to `baseCommit` (from `init-laws`), verifies history continuity (`git merge-base --is-ancestor <baseCommit> HEAD`), and checks both `git status --porcelain -uall` and `git diff --name-status --no-renames <baseCommit>` (excluding `.proofstack/**` and intact frozen `lawFiles`). This catches committed, staged, renamed, and untracked edits outside `ownedFiles`. *(Known limitation: `.gitignore`d paths do not appear in `git status` and remain outside this shield.)*
+3. **`antiCheat` (`CLEAN` | `VIOLATION`):** Scans added lines in tracked unified diffs against `baseCommit` (`git diff <baseCommit> --unified=0`) and full contents of newly created untracked `ownedFiles` against built-in language profiles (`generic`, `typescript`, `javascript`, `python`, `rust`, `go`, `java`) plus optional custom rules and `maxDiffLines` budgets. Supports `"line"` scanning across all engines and optional `"code-aware"` lexical projection in the Node.js and Rust engines to exclude string literals and comments from false positives.
 4. **`commands` (`PASS` | `FAIL` | `SKIPPED`):** Runs configured typecheck, lint, test, and build commands when Shields 1–3 pass (unless `--run-commands-always` is passed), recording exit codes, timings, and output tails.
 
 ### Receipt Freshness (`workspaceFingerprint`)
 
-To guarantee that no post-verification edits occurred before auditing, `verify` computes a deterministic SHA-256 `workspaceFingerprint` over:
-- The raw-byte SHA-256 of `.laws.json`, and
+To guarantee that no post-verification edits or commits occurred before auditing, `verify` computes a deterministic SHA-256 `workspaceFingerprint` over:
+- The raw-byte SHA-256 of `.laws.json`,
+- The current `HEAD` commit hash (in `baseCommit` mode), and
 - The lexicographically sorted list of changed non-`.proofstack/` files paired with each file's current SHA-256 (or `DELETED`).
 
-`check-receipt` recomputes this fingerprint against the live workspace and rejects stale or tampered state (`STALE_OR_INVALID`, exit code `1`).
+`check-receipt` recomputes this fingerprint against the live workspace, rejects `baselineMode` downgrades or `baseCommit` history rewrites, validates `--expected-laws-sha256` when provided, and rejects stale or tampered state (`STALE_OR_INVALID`, exit code `1`).
 
 ---
 

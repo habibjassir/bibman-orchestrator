@@ -19,8 +19,8 @@ Every compliant engine binary/script must implement the following four subcomman
 
 - `init-laws --from-spec <spec.json> [--scan-mode line|code-aware] [--out <laws.json>] [--cwd <dir>] [--json]`
   - Optional flag overrides: `--task`, `--playbook`, `--profile` (repeatable), `--laws-file` (repeatable), `--owned` (repeatable), `--allowlist` (repeatable), `--cmd <name=cmd>` (repeatable), `--law <id=statement>` (repeatable), `--max-diff-lines <int>`, `--scan-mode <line|code-aware>`.
-- `verify --laws <laws.json> [--scan-mode line|code-aware] [--out <proof.json>] [--cwd <dir>] [--run-commands-always] [--json]`
-- `check-receipt --laws <laws.json> --proof <proof.json> [--cwd <dir>] [--json]`
+- `verify --laws <laws.json> [--expected-laws-sha256 <sha256>] [--scan-mode line|code-aware] [--out <proof.json>] [--cwd <dir>] [--run-commands-always] [--json]`
+- `check-receipt --laws <laws.json> --proof <proof.json> [--expected-laws-sha256 <sha256>] [--cwd <dir>] [--json]`
 - `profiles [--json]`
 
 Default `--out` paths:
@@ -75,6 +75,7 @@ Default `--out` paths:
   "taskId": "feat-rate-limiter",
   "playbook": "feature",
   "createdAt": "2026-12-07T21:30:00.000Z",
+  "baseCommit": "<40-hex-or-null>",
   "profiles": ["generic", "typescript"],
   "lawFiles": [
     { "path": "tests/rate-limiter.law.test.ts", "sha256": "<64-hex>" }
@@ -100,19 +101,23 @@ Default `--out` paths:
 
 ### Shield 1 — `lawsIntegrity`
 - Reads each `lawFiles` entry from disk and compares raw-byte SHA-256 against its frozen `sha256`.
-- Status: `"INTACT"` if all match; `"TAMPERED"` otherwise, with violations `{ path, reason: "missing" | "hash_mismatch", expectedSha256, actualSha256 }`.
+- When `--expected-laws-sha256 <sha256>` is passed to `verify`, also verifies the SHA-256 of the `.laws.json` manifest itself (`anchorStatus: "ANCHORED"`); otherwise marks the receipt `UNANCHORED` and emits a warning. Manifest mismatch records a `manifest_hash_mismatch` violation (`TAMPERED`).
+- Status: `"INTACT"` if all match; `"TAMPERED"` otherwise, with violations `{ path, reason: "missing" | "hash_mismatch" | "manifest_hash_mismatch", expectedSha256, actualSha256 }`.
 
 ### Shield 2 — `ownership`
-- Runs `git status --porcelain -uall` (without shell interpolation, expanding untracked directories).
-- Filters out `.proofstack/**`. Handles renamed/copied entries (`old -> new`) by checking both paths.
-- Status: `"CLEAN"` iff every changed/untracked path is in `ownedFiles` AND not in `lawFiles`; `"VIOLATION"` otherwise, listing sorted `changedFiles` and `unauthorizedFiles`.
+- Anchors baseline comparison to `baseCommit` stored in `.laws.json` (falling back to `"legacy-HEAD"` only when older manifests omit `baseCommit`, surfaced in the receipt so auditors can reject downgrades).
+- Verifies commit history continuity via `git merge-base --is-ancestor <baseCommit> HEAD`. Rewriting, resetting, or amending `baseCommit` sets `historyStatus: "DIVERGED"` and fails with `"VIOLATION"` (`GATE_FAILED`, exit `1`).
+- Runs `git status --porcelain -uall` AND (when `baselineMode === "baseCommit"`) `git diff --name-status --no-renames <baseCommit> --` (or the standard empty-tree SHA `4b825dc642cb6eb9a060e54bf8d69288fbee4904` when `baseCommit` is `null`), filtering out `.proofstack/**`. This closes committed, staged, renamed, and untracked workspace bypasses alike.
+- Uncommitted `lawFiles` whose on-disk SHA-256 still matches the frozen digest in Shield 1 remain allowed; modified/deleted/renamed `lawFiles` fail both Shield 1 and Shield 2.
+- Status: `"CLEAN"` iff history is valid AND every non-intact-law changed/untracked path is in `ownedFiles` AND not in `lawFiles`; `"VIOLATION"` otherwise, listing sorted `changedFiles`, `unauthorizedFiles`, `baselineMode`, `historyStatus`, and `historyReason`.
+- **Known limitation:** Files matched by `.gitignore` do not appear in `git status` or `git diff`, so ignored paths remain outside Shield 2.
 
 ### Shield 3 — `antiCheat`
 - Loads rules from requested `profiles` plus `extraAntiCheatRules` (unknown profile or invalid regex exits `2`).
 - Supports optional `scanMode` (`"line"` default across all engines; `"code-aware"` supported by the Node.js and Rust engines via multi-language lexical projection so code rules ignore comments/strings and comment-directive rules ignore strings). Custom rules in `extraAntiCheatRules` may optionally specify `"target": "code" | "comment" | "any"`.
-- For each `ownedFile` present in `git status`:
+- For each `ownedFile` changed in `git status` or `git diff --name-status <baseCommit>`:
   - **Untracked (`??`) or unborn `HEAD`:** read full file, count all lines toward `diffLines`, and scan lines `1..N`.
-  - **Tracked modified/staged:** run `git diff HEAD --unified=0 --no-color -- <file>`, count `added + removed` lines toward `diffLines`, and scan **only added lines** (`+` inside `@@` hunks) with 1-based new-file line numbers.
+  - **Tracked modified/staged/committed:** run `git diff <baseCommit> --unified=0 --no-color -- <file>` (falling back to `HEAD` only in `legacy-HEAD` mode), count `added + removed` lines toward `diffLines`, and scan **only added lines** (`+` inside `@@` hunks) with 1-based new-file line numbers.
 - Files matching `allowlistPaths` (exact path or `dir/**` prefix) still count toward `diffLines` but skip regex scanning.
 - Status: `"CLEAN"` iff `findings.length === 0` AND (`maxDiffLines === null || diffLines <= maxDiffLines`); `"VIOLATION"` otherwise.
 
@@ -128,10 +133,11 @@ Default `--out` paths:
 ### `workspaceFingerprint` Algorithm (Cross-Engine Deterministic)
 
 1. Compute `lawsManifestSha256` = lowercase hex SHA-256 of the raw bytes of `.laws.json`.
-2. Take `changedFiles` from `git status --porcelain -uall` (excluding `.proofstack/**`), deduplicate, and sort in ascending byte/codepoint order (`a < b`).
-3. Build UTF-8 payload:
+2. Take `changedFiles` from Shield 2 (uncommitted status union baseline diff against `baseCommit`, excluding `.proofstack/**`), deduplicate, and sort in ascending byte/codepoint order (`a < b`).
+3. Build UTF-8 payload (including `HEAD\0<headCommit_or_UNBORN>\n` in `baseCommit` mode so post-verify commits invalidate the receipt):
    ```text
    <lawsManifestSha256>\n
+   HEAD\0<headCommit>\n
    <relPath1>\0<sha256_or_DELETED>\n
    <relPath2>\0<sha256_or_DELETED>\n
    ```

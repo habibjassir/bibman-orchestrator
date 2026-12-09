@@ -21,7 +21,7 @@ Inspired by two complementary disciplines:
 2. **Low-Inference Work Packets:** Never delegate vague goals to a Low-Tier model. Freeze exact types, function signatures, error semantics, edge cases, and verification commands up front so execution requires zero architectural guesswork.
 3. **Zero-Token Deterministic Gate First:** Run `skills/proofstack/scripts/gate.mjs` (or any Protocol v1 engine) to validate law integrity, file ownership, anti-cheat rules, diff budget, and build/test commands *before* spending High-Tier audit tokens.
 4. **Bounded Retry Loop (Max 3 Cycles):** A Low-Tier worker iterates locally against `gate.mjs verify` up to **3** attempts using exact deterministic diagnostics. On the 3rd failure or any scope/law blocker, escalate to the High-Tier coordinator.
-5. **Fresh Receipt Verification ("Prove It Works"):** Audits are valid only when `gate.mjs check-receipt` confirms `VALID` (`ALL_LAWS_HOLD` + matching `workspaceFingerprint`) after the final file edit.
+5. **Fresh Receipt Verification ("Prove It Works"):** Audits are valid only when `gate.mjs check-receipt --expected-laws-sha256 <phase1Sha256>` confirms `status === "VALID"`, `anchorStatus === "ANCHORED"`, and `baselineMode === "baseCommit"` after the final file edit.
 
 ---
 
@@ -68,23 +68,23 @@ See [references/bend-laws-guide.md](references/bend-laws-guide.md) for patterns 
 
 ### Phase 1 — Law Freeze (`High-Tier` / `lawgiver`)
 
-1. **Author `lawFiles`:** Write or designate the immutable specification, contract, and test files required by the selected playbook (for example, a failing regression test in `bugfix`, or baseline characterization tests in `refactor`).
+1. **Author `lawFiles`:** Write or designate the immutable specification, contract, and test files required by the selected playbook (for example, a failing regression test in `bugfix`, or baseline characterization tests in `refactor`). Uncommitted `lawFiles` remain valid as long as their frozen SHA-256 stays intact; committing them before `init-laws` is optional good practice.
 2. **Enforce Disjoint Boundaries:** Partition files so `lawFiles` and `ownedFiles` have **zero overlap**.
 3. **Freeze Manifest:** Write a spec JSON (e.g. `.proofstack/<taskId>.spec.json`) and freeze hashes via the deterministic gate:
    ```bash
    node skills/proofstack/scripts/gate.mjs init-laws --from-spec .proofstack/<taskId>.spec.json --json
    ```
-   This generates `.proofstack/<taskId>.laws.json` containing SHA-256 digests of every `lawFile`.
+   This generates `.proofstack/<taskId>.laws.json` containing SHA-256 digests of every `lawFile` and anchors `baseCommit` (`git rev-parse HEAD`, or `null` on an unborn repository). Save the returned `lawsManifestSha256` in coordinator memory (never in a workspace file) so later phases guard against manifest rewriting.
 4. **Draft Low-Inference Work Packet:** Build the self-contained brief using [references/work-packet-templates.md](references/work-packet-templates.md). If the task modifies critical architecture or public APIs, pause for explicit approval before Phase 2.
 
 ### Phase 2 — Bounded Deterministic Loop (`Low-Tier` / `worker-lite`)
 
-1. **Delegate Execution:** Pass the frozen `.proofstack/<taskId>.laws.json` path and the Low-Inference Work Packet to `worker-lite`.
+1. **Delegate Execution:** Pass the frozen `.proofstack/<taskId>.laws.json` path, `lawsManifestSha256`, and the Low-Inference Work Packet to `worker-lite`.
 2. **Closed-Loop Iteration (Max 3 Attempts):**
    - Worker edits **only** files listed in `ownedFiles`.
    - Worker runs:
      ```bash
-     node skills/proofstack/scripts/gate.mjs verify --laws .proofstack/<taskId>.laws.json
+     node skills/proofstack/scripts/gate.mjs verify --laws .proofstack/<taskId>.laws.json --expected-laws-sha256 <lawsManifestSha256>
      ```
    - On `GATE_FAILED` (exit code `1`), worker reads the deterministic shield failure (`lawsIntegrity`, `ownership`, `antiCheat`, or `commands`) and fixes it directly.
    - On exit code `0` (`ALL_LAWS_HOLD`), worker stops and returns the structured Worker-Lite Report pointing to `.proofstack/<taskId>.proof.json`.
@@ -92,12 +92,13 @@ See [references/bend-laws-guide.md](references/bend-laws-guide.md) for patterns 
 
 ### Phase 3 — Independent Formal Audit (`High-Tier` / `formal-auditor`, Read-Only)
 
-1. **Cryptographic Freshness Check (Mandatory First Step):**
+1. **Cryptographic Freshness & Anchor Check (Mandatory First Step):**
+   Pass the original `lawsManifestSha256` from Phase 1 out-of-band:
    ```bash
-   node skills/proofstack/scripts/gate.mjs check-receipt --laws .proofstack/<taskId>.laws.json --proof .proofstack/<taskId>.proof.json --json
+   node skills/proofstack/scripts/gate.mjs check-receipt --laws .proofstack/<taskId>.laws.json --proof .proofstack/<taskId>.proof.json --expected-laws-sha256 <lawsManifestSha256> --json
    ```
-   If `status !== "VALID"`, reject immediately (`REJECTED`) and require a fresh `verify` run.
-2. **Semantic & Anti-Slop Audit:** Inspect the real `git diff` and `lawFiles` to catch what regexes and exit codes cannot:
+   Reject immediately (`REJECTED`) if `status !== "VALID"`, `anchorStatus !== "ANCHORED"`, or `baselineMode !== "baseCommit"` (legacy `legacy-HEAD` receipts must never be sealed).
+2. **Semantic & Anti-Slop Audit:** Inspect the real `git diff <baseCommit>` (using `baseCommit` from the verified `.laws.json`, or `4b825dc642cb6eb9a060e54bf8d69288fbee4904` if `null`) and `lawFiles` directly to catch what regexes and exit codes cannot:
    - **Vacuous proofs:** tests modified in spirit via helper stubs, trivial assertions (`expect(true).toBe(true)`), or over-mocking the system under test.
    - **Law coverage gaps:** unstated boundary cases, missing negative tests, or silent error swallowing.
    - **Slop & security:** redundant abstractions, dead code, injection/auth flaws, leaked local paths or secrets.
