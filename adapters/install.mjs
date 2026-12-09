@@ -23,7 +23,7 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const DEFAULT_PRESETS_PATH = path.join(__dirname, 'presets.json');
 
 const VALID_TARGETS = new Set(['claude', 'open-skills', 'dual', 'antigravity']);
-const CANONICAL_SKILLS = ['orchestrator', 'proofstack', 'telemetry'];
+const CANONICAL_SKILLS = ['orchestrator', 'proofstack', 'security-audit', 'telemetry'];
 const VALID_INDIVIDUAL_SKILLS = new Set(CANONICAL_SKILLS);
 const VALID_ENGINES = new Set(['node', 'ts', 'rust']);
 const PLUGIN_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -791,7 +791,7 @@ function printUsage() {
       '',
       'Usage:',
       '  install.mjs list-presets [--json]',
-      '  install.mjs install --dest <dir> [--target claude|open-skills|dual|antigravity] [--skills all|proofstack|orchestrator|telemetry|<csv>]',
+      '  install.mjs install --dest <dir> [--target claude|open-skills|dual|antigravity] [--skills all|proofstack|orchestrator|security-audit|telemetry|<csv>]',
       '                      [--preset <name>] [--high-model <id>] [--low-model <id>] [--readonly-model <id>]',
       '                      [--engine node|ts|rust] [--no-gitignore] [--dry-run] [--json]',
       ''

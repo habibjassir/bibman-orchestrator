@@ -35,6 +35,16 @@
       "skill": "proofstack",
       "tier": "highTier",
       "access": "read-only"
+    },
+    "security-scout": {
+      "skill": "security-audit",
+      "tier": "readOnly",
+      "access": "read-only"
+    },
+    "security-auditor": {
+      "skill": "security-audit",
+      "tier": "highTier",
+      "access": "read-only"
     }
   },
   "presets": {
