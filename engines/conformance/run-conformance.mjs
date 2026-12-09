@@ -1012,6 +1012,19 @@ if (!CUSTOM_ENGINE_CMD) {
       );
       const bogusRes = runEngine(['init-laws', '--from-spec', '.proofstack/bogus-target.json'], repo);
       assert.equal(bogusRes.status, 2);
+
+      // Also verify malformed extraAntiCheatRules[].target is rejected eagerly when loading .laws.json
+      const malformedLawsAbs = path.join(repo, '.proofstack', 'malformed-target.laws.json');
+      const malformedManifest = JSON.parse(fs.readFileSync(path.join(repo, overrideOut.lawsPath), 'utf8'));
+      malformedManifest.extraAntiCheatRules = [{ id: 'bad', pattern: 'foo', target: 'bogus' }];
+      fs.writeFileSync(malformedLawsAbs, JSON.stringify(malformedManifest, null, 2), 'utf8');
+      const malformedVerifyRes = runEngine(['verify', '--laws', '.proofstack/malformed-target.laws.json'], repo);
+      assert.equal(malformedVerifyRes.status, 2);
+      const malformedCheckRes = runEngine(
+        ['check-receipt', '--laws', '.proofstack/malformed-target.laws.json', '--proof', overrideOut.lawsPath],
+        repo
+      );
+      assert.equal(malformedCheckRes.status, 2);
     });
   });
 }

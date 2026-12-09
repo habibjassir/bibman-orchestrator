@@ -1183,6 +1183,13 @@ function validateLawsManifest(raw) {
   if (raw.scanMode !== undefined && raw.scanMode !== null) {
     parseScanMode(raw.scanMode);
   }
+  if (Array.isArray(raw.extraAntiCheatRules)) {
+    for (const extra of raw.extraAntiCheatRules) {
+      if (extra && typeof extra === 'object' && extra.target !== undefined && extra.target !== null) {
+        parseRuleTarget(extra.target);
+      }
+    }
+  }
   return raw;
 }
 
