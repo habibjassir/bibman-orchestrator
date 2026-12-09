@@ -102,5 +102,13 @@ describe('TypeScript Gate Engine — Unit & Cross-Engine Parity', () => {
       tsGate.computeWorkspaceFingerprint(dir, manifestHash, changed),
       nodeGate.computeWorkspaceFingerprint(dir, manifestHash, changed)
     );
+    assert.equal(
+      tsGate.computeWorkspaceFingerprint(dir, manifestHash, changed, 'abc1234'),
+      nodeGate.computeWorkspaceFingerprint(dir, manifestHash, changed, 'abc1234')
+    );
+    assert.notEqual(
+      tsGate.computeWorkspaceFingerprint(dir, manifestHash, changed, 'abc1234'),
+      tsGate.computeWorkspaceFingerprint(dir, manifestHash, changed, 'def5678')
+    );
   });
 });

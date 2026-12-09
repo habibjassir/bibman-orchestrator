@@ -485,6 +485,264 @@ describe('Proofstack Protocol v1 — CLI Conformance', () => {
     const staleLawsData = JSON.parse(staleLawsRes.stdout);
     assert.equal(staleLawsData.status, 'STALE_OR_INVALID');
   });
+
+  it('Baseline: detects committed out-of-scope edits, anti-cheat, renames, and staged-only bypasses', () => {
+    const repo = createTempGitRepo({
+      'src/a.ts': 'export const a = 1;\n',
+      'src/b.ts': 'export const b = 1;\n'
+    });
+
+    const { lawsPath, initOut } = freezeSpec(repo, {
+      taskId: 'commit-bypass-01',
+      profiles: ['generic', 'typescript'],
+      lawFiles: [],
+      ownedFiles: ['src/a.ts'],
+      maxDiffLines: 10,
+      verifyCommands: [{ name: 'pass', cmd: `"${process.execPath}" -e "process.exit(0)"` }]
+    });
+    assert.match(initOut.baseCommit, /^[a-f0-9]{40}$/);
+
+    // 1. Out-of-scope edit + as any + git commit -> GATE_FAILED (never bypassed by committing)
+    writeRepoFiles(repo, {
+      'src/a.ts': 'export const a = (1 as any);\n',
+      'src/b.ts': 'export const b = 2;\n'
+    });
+    git(repo, ['add', '-A']);
+    git(repo, ['commit', '-m', 'sneaky commit']);
+
+    const commitRes = runEngine(['verify', '--laws', lawsPath, '--json'], repo);
+    assert.equal(commitRes.status, 1);
+    const commitProof = JSON.parse(commitRes.stdout);
+    assert.equal(commitProof.verdict, 'GATE_FAILED');
+    assert.equal(commitProof.baselineMode, 'baseCommit');
+    assert.equal(commitProof.shields.ownership.status, 'VIOLATION');
+    assert.ok(commitProof.shields.ownership.unauthorizedFiles.includes('src/b.ts'));
+    assert.equal(commitProof.shields.antiCheat.status, 'VIOLATION');
+    assert.ok(commitProof.shields.antiCheat.diffLines > 0);
+    assert.ok(commitProof.shields.antiCheat.findings.some((f) => f.ruleId === 'ts-as-any'));
+
+    // 2. Rename into unauthorized path, committed -> GATE_FAILED
+    const repoRename = createTempGitRepo({
+      'src/a.ts': 'export const a = 1;\n'
+    });
+    const renameFrozen = freezeSpec(repoRename, {
+      taskId: 'rename-commit-01',
+      profiles: ['generic', 'typescript'],
+      lawFiles: [],
+      ownedFiles: ['src/a.ts'],
+      verifyCommands: []
+    });
+    git(repoRename, ['mv', 'src/a.ts', 'src/sneaky.ts']);
+    git(repoRename, ['commit', '-m', 'rename to unauthorized path']);
+    const renameRes = runEngine(['verify', '--laws', renameFrozen.lawsPath, '--json'], repoRename);
+    assert.equal(renameRes.status, 1);
+    const renameProof = JSON.parse(renameRes.stdout);
+    assert.equal(renameProof.shields.ownership.status, 'VIOLATION');
+    assert.ok(renameProof.shields.ownership.unauthorizedFiles.includes('src/sneaky.ts'));
+
+    // 3. Staged-only change (no commit) -> GATE_FAILED
+    const repoStaged = createTempGitRepo({
+      'src/a.ts': 'export const a = 1;\n',
+      'src/b.ts': 'export const b = 1;\n'
+    });
+    const stagedFrozen = freezeSpec(repoStaged, {
+      taskId: 'staged-01',
+      profiles: ['generic', 'typescript'],
+      lawFiles: [],
+      ownedFiles: ['src/a.ts'],
+      verifyCommands: []
+    });
+    writeRepoFiles(repoStaged, {
+      'src/a.ts': 'export const a = (1 as any);\n',
+      'src/b.ts': 'export const b = 2;\n'
+    });
+    git(repoStaged, ['add', '-A']);
+    const stagedRes = runEngine(['verify', '--laws', stagedFrozen.lawsPath, '--json'], repoStaged);
+    assert.equal(stagedRes.status, 1);
+    const stagedProof = JSON.parse(stagedRes.stdout);
+    assert.equal(stagedProof.shields.ownership.status, 'VIOLATION');
+    assert.ok(stagedProof.shields.ownership.unauthorizedFiles.includes('src/b.ts'));
+    assert.equal(stagedProof.shields.antiCheat.status, 'VIOLATION');
+    assert.ok(stagedProof.shields.antiCheat.findings.some((f) => f.ruleId === 'ts-as-any'));
+  });
+
+  it('Baseline: fails on history rewrite (amend/reset) and invalidates receipt on post-verify commit', () => {
+    const repo = createTempGitRepo({
+      'src/a.ts': 'export const a = 1;\n'
+    });
+    const { lawsPath, initOut } = freezeSpec(repo, {
+      taskId: 'history-01',
+      profiles: ['generic', 'typescript'],
+      lawFiles: [],
+      ownedFiles: ['src/a.ts'],
+      verifyCommands: [{ name: 'pass', cmd: `"${process.execPath}" -e "process.exit(0)"` }]
+    });
+
+    // Clean owned edit, verify passes -> commit after verify must stale check-receipt (HEAD changed)
+    writeRepoFiles(repo, { 'src/a.ts': 'export const a = 2;\n' });
+    const passRes = runEngine(
+      ['verify', '--laws', lawsPath, '--expected-laws-sha256', initOut.lawsManifestSha256, '--json'],
+      repo
+    );
+    assert.equal(passRes.status, 0);
+    const passProof = JSON.parse(passRes.stdout);
+    assert.equal(passProof.anchorStatus, 'ANCHORED');
+    assert.equal(passProof.baselineMode, 'baseCommit');
+
+    git(repo, ['add', 'src/a.ts']);
+    git(repo, ['commit', '-m', 'post-verify commit']);
+    const afterCommitCheck = runEngine(
+      [
+        'check-receipt',
+        '--laws',
+        lawsPath,
+        '--proof',
+        '.proofstack/history-01.proof.json',
+        '--expected-laws-sha256',
+        initOut.lawsManifestSha256,
+        '--json'
+      ],
+      repo
+    );
+    assert.equal(afterCommitCheck.status, 1);
+    const afterCommitData = JSON.parse(afterCommitCheck.stdout);
+    assert.equal(afterCommitData.status, 'STALE_OR_INVALID');
+
+    // History rewrite: reset back and amend baseCommit -> verify MUST exit 1 (history DIVERGED, not exit 2)
+    git(repo, ['reset', '--hard', 'HEAD~1']);
+    git(repo, ['commit', '--amend', '--allow-empty', '-m', 'rewritten base']);
+    const amendRes = runEngine(['verify', '--laws', lawsPath, '--json'], repo);
+    assert.equal(amendRes.status, 1);
+    const amendProof = JSON.parse(amendRes.stdout);
+    assert.equal(amendProof.verdict, 'GATE_FAILED');
+    assert.equal(amendProof.shields.ownership.status, 'VIOLATION');
+    assert.equal(amendProof.shields.ownership.historyStatus, 'DIVERGED');
+  });
+
+  it('Anchoring: exposes legacy-HEAD downgrade and enforces --expected-laws-sha256 on verify & check-receipt', () => {
+    const repo = createTempGitRepo({
+      'src/a.ts': 'export const a = 1;\n',
+      'src/b.ts': 'export const b = 1;\n'
+    });
+    const { lawsPath, initOut } = freezeSpec(repo, {
+      taskId: 'anchor-01',
+      profiles: ['generic'],
+      lawFiles: [],
+      ownedFiles: ['src/a.ts'],
+      verifyCommands: []
+    });
+
+    const originalSha = initOut.lawsManifestSha256;
+    writeRepoFiles(repo, { 'src/a.ts': 'export const a = 2;\n' });
+
+    // Valid anchored verify + check-receipt -> PASS
+    const anchoredVerify = runEngine(
+      ['verify', '--laws', lawsPath, '--expected-laws-sha256', originalSha, '--json'],
+      repo
+    );
+    assert.equal(anchoredVerify.status, 0);
+    assert.equal(JSON.parse(anchoredVerify.stdout).anchorStatus, 'ANCHORED');
+
+    const anchoredCheck = runEngine(
+      [
+        'check-receipt',
+        '--laws',
+        lawsPath,
+        '--proof',
+        '.proofstack/anchor-01.proof.json',
+        '--expected-laws-sha256',
+        originalSha,
+        '--json'
+      ],
+      repo
+    );
+    assert.equal(anchoredCheck.status, 0);
+    const anchoredCheckData = JSON.parse(anchoredCheck.stdout);
+    assert.equal(anchoredCheckData.status, 'VALID');
+    assert.equal(anchoredCheckData.anchorStatus, 'ANCHORED');
+    assert.equal(anchoredCheckData.baselineMode, 'baseCommit');
+
+    // Alter manifest to widen ownedFiles -> anchored verify catches manifest_hash_mismatch
+    const lawsAbs = path.join(repo, lawsPath);
+    const tampered = JSON.parse(fs.readFileSync(lawsAbs, 'utf8'));
+    tampered.ownedFiles.push('src/b.ts');
+    fs.writeFileSync(lawsAbs, JSON.stringify(tampered, null, 2), 'utf8');
+
+    const tamperedVerify = runEngine(
+      ['verify', '--laws', lawsPath, '--expected-laws-sha256', originalSha, '--json'],
+      repo
+    );
+    assert.equal(tamperedVerify.status, 1);
+    const tamperedVerifyData = JSON.parse(tamperedVerify.stdout);
+    assert.equal(tamperedVerifyData.shields.lawsIntegrity.status, 'TAMPERED');
+
+    // Re-verify unanchored with tampered manifest -> check-receipt with original hash catches it
+    const unanchoredVerify = runEngine(['verify', '--laws', lawsPath, '--json'], repo);
+    assert.equal(unanchoredVerify.status, 0);
+    assert.equal(JSON.parse(unanchoredVerify.stdout).anchorStatus, 'UNANCHORED');
+
+    const anchoredReject = runEngine(
+      [
+        'check-receipt',
+        '--laws',
+        lawsPath,
+        '--proof',
+        '.proofstack/anchor-01.proof.json',
+        '--expected-laws-sha256',
+        originalSha,
+        '--json'
+      ],
+      repo
+    );
+    assert.equal(anchoredReject.status, 1);
+    assert.equal(JSON.parse(anchoredReject.stdout).status, 'STALE_OR_INVALID');
+
+    // Deleting baseCommit exposes baselineMode=legacy-HEAD in receipt & check-receipt
+    delete tampered.baseCommit;
+    fs.writeFileSync(lawsAbs, JSON.stringify(tampered, null, 2), 'utf8');
+    const legacyVerify = runEngine(['verify', '--laws', lawsPath, '--json'], repo);
+    assert.equal(legacyVerify.status, 0);
+    const legacyProof = JSON.parse(legacyVerify.stdout);
+    assert.equal(legacyProof.baselineMode, 'legacy-HEAD');
+    assert.equal(legacyProof.anchorStatus, 'UNANCHORED');
+  });
+
+  it('Baseline: allows uncommitted intact lawFiles while still failing when lawFiles are tampered', () => {
+    const repo = createTempGitRepo({
+      'src/a.ts': 'export const a = 1;\n'
+    });
+    // Author lawFile WITHOUT committing it prior to init-laws
+    writeRepoFiles(repo, {
+      'specs/uncommitted.law.mjs': 'export const LAW = true;\n'
+    });
+    const { lawsPath, initOut } = freezeSpec(repo, {
+      taskId: 'uncommitted-law-01',
+      profiles: ['generic'],
+      lawFiles: ['specs/uncommitted.law.mjs'],
+      ownedFiles: ['src/a.ts'],
+      verifyCommands: []
+    });
+
+    writeRepoFiles(repo, { 'src/a.ts': 'export const a = 2;\n' });
+    const passRes = runEngine(
+      ['verify', '--laws', lawsPath, '--expected-laws-sha256', initOut.lawsManifestSha256, '--json'],
+      repo
+    );
+    assert.equal(passRes.status, 0);
+    const passData = JSON.parse(passRes.stdout);
+    assert.equal(passData.shields.lawsIntegrity.status, 'INTACT');
+    assert.equal(passData.shields.ownership.status, 'CLEAN');
+
+    // Tampering with the uncommitted lawFile fails BOTH lawsIntegrity and ownership
+    writeRepoFiles(repo, {
+      'specs/uncommitted.law.mjs': 'export const LAW = false;\n'
+    });
+    const failRes = runEngine(['verify', '--laws', lawsPath, '--json'], repo);
+    assert.equal(failRes.status, 1);
+    const failData = JSON.parse(failRes.stdout);
+    assert.equal(failData.shields.lawsIntegrity.status, 'TAMPERED');
+    assert.equal(failData.shields.ownership.status, 'VIOLATION');
+  });
 });
 
 if (!CUSTOM_ENGINE_CMD) {
