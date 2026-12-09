@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Code-aware anti-cheat scanning in Node.js engine (`skills/proofstack/scripts/gate.mjs`):** Ported `--scan-mode code-aware` multi-language lexical projection (TypeScript/JS/Java, Rust, Go, and Python) plus custom rule `target` filtering (`code`, `comment`, `any`) and early manifest validation, backed by conformance tests (`LAW-01`–`LAW-08`) in `engines/conformance/run-conformance.mjs`.
 - **Gemini CLI preset & manifest validator:** Added the `gemini-cli` model preset (`gemini-2.5-pro` / `gemini-2.5-flash` / `gemini-2.5-flash-lite`) in `adapters/presets.json` and exported pure `validatePluginManifest(manifest)` in `adapters/install.mjs` (enforced during `--target antigravity` packaging).
 
 ### Fixed

@@ -8,7 +8,7 @@ Every Proofstack gate engine implements the exact same CLI contract and determin
 
 | Engine | Location | Runtime / Dependencies | Highlights |
 | :--- | :--- | :--- | :--- |
-| **Node.js 18+** (default) | [`skills/proofstack/scripts/gate.mjs`](../skills/proofstack/scripts/gate.mjs) | Node.js 18+, zero npm dependencies | Drop-in default (`// @ts-check`); 7 anti-cheat profiles (`generic`, `typescript`, `javascript`, `python`, `rust`, `go`, `java`) |
+| **Node.js 18+** (default) | [`skills/proofstack/scripts/gate.mjs`](../skills/proofstack/scripts/gate.mjs) | Node.js 18+, zero npm dependencies | Drop-in default (`// @ts-check`); 7 anti-cheat profiles (`generic`, `typescript`, `javascript`, `python`, `rust`, `go`, `java`) and `--scan-mode code-aware` multi-language lexical projection |
 | **Native TypeScript** | [`engines/ts/gate.ts`](../engines/ts/gate.ts) | Node.js 22.6+, Bun, or Deno; zero deps | Strictly erasable TypeScript with cross-engine parity tests (`engines/ts/gate.test.ts`) |
 | **Rust CLI** | [`engines/rust/`](../engines/rust/README.md) | Compiled `proofstack-gate`, `std`-only | Zero Cargo dependencies; adds `--scan-mode code-aware` multi-language lexical projection (`lexer.rs`) |
 
