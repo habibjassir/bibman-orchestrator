@@ -23,6 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  *   createdAt: string,
  *   profiles: string[],
  *   scanMode?: ScanMode,
+ *   baseCommit?: string | null,
  *   lawFiles: FrozenLawFile[],
  *   ownedFiles: string[],
  *   allowlistPaths: string[],
@@ -37,6 +38,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  * @typedef {{ id: string, regex: RegExp, description: string, profile: string, target: RuleTarget }} CompiledRule
  * @typedef {{ file: string, line: number, ruleId: string, description: string, snippet: string }} AntiCheatFinding
  * @typedef {{ status: string, path: string, origPath: string | null }} GitStatusEntry
+ * @typedef {{
+ *   baselineMode: 'baseCommit' | 'legacy-HEAD',
+ *   diffRef: string | null,
+ *   headCommit: string | null,
+ *   historyValid: boolean,
+ *   historyReason: string | null
+ * }} BaselineState
  */
 
 const ENGINE_NAME = 'node-gate';
@@ -44,6 +52,7 @@ const ENGINE_VERSION = '1.0.0';
 const SCHEMA_VERSION = '1.0';
 const DEFAULT_CMD_TIMEOUT_MS = 120000;
 const OUTPUT_TAIL_CHARS = 4000;
+const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
 /** @type {Record<string, Array<{ id: string, pattern: string, description: string }>>} */
 const BUILTIN_PROFILES = {
@@ -857,15 +866,40 @@ export function scanProjectedLinesForAntiCheat(filePath, lineNumbers, projection
 }
 
 /**
- * Compute deterministic SHA-256 fingerprint over laws manifest hash and current changed workspace files.
+ * Parse `git diff --name-status --no-renames` output into normalized relative paths, excluding `.proofstack/`.
+ * @param {string} stdout
+ * @returns {string[]}
+ */
+export function parseGitDiffNameStatus(stdout) {
+  /** @type {string[]} */
+  const paths = [];
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    if (!rawLine) continue;
+    const tabIdx = rawLine.indexOf('\t');
+    if (tabIdx === -1) continue;
+    const rawPath = rawLine.slice(tabIdx + 1).trim();
+    if (!rawPath) continue;
+    const norm = normalizeRelPath(unquoteGitPath(rawPath));
+    if (isProofstackArtifactPath(norm)) continue;
+    paths.push(norm);
+  }
+  return paths;
+}
+
+/**
+ * Compute deterministic SHA-256 fingerprint over laws manifest hash, optional HEAD commit, and changed workspace files.
  * @param {string} cwd
  * @param {string} lawsManifestSha256
  * @param {string[]} changedFiles
+ * @param {string | null} [headCommit]
  * @returns {string}
  */
-export function computeWorkspaceFingerprint(cwd, lawsManifestSha256, changedFiles) {
+export function computeWorkspaceFingerprint(cwd, lawsManifestSha256, changedFiles, headCommit = null) {
   const unique = Array.from(new Set(changedFiles.map((f) => normalizeRelPath(f)))).sort(lexCompare);
   const parts = [lawsManifestSha256, '\n'];
+  if (headCommit !== null && headCommit !== undefined) {
+    parts.push(`HEAD\0${headCommit}\n`);
+  }
   for (const relPath of unique) {
     const absPath = path.resolve(cwd, relPath);
     let fileState = 'DELETED';
@@ -906,6 +940,16 @@ function runGit(cwd, args) {
 
 /**
  * @param {string} cwd
+ * @returns {boolean}
+ */
+function isGitRepo(cwd) {
+  if (!fs.existsSync(cwd)) return false;
+  const res = runGit(cwd, ['rev-parse', '--is-inside-work-tree']);
+  return res.status === 0 && res.stdout.trim() === 'true';
+}
+
+/**
+ * @param {string} cwd
  */
 function assertGitRepo(cwd) {
   if (!fs.existsSync(cwd)) {
@@ -919,11 +963,89 @@ function assertGitRepo(cwd) {
 
 /**
  * @param {string} cwd
+ * @returns {string | null}
+ */
+function getGitHead(cwd) {
+  const res = runGit(cwd, ['rev-parse', '--verify', 'HEAD']);
+  if (res.status !== 0) return null;
+  const sha = res.stdout.trim().toLowerCase();
+  return sha || null;
+}
+
+/**
+ * @param {string} cwd
+ * @param {string} baseCommit
  * @returns {boolean}
  */
-function hasGitHead(cwd) {
-  const res = runGit(cwd, ['rev-parse', '--verify', 'HEAD']);
+function isGitAncestor(cwd, baseCommit) {
+  const res = runGit(cwd, ['merge-base', '--is-ancestor', baseCommit, 'HEAD']);
   return res.status === 0;
+}
+
+/**
+ * @param {string | undefined} raw
+ * @returns {string | null}
+ */
+function parseExpectedSha256(raw) {
+  if (raw === undefined) return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(trimmed)) {
+    throw new ConfigError(`Invalid --expected-laws-sha256 "${raw}". Expected 64 lowercase/uppercase hex characters.`);
+  }
+  return trimmed;
+}
+
+/**
+ * @param {string} cwd
+ * @param {LawsManifest} manifest
+ * @returns {BaselineState}
+ */
+function resolveBaseline(cwd, manifest) {
+  const headCommit = getGitHead(cwd);
+  const hasBaseCommit = Object.prototype.hasOwnProperty.call(manifest, 'baseCommit');
+  if (!hasBaseCommit) {
+    return {
+      baselineMode: 'legacy-HEAD',
+      diffRef: headCommit ? 'HEAD' : null,
+      headCommit,
+      historyValid: true,
+      historyReason: null
+    };
+  }
+  if (manifest.baseCommit === null || manifest.baseCommit === undefined) {
+    return {
+      baselineMode: 'baseCommit',
+      diffRef: EMPTY_TREE_SHA,
+      headCommit,
+      historyValid: true,
+      historyReason: null
+    };
+  }
+  if (!headCommit) {
+    return {
+      baselineMode: 'baseCommit',
+      diffRef: null,
+      headCommit: null,
+      historyValid: false,
+      historyReason: `HEAD is unborn while manifest requires baseCommit ${manifest.baseCommit}`
+    };
+  }
+  if (!isGitAncestor(cwd, manifest.baseCommit)) {
+    return {
+      baselineMode: 'baseCommit',
+      diffRef: null,
+      headCommit,
+      historyValid: false,
+      historyReason: `baseCommit ${manifest.baseCommit} is not an ancestor of HEAD (history rewritten or reset)`
+    };
+  }
+  return {
+    baselineMode: 'baseCommit',
+    diffRef: manifest.baseCommit,
+    headCommit,
+    historyValid: true,
+    historyReason: null
+  };
 }
 
 /**
@@ -1020,13 +1142,24 @@ function checkLawsIntegrity(cwd, lawFiles) {
 }
 
 /**
- * Collect git status entries and evaluate Shield 2: strict ownership.
+ * Collect git status and baseline diff entries and evaluate Shield 2: strict ownership.
  * @param {string} cwd
  * @param {string[]} ownedFiles
  * @param {string[]} lawFilePaths
- * @returns {{ entries: GitStatusEntry[], changedFiles: string[], unauthorizedFiles: string[], status: 'CLEAN' | 'VIOLATION' }}
+ * @param {string[]} intactLawPaths
+ * @param {BaselineState} baseline
+ * @returns {{
+ *   entries: GitStatusEntry[],
+ *   diffPaths: Set<string>,
+ *   changedFiles: string[],
+ *   unauthorizedFiles: string[],
+ *   baselineMode: 'baseCommit' | 'legacy-HEAD',
+ *   historyStatus: 'OK' | 'DIVERGED',
+ *   historyReason: string | null,
+ *   status: 'CLEAN' | 'VIOLATION'
+ * }}
  */
-function checkOwnership(cwd, ownedFiles, lawFilePaths) {
+function checkOwnership(cwd, ownedFiles, lawFilePaths, intactLawPaths, baseline) {
   const gitRes = runGit(cwd, ['status', '--porcelain', '-uall']);
   if (gitRes.status !== 0) {
     throw new ConfigError(`git status failed: ${gitRes.stderr.trim()}`);
@@ -1034,33 +1167,55 @@ function checkOwnership(cwd, ownedFiles, lawFilePaths) {
   const entries = parseGitStatusPorcelain(gitRes.stdout);
   const ownedSet = new Set(ownedFiles.map((p) => normalizeRelPath(p)));
   const lawSet = new Set(lawFilePaths.map((p) => normalizeRelPath(p)));
+  const intactLawSet = new Set(intactLawPaths.map((p) => normalizeRelPath(p)));
 
   /** @type {Set<string>} */
   const changedSet = new Set();
   /** @type {Set<string>} */
-  const unauthorizedSet = new Set();
+  const diffPaths = new Set();
 
   for (const entry of entries) {
     changedSet.add(entry.path);
-    if (!ownedSet.has(entry.path) || lawSet.has(entry.path)) {
-      unauthorizedSet.add(entry.path);
-    }
     if (entry.origPath) {
       changedSet.add(entry.origPath);
-      if (!ownedSet.has(entry.origPath) || lawSet.has(entry.origPath)) {
-        unauthorizedSet.add(entry.origPath);
-      }
+    }
+  }
+
+  if (baseline.baselineMode === 'baseCommit' && baseline.historyValid && baseline.diffRef) {
+    const diffRes = runGit(cwd, ['diff', '--name-status', '--no-renames', baseline.diffRef, '--']);
+    if (diffRes.status !== 0) {
+      throw new ConfigError(`git diff failed against ${baseline.diffRef}: ${diffRes.stderr.trim()}`);
+    }
+    for (const relPath of parseGitDiffNameStatus(diffRes.stdout)) {
+      diffPaths.add(relPath);
+      changedSet.add(relPath);
+    }
+  }
+
+  /** @type {Set<string>} */
+  const unauthorizedSet = new Set();
+  for (const relPath of changedSet) {
+    if (intactLawSet.has(relPath)) {
+      continue;
+    }
+    if (!ownedSet.has(relPath) || lawSet.has(relPath)) {
+      unauthorizedSet.add(relPath);
     }
   }
 
   const changedFiles = Array.from(changedSet).sort(lexCompare);
   const unauthorizedFiles = Array.from(unauthorizedSet).sort(lexCompare);
+  const historyStatus = baseline.historyValid ? 'OK' : 'DIVERGED';
 
   return {
     entries,
+    diffPaths,
     changedFiles,
     unauthorizedFiles,
-    status: unauthorizedFiles.length === 0 ? 'CLEAN' : 'VIOLATION'
+    baselineMode: baseline.baselineMode,
+    historyStatus,
+    historyReason: baseline.historyReason,
+    status: baseline.historyValid && unauthorizedFiles.length === 0 ? 'CLEAN' : 'VIOLATION'
   };
 }
 
@@ -1068,16 +1223,27 @@ function checkOwnership(cwd, ownedFiles, lawFilePaths) {
  * Run Shield 3: anti-cheat & diff-size guard across modified/untracked owned files.
  * @param {string} cwd
  * @param {LawsManifest} manifest
- * @param {GitStatusEntry[]} statusEntries
+ * @param {{ entries: GitStatusEntry[], diffPaths: Set<string> }} ownership
+ * @param {BaselineState} baseline
  * @param {ScanMode} [scanMode]
  * @returns {{ status: 'CLEAN' | 'VIOLATION', scanMode: ScanMode, diffLines: number, maxDiffLines: number | null, findings: AntiCheatFinding[] }}
  */
-function checkAntiCheat(cwd, manifest, statusEntries, scanMode = 'line') {
+function checkAntiCheat(cwd, manifest, ownership, baseline, scanMode = 'line') {
+  const maxDiff = typeof manifest.maxDiffLines === 'number' ? manifest.maxDiffLines : null;
+  if (!baseline.historyValid) {
+    return {
+      status: 'CLEAN',
+      scanMode,
+      diffLines: 0,
+      maxDiffLines: maxDiff,
+      findings: []
+    };
+  }
+
   const rules = getAntiCheatRules(manifest.profiles || ['generic'], manifest.extraAntiCheatRules || []);
   const ownedSet = new Set(manifest.ownedFiles.map((p) => normalizeRelPath(p)));
   const lawSet = new Set((manifest.lawFiles || []).map((lf) => normalizeRelPath(lf.path)));
   const allowlist = (manifest.allowlistPaths || []).map((p) => normalizeRelPath(p));
-  const headExists = hasGitHead(cwd);
 
   /** @type {AntiCheatFinding[]} */
   const findings = [];
@@ -1085,19 +1251,20 @@ function checkAntiCheat(cwd, manifest, statusEntries, scanMode = 'line') {
 
   /** @type {Map<string, GitStatusEntry>} */
   const entryByPath = new Map();
-  for (const entry of statusEntries) {
+  for (const entry of ownership.entries) {
     entryByPath.set(entry.path, entry);
   }
 
   for (const relPath of Array.from(ownedSet).sort(lexCompare)) {
     if (lawSet.has(relPath)) continue;
     const entry = entryByPath.get(relPath);
-    if (!entry) continue;
+    const inDiff = ownership.diffPaths.has(relPath);
+    if (!entry && !inDiff) continue;
 
     const skipScan = isAllowlisted(relPath, allowlist);
     const absPath = path.resolve(cwd, relPath);
 
-    if (entry.status === '??' || !headExists) {
+    if ((entry && entry.status === '??') || !baseline.diffRef || !baseline.headCommit) {
       if (!fs.existsSync(absPath) || !fs.statSync(absPath).isFile()) continue;
       const content = fs.readFileSync(absPath, 'utf8');
       const rawLines = content.split(/\r?\n/);
@@ -1118,7 +1285,7 @@ function checkAntiCheat(cwd, manifest, statusEntries, scanMode = 'line') {
       continue;
     }
 
-    const diffRes = runGit(cwd, ['diff', 'HEAD', '--unified=0', '--no-color', '--', relPath]);
+    const diffRes = runGit(cwd, ['diff', baseline.diffRef, '--unified=0', '--no-color', '--', relPath]);
     if (diffRes.status !== 0) {
       throw new ConfigError(`git diff failed for ${relPath}: ${diffRes.stderr.trim()}`);
     }
@@ -1136,7 +1303,6 @@ function checkAntiCheat(cwd, manifest, statusEntries, scanMode = 'line') {
     }
   }
 
-  const maxDiff = typeof manifest.maxDiffLines === 'number' ? manifest.maxDiffLines : null;
   const overBudget = maxDiff !== null && totalDiffLines > maxDiff;
 
   return {
@@ -1182,6 +1348,14 @@ function validateLawsManifest(raw) {
   }
   if (raw.scanMode !== undefined && raw.scanMode !== null) {
     parseScanMode(raw.scanMode);
+  }
+  if (Object.prototype.hasOwnProperty.call(raw, 'baseCommit')) {
+    if (raw.baseCommit !== null) {
+      if (typeof raw.baseCommit !== 'string' || !/^[a-fA-F0-9]{7,64}$/.test(raw.baseCommit)) {
+        throw new ConfigError('Laws manifest "baseCommit" must be a hex commit SHA or null.');
+      }
+      raw.baseCommit = raw.baseCommit.toLowerCase();
+    }
   }
   if (Array.isArray(raw.extraAntiCheatRules)) {
     for (const extra of raw.extraAntiCheatRules) {
@@ -1348,12 +1522,15 @@ function cmdInitLaws(args) {
     ? parseScanMode(scanModeRaw)
     : (spec.scanMode !== undefined && spec.scanMode !== null ? parseScanMode(spec.scanMode) : 'line');
 
+  const baseCommit = isGitRepo(cwd) ? getGitHead(cwd) : null;
+
   /** @type {LawsManifest} */
   const manifest = {
     schemaVersion: SCHEMA_VERSION,
     taskId,
     playbook,
     createdAt: new Date().toISOString(),
+    baseCommit,
     profiles,
     scanMode,
     lawFiles: frozenLawFiles,
@@ -1376,6 +1553,7 @@ function cmdInitLaws(args) {
     taskId,
     lawsPath: normalizeRelPath(path.relative(cwd, outAbs)),
     lawsManifestSha256: manifestSha,
+    baseCommit,
     frozenLawFilesCount: frozenLawFiles.length,
     ownedFilesCount: normOwnedPaths.length
   };
@@ -1411,6 +1589,8 @@ function cmdVerify(args) {
   const { flags } = parseArgs(args, new Set(['json', 'run-commands-always']));
   const cwd = path.resolve(getOne(flags, 'cwd') || process.cwd());
   const lawsArg = getOne(flags, 'laws');
+  const expectedLawsSha = parseExpectedSha256(getOne(flags, 'expected-laws-sha256'));
+  const anchorStatus = expectedLawsSha ? 'ANCHORED' : 'UNANCHORED';
   const jsonOut = Boolean(flags.json);
   const runCommandsAlways = Boolean(flags['run-commands-always']);
 
@@ -1424,17 +1604,47 @@ function cmdVerify(args) {
   const manifest = validateLawsManifest(readJsonFile(lawsAbs));
   const lawsManifestSha256 = sha256File(lawsAbs);
 
-  const lawsIntegrity = checkLawsIntegrity(cwd, manifest.lawFiles);
+  let relLawsPath = lawsArg;
+  try {
+    relLawsPath = normalizeRelPath(path.relative(cwd, lawsAbs));
+  } catch {
+    relLawsPath = path.basename(lawsAbs);
+  }
+
+  const lawsIntegrityRaw = checkLawsIntegrity(cwd, manifest.lawFiles);
+  const violatedLawSet = new Set(lawsIntegrityRaw.violations.map((v) => v.path));
+  const intactLawPaths = manifest.lawFiles
+    .map((lf) => normalizeRelPath(lf.path))
+    .filter((p) => !violatedLawSet.has(p));
+
+  /** @type {{ status: 'INTACT' | 'TAMPERED', violations: Array<{ path: string, reason: string, expectedSha256: string, actualSha256: string | null }> }} */
+  const lawsIntegrity = {
+    status: lawsIntegrityRaw.status,
+    violations: [...lawsIntegrityRaw.violations]
+  };
+  if (expectedLawsSha && lawsManifestSha256 !== expectedLawsSha) {
+    lawsIntegrity.status = 'TAMPERED';
+    lawsIntegrity.violations.push({
+      path: relLawsPath,
+      reason: 'manifest_hash_mismatch',
+      expectedSha256: expectedLawsSha,
+      actualSha256: lawsManifestSha256
+    });
+  }
+
+  const baseline = resolveBaseline(cwd, manifest);
   const ownership = checkOwnership(
     cwd,
     manifest.ownedFiles,
-    manifest.lawFiles.map((lf) => lf.path)
+    manifest.lawFiles.map((lf) => lf.path),
+    intactLawPaths,
+    baseline
   );
   const scanModeFlag = getOne(flags, 'scan-mode');
   const scanMode = scanModeFlag !== undefined
     ? parseScanMode(scanModeFlag)
     : (manifest.scanMode ? parseScanMode(manifest.scanMode) : 'line');
-  const antiCheat = checkAntiCheat(cwd, manifest, ownership.entries, scanMode);
+  const antiCheat = checkAntiCheat(cwd, manifest, ownership, baseline, scanMode);
 
   const staticPassed =
     lawsIntegrity.status === 'INTACT' &&
@@ -1482,14 +1692,8 @@ function cmdVerify(args) {
   }
 
   const verdict = staticPassed && commandsReport.status === 'PASS' ? 'ALL_LAWS_HOLD' : 'GATE_FAILED';
-  const workspaceFingerprint = computeWorkspaceFingerprint(cwd, lawsManifestSha256, ownership.changedFiles);
-
-  let relLawsPath = lawsArg;
-  try {
-    relLawsPath = normalizeRelPath(path.relative(cwd, lawsAbs));
-  } catch {
-    relLawsPath = path.basename(lawsAbs);
-  }
+  const fingerprintHead = baseline.baselineMode === 'baseCommit' ? (baseline.headCommit || 'UNBORN') : null;
+  const workspaceFingerprint = computeWorkspaceFingerprint(cwd, lawsManifestSha256, ownership.changedFiles, fingerprintHead);
 
   const proofObj = {
     schemaVersion: SCHEMA_VERSION,
@@ -1502,12 +1706,19 @@ function cmdVerify(args) {
     verifiedAt: new Date().toISOString(),
     lawsPath: relLawsPath,
     lawsManifestSha256,
+    anchorStatus,
+    baselineMode: baseline.baselineMode,
+    baseCommit: baseline.baselineMode === 'baseCommit' ? (manifest.baseCommit ?? null) : null,
+    headCommit: baseline.headCommit,
     verdict,
     workspaceFingerprint,
     shields: {
       lawsIntegrity,
       ownership: {
         status: ownership.status,
+        baselineMode: ownership.baselineMode,
+        historyStatus: ownership.historyStatus,
+        historyReason: ownership.historyReason,
         changedFiles: ownership.changedFiles,
         unauthorizedFiles: ownership.unauthorizedFiles
       },
@@ -1541,13 +1752,23 @@ function printVerifySummary(proof, outAbs, cwd) {
     outDisplay = outAbs;
   }
   const s = proof.shields;
+  const ownershipDetails = [];
+  if (s.ownership.unauthorizedFiles.length > 0) {
+    ownershipDetails.push(`unauthorized: ${s.ownership.unauthorizedFiles.join(', ')}`);
+  }
+  if (s.ownership.historyStatus === 'DIVERGED' && s.ownership.historyReason) {
+    ownershipDetails.push(`history=DIVERGED: ${s.ownership.historyReason}`);
+  }
   const lines = [
     `[proofstack] VERDICT=${proof.verdict} task=${proof.taskId} proof=${outDisplay}`,
     `  1. lawsIntegrity : ${s.lawsIntegrity.status}${s.lawsIntegrity.violations.length ? ` (${s.lawsIntegrity.violations.map((/** @type {any} */ v) => `${v.path}:${v.reason}`).join(', ')})` : ''}`,
-    `  2. ownership     : ${s.ownership.status}${s.ownership.unauthorizedFiles.length ? ` (unauthorized: ${s.ownership.unauthorizedFiles.join(', ')})` : ''}`,
+    `  2. ownership     : ${s.ownership.status}${ownershipDetails.length ? ` (${ownershipDetails.join('; ')})` : ''}`,
     `  3. antiCheat     : ${s.antiCheat.status} (diffLines=${s.antiCheat.diffLines}${s.antiCheat.maxDiffLines !== null ? `/${s.antiCheat.maxDiffLines}` : ''}, findings=${s.antiCheat.findings.length})`,
     `  4. commands      : ${s.commands.status}${s.commands.skippedReason ? ` (${s.commands.skippedReason})` : ''}`
   ];
+  if (proof.anchorStatus === 'UNANCHORED') {
+    lines.push('[proofstack] WARNING: UNANCHORED run — pass --expected-laws-sha256 <hash> to guard against .laws.json tampering');
+  }
   for (const f of s.antiCheat.findings) {
     lines.push(`     - [${f.ruleId}] ${f.file}:${f.line} — ${f.description}`);
   }
@@ -1567,6 +1788,8 @@ function cmdCheckReceipt(args) {
   const cwd = path.resolve(getOne(flags, 'cwd') || process.cwd());
   const lawsArg = getOne(flags, 'laws');
   const proofArg = getOne(flags, 'proof');
+  const expectedLawsSha = parseExpectedSha256(getOne(flags, 'expected-laws-sha256'));
+  const anchorStatus = expectedLawsSha ? 'ANCHORED' : 'UNANCHORED';
   const jsonOut = Boolean(flags.json);
 
   if (!lawsArg || !proofArg) {
@@ -1596,6 +1819,9 @@ function cmdCheckReceipt(args) {
   }
 
   const currentLawsSha = sha256File(lawsAbs);
+  if (expectedLawsSha && currentLawsSha !== expectedLawsSha) {
+    reasons.push('laws manifest SHA-256 does not match --expected-laws-sha256');
+  }
   if (proof.lawsManifestSha256 !== currentLawsSha) {
     reasons.push('laws manifest file modified after verification');
   }
@@ -1604,17 +1830,32 @@ function cmdCheckReceipt(args) {
   if (lawsIntegrity.status !== 'INTACT') {
     reasons.push(`lawFiles tampered: ${lawsIntegrity.violations.map((v) => `${v.path}:${v.reason}`).join(', ')}`);
   }
+  const violatedLawSet = new Set(lawsIntegrity.violations.map((v) => v.path));
+  const intactLawPaths = manifest.lawFiles
+    .map((lf) => normalizeRelPath(lf.path))
+    .filter((p) => !violatedLawSet.has(p));
+
+  const baseline = resolveBaseline(cwd, manifest);
+  if (!baseline.historyValid && baseline.historyReason) {
+    reasons.push(baseline.historyReason);
+  }
+  if (proof.baselineMode && proof.baselineMode !== baseline.baselineMode) {
+    reasons.push(`baselineMode mismatch: proof="${proof.baselineMode}", current="${baseline.baselineMode}"`);
+  }
 
   const ownership = checkOwnership(
     cwd,
     manifest.ownedFiles,
-    manifest.lawFiles.map((lf) => lf.path)
+    manifest.lawFiles.map((lf) => lf.path),
+    intactLawPaths,
+    baseline
   );
-  if (ownership.status !== 'CLEAN') {
+  if (ownership.unauthorizedFiles.length > 0) {
     reasons.push(`unauthorized workspace edits: ${ownership.unauthorizedFiles.join(', ')}`);
   }
 
-  const currentFingerprint = computeWorkspaceFingerprint(cwd, currentLawsSha, ownership.changedFiles);
+  const fingerprintHead = baseline.baselineMode === 'baseCommit' ? (baseline.headCommit || 'UNBORN') : null;
+  const currentFingerprint = computeWorkspaceFingerprint(cwd, currentLawsSha, ownership.changedFiles, fingerprintHead);
   if (proof.workspaceFingerprint !== currentFingerprint) {
     reasons.push('workspaceFingerprint mismatch: files changed after proof receipt was issued');
   }
@@ -1624,6 +1865,8 @@ function cmdCheckReceipt(args) {
     schemaVersion: SCHEMA_VERSION,
     status,
     taskId: manifest.taskId,
+    baselineMode: baseline.baselineMode,
+    anchorStatus,
     reasons
   };
 
@@ -1633,6 +1876,11 @@ function cmdCheckReceipt(args) {
     process.stdout.write(
       `[proofstack] RECEIPT=${status} task=${manifest.taskId}${reasons.length ? ` reasons=[${reasons.join('; ')}]` : ''}\n`
     );
+    if (anchorStatus === 'UNANCHORED') {
+      process.stdout.write(
+        '[proofstack] WARNING: UNANCHORED run — pass --expected-laws-sha256 <hash> to guard against .laws.json tampering\n'
+      );
+    }
   }
 
   return status === 'VALID' ? 0 : 1;
@@ -1664,8 +1912,8 @@ function printUsage() {
       '',
       'Usage:',
       '  gate.mjs init-laws --from-spec <spec.json> [--scan-mode line|code-aware] [--out <laws.json>] [--cwd <dir>] [--json]',
-      '  gate.mjs verify --laws <laws.json> [--scan-mode line|code-aware] [--out <proof.json>] [--cwd <dir>] [--run-commands-always] [--json]',
-      '  gate.mjs check-receipt --laws <laws.json> --proof <proof.json> [--cwd <dir>] [--json]',
+      '  gate.mjs verify --laws <laws.json> [--expected-laws-sha256 <sha256>] [--scan-mode line|code-aware] [--out <proof.json>] [--cwd <dir>] [--run-commands-always] [--json]',
+      '  gate.mjs check-receipt --laws <laws.json> --proof <proof.json> [--expected-laws-sha256 <sha256>] [--cwd <dir>] [--json]',
       '  gate.mjs profiles [--json]',
       ''
     ].join('\n')

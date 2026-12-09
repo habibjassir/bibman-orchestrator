@@ -132,6 +132,7 @@ pub struct LawsManifest {
     pub task_id: String,
     pub playbook: String,
     pub created_at: String,
+    pub base_commit: Option<Option<String>>,
     pub profiles: Vec<String>,
     pub scan_mode: ScanMode,
     pub law_files: Vec<FrozenLawFile>,
@@ -531,6 +532,30 @@ pub fn parse_git_status_porcelain(stdout: &str) -> Result<Vec<GitStatusEntry>, C
     Ok(entries)
 }
 
+pub fn parse_git_diff_name_status(stdout: &str) -> Result<Vec<String>, ConfigError> {
+    let mut paths = Vec::new();
+    for line_raw in stdout.split('\n') {
+        let line = line_raw.strip_suffix('\r').unwrap_or(line_raw);
+        if line.is_empty() {
+            continue;
+        }
+        let Some(tab_idx) = line.find('\t') else {
+            continue;
+        };
+        let raw_path = line[tab_idx + 1..].trim();
+        if raw_path.is_empty() {
+            continue;
+        }
+        let unquoted = unquote_git_path(raw_path);
+        let norm = normalize_rel_path(&unquoted)?;
+        if is_proofstack_artifact_path(&norm) {
+            continue;
+        }
+        paths.push(norm);
+    }
+    Ok(paths)
+}
+
 fn parse_hunk_new_start(line: &str) -> Option<usize> {
     // Format: @@ -a,b +c,d @@ ...
     let rest = line.strip_prefix("@@ ")?;
@@ -660,6 +685,7 @@ pub fn compute_workspace_fingerprint(
     cwd: &Path,
     laws_manifest_sha256: &str,
     changed_files: &[String],
+    head_commit: Option<&str>,
 ) -> Result<String, ConfigError> {
     let mut unique = BTreeSet::new();
     for f in changed_files {
@@ -669,6 +695,11 @@ pub fn compute_workspace_fingerprint(
     let mut payload = String::new();
     payload.push_str(laws_manifest_sha256);
     payload.push('\n');
+    if let Some(head) = head_commit {
+        payload.push_str("HEAD\0");
+        payload.push_str(head);
+        payload.push('\n');
+    }
 
     for rel_path in unique {
         let abs_path = cwd.join(&rel_path);
@@ -821,10 +852,14 @@ mod tests {
             "src/a.ts".to_string(),
             "src/deleted.ts".to_string(),
         ];
-        let fp = compute_workspace_fingerprint(&tmp, &manifest_hash, &changed).unwrap();
+        let fp = compute_workspace_fingerprint(&tmp, &manifest_hash, &changed, None).unwrap();
+        let fp_with_head =
+            compute_workspace_fingerprint(&tmp, &manifest_hash, &changed, Some("deadbeef")).unwrap();
         fs::remove_dir_all(&tmp).ok();
 
         // Expected SHA-256 computed independently over sorted null-delimited entries
         assert_eq!(fp.len(), 64);
+        assert_eq!(fp_with_head.len(), 64);
+        assert_ne!(fp, fp_with_head);
     }
 }
