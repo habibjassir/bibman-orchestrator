@@ -133,11 +133,11 @@ describe('Multi-Provider Installer — Unit Tests', () => {
 });
 
 describe('Multi-Provider Installer — CLI Integration Tests', () => {
-  it('list-presets --json returns all 7 built-in presets', () => {
+  it('list-presets --json returns all 8 built-in presets', () => {
     const res = runInstaller(['list-presets', '--json']);
     assert.equal(res.status, 0, res.stderr);
     const data = JSON.parse(res.stdout);
-    for (const name of ['default', 'antigravity', 'tiered-strict', 'openai', 'local-oss', 'open-weights', 'abstract']) {
+    for (const name of ['default', 'antigravity', 'gemini-cli', 'tiered-strict', 'openai', 'local-oss', 'open-weights', 'abstract']) {
       assert.ok(data.presets[name], `Missing preset ${name}`);
     }
   });
