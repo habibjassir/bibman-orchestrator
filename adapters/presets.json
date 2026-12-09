@@ -1,5 +1,8 @@
 {
   "schemaVersion": "1.0",
+  "coordinatorBudget": {
+    "maxAvgContextTokens": 60000
+  },
   "roles": {
     "explorer": {
       "skill": "orchestrator",
@@ -39,12 +42,20 @@
     "security-scout": {
       "skill": "security-audit",
       "tier": "readOnly",
-      "access": "read-only"
+      "access": "read-only",
+      "budget": {
+        "maxSteps": 12,
+        "maxTotalTokens": 200000
+      }
     },
     "security-auditor": {
       "skill": "security-audit",
       "tier": "highTier",
-      "access": "read-only"
+      "access": "read-only",
+      "budget": {
+        "maxSteps": 10,
+        "maxTotalTokens": 250000
+      }
     }
   },
   "presets": {
@@ -57,6 +68,12 @@
     "antigravity": {
       "description": "Antigravity subagent tiers (inherit high, flash low, flash_lite read-only)",
       "highTier": "inherit",
+      "lowTier": "flash",
+      "readOnly": "flash_lite"
+    },
+    "antigravity-eco": {
+      "description": "Quota-saving Antigravity tiers (pro high, flash low, flash_lite read-only; avoids inheriting flagship quota in subagents)",
+      "highTier": "pro",
       "lowTier": "flash",
       "readOnly": "flash_lite"
     },

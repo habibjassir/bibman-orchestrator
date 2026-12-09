@@ -8,10 +8,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 /**
  * @typedef {'highTier' | 'lowTier' | 'readOnly'} TierName
  * @typedef {{ highTier: string, lowTier: string, readOnly: string }} TierModels
- * @typedef {{ skill: string, tier: TierName, access: string }} RoleSpec
+ * @typedef {{ maxSteps?: number, maxTotalTokens?: number, maxAvgContextTokens?: number }} RunBudget
+ * @typedef {{ skill: string, tier: TierName, access: string, budget?: RunBudget }} RoleSpec
  * @typedef {{ description: string, highTier: string, lowTier: string, readOnly: string }} PresetSpec
  * @typedef {{
  *   schemaVersion: string,
+ *   coordinatorBudget?: RunBudget,
  *   roles: Record<string, RoleSpec>,
  *   presets: Record<string, PresetSpec>
  * }} PresetsCatalog
@@ -290,7 +292,8 @@ export function buildRolesManifest(opts) {
       tier: spec.tier,
       model: opts.tiers[spec.tier],
       access: spec.access,
-      skillEntry: `.agents/skills/${spec.skill}/SKILL.md`
+      skillEntry: `.agents/skills/${spec.skill}/SKILL.md`,
+      ...(spec.budget ? { budget: spec.budget } : {})
     };
   }
 
@@ -298,6 +301,7 @@ export function buildRolesManifest(opts) {
     schemaVersion: '1.0',
     preset: opts.preset,
     tiers: opts.tiers,
+    ...(opts.catalog.coordinatorBudget ? { coordinatorBudget: opts.catalog.coordinatorBudget } : {}),
     skills: opts.skills,
     gateEngine: {
       type: opts.engine,

@@ -50,6 +50,7 @@ Format the output into two clear sections without leaking unredacted `<HOME>` wo
 1. **Model Execution Matrix:**
    - **High-Tier Coordinator:** Declared model (`inherit` or explicit ID), observed model(s) from transcript, and reconciliation status (`MATCH`, `INHERITED_RESOLVED`, `OVERRIDE_OR_DRIFT`, or `UNVERIFIED_BY_HARNESS`).
    - **Subagents:** Per-role declared tier/model vs. observed subagent runs (resolving child transcripts automatically for Antigravity `invoke_subagent` and Claude Code `subagents/*.jsonl`).
+   - **Budget verdict (separate from the model status):** `budgetStatus` is `WITHIN_BUDGET`, `OVER_BUDGET` (with each breached metric, its limit and the observed value), `NO_BUDGET`, or `UNVERIFIED_BY_HARNESS`. Budgets come from `coordinatorBudget` and `roles.<name>.budget` in `adapters/presets.json` (copied into `.agents/roles.json` on install, which may override them): `maxSteps`, `maxTotalTokens`, and `maxAvgContextTokens`, where average context per step = (`input` + `cache_read` + `cache_write`) / steps. Invalid budget values are a configuration error (exit `2`), never ignored.
 2. **Token Consumption Breakdown:**
    - **Layer A — Offline Progressive Overhead (Estimated):**
      - `L0` Catalog frontmatter (`name` + `description`, always active per turn)
