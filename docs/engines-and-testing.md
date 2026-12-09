@@ -44,6 +44,12 @@ skills/                          # Canonical Agent Skills source (agentskills.io
     │   └── harness-adapters.md      # Mapping tiers across runners & single-thread fallback
     └── scripts/
         └── gate.mjs             # Default Node.js 18+ gate engine (0 external deps)
+└── telemetry/
+    ├── SKILL.md                 # Model visibility & progressive token consumption workflow
+    ├── references/
+    │   └── transcript-schemas.md # Multi-harness transcript schemas & L0..L4 layers
+    └── scripts/
+        └── telemetry.mjs        # Zero-dependency Node.js 18+ model & token telemetry CLI
 
 agents/                          # Role definitions mapped to high/low/read-only tiers
 ├── explorer.md                  # Read-only codebase investigator
@@ -101,6 +107,9 @@ packaging/
     ├── render-formula.mjs       # Deterministic formula renderer
     └── render-formula.test.mjs  # Renderer unit & CLI tests
 
+tests/
+└── telemetry.test.mjs           # Model reconciliation, token estimation & privacy redaction tests
+
 .github/
 └── workflows/
     ├── ci.yml                   # PR & main conformance checks (path-filtered Rust job)
@@ -125,6 +134,9 @@ PROOFSTACK_ENGINE_CMD="node engines/ts/gate.ts" node --test engines/conformance/
 
 # Multi-provider installer & manifest validation tests
 node --test adapters/install.test.mjs
+
+# Multi-harness model visibility & token telemetry tests
+node --test tests/telemetry.test.mjs
 
 # Homebrew formula renderer unit & CLI tests
 node --test packaging/homebrew/render-formula.test.mjs

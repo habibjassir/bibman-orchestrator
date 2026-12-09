@@ -35,7 +35,7 @@ node adapters/install.mjs install --dest ~/.gemini/config/plugins/bibman-orchest
 
 - `--dest <path>`: Target project root or plugin output directory (required).
 - `--target claude|open-skills|dual|antigravity`: Output layout (`claude` default).
-- `--skills all|proofstack|orchestrator`: Which skills to install (`all` default).
+- `--skills all|proofstack|orchestrator|telemetry|<csv>`: Which skills to install (`all` default; comma-separated subsets such as `proofstack,telemetry` are also supported).
 - `--preset <name>`: Model-tier preset from `adapters/presets.json` (`antigravity` default when `--target antigravity`; `default` otherwise).
 - `--high-model <id>`, `--low-model <id>`, `--readonly-model <id>`: Per-tier overrides.
 - `--engine node|ts|rust`: Gate engine configured for Proofstack (`node` default; `ts` copies `engines/ts/gate.ts` into `proofstack/scripts/gate.ts`).

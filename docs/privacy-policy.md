@@ -9,13 +9,14 @@ This policy applies to all software components published from `https://github.co
 - `proofstack-gate` (`engines/rust/`), including the Windows binary `proofstack-gate-windows-x86_64.exe`
 - `gate.mjs` (`skills/proofstack/scripts/gate.mjs`)
 - `gate.ts` (`engines/ts/gate.ts`)
+- `telemetry.mjs` (`skills/telemetry/scripts/telemetry.mjs`)
 - `adapters/install.mjs`
 
 ## Local-Only Operation
 
 All `proofstack-gate` engines and helper scripts execute entirely on the local machine:
 
-- **Files read locally:** Source files inside the active working tree, `.proofstack/*.laws.json`, `.proofstack/*.proof.json`, and local `git` CLI state (`git status` / `git diff` / `git rev-parse`).
+- **Files read locally:** Source files inside the active working tree, `.proofstack/*.laws.json`, `.proofstack/*.proof.json`, and local `git` CLI state (`git status` / `git diff` / `git rev-parse`). `telemetry.mjs` reads only the target workspace and explicit `--transcript <path>` files by default; scanning local harness session folders (`~/.gemini`, `~/.claude`, `~/.codex`) occurs strictly when the operator explicitly passes `--discover-local`, and all workstation home paths are automatically redacted as `<HOME>/...` unless `--raw-paths` is requested locally.
 - **Commands executed locally:** Only the explicit `verifyCommands` configured in the repository's own `.proofstack/*.laws.json` files.
 - **No network communication:** `proofstack-gate` contains zero networking code (`std::net` / HTTP clients), zero telemetry, zero analytics, zero crash-reporting uploads, and zero update-check polling.
 - **No external services:** No credentials, source code, proof receipts, or host metadata are transmitted to maintainer servers or third-party endpoints.
