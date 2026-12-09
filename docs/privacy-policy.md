@@ -26,5 +26,4 @@ Running `adapters/install.mjs` copies preset files solely inside the local works
 
 ## Related Policies
 
-- Code signing governance and build provenance: [docs/code-signing-policy.md](code-signing-policy.md)
-- Release checksums and attestation verification: [docs/signing-and-verification.md](signing-and-verification.md)
+- Release checksums, provenance attestations & verification: [docs/signing-and-verification.md](signing-and-verification.md)
