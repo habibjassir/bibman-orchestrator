@@ -19,7 +19,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  *   line: number,
  *   title: string,
  *   disproofQuestion: string,
- *   maskedExcerpt: string
+ *   maskedExcerpt: string,
+ *   likelyFixture?: boolean
  * }} CandidatePointer
  */
 
@@ -545,10 +546,147 @@ function walkNonIgnoredFiles(rootDir, currentDir, out) {
   }
 }
 
+const SEVERITY_ORDER = Object.freeze({ Critical: 0, High: 1, Medium: 2, Low: 3 });
+
+/**
+ * Whether a repository-relative path looks like test or fixture material (test dirs, `*.test.*`, `*.spec.*`).
+ * Pointers there still need disproof, but usually a quick one: they are often synthetic inputs.
+ * @param {string} relPath
+ * @returns {boolean}
+ */
+export function isLikelyFixturePath(relPath) {
+  const p = relPath.replace(/\\/g, '/');
+  return (
+    /(^|\/)(tests?|__tests__|fixtures?|__fixtures__|testdata|spec)\//i.test(p) ||
+    /\.(test|spec)\.[^/]+$/i.test(p)
+  );
+}
+
+/**
+ * @param {string} relFile
+ * @param {string[] | undefined} prefixes normalized relative path prefixes (directory or file)
+ */
+function matchesPathPrefixes(relFile, prefixes) {
+  if (!prefixes || prefixes.length === 0) return true;
+  return prefixes.some((pre) =>
+    pre === '.'
+      ? !relFile.includes('/')
+      : relFile === pre || relFile.startsWith(pre.endsWith('/') ? pre : `${pre}/`)
+  );
+}
+
+/**
+ * Group key for summary slices: the first `depth` directory segments (files at the root map to ".").
+ * @param {string} relFile
+ * @param {number} depth
+ */
+function sliceKeyFor(relFile, depth) {
+  const dirs = relFile.split('/').slice(0, -1);
+  return dirs.length === 0 ? '.' : dirs.slice(0, depth).join('/');
+}
+
+/**
+ * Compact, excerpt-free summary of a scan for a coordinator: totals plus one row per directory slice.
+ * Detailed pointers for a slice are fetched with `scan --path <slice> --json`.
+ * @param {ReturnType<typeof scanWorkspace>} result
+ * @param {{ depth?: number }} [opts]
+ */
+export function summarizeScan(result, opts = {}) {
+  const depth = opts.depth ?? 2;
+  /** @type {Map<string, { path: string, pointers: number, fixturePointers: number, bySeverity: Record<string, number>, byCategory: Record<string, number> }>} */
+  const slices = new Map();
+  /** @type {Record<string, number>} */
+  const bySeverity = { Critical: 0, High: 0, Medium: 0, Low: 0 };
+  let fixturePointers = 0;
+  for (const p of result.pointers) {
+    const key = sliceKeyFor(p.file, depth);
+    let s = slices.get(key);
+    if (!s) {
+      s = { path: key, pointers: 0, fixturePointers: 0, bySeverity: { Critical: 0, High: 0, Medium: 0, Low: 0 }, byCategory: {} };
+      slices.set(key, s);
+    }
+    s.pointers += 1;
+    s.bySeverity[p.severityHint] += 1;
+    s.byCategory[p.category] = (s.byCategory[p.category] || 0) + 1;
+    bySeverity[p.severityHint] += 1;
+    if (p.likelyFixture) {
+      s.fixturePointers += 1;
+      fixturePointers += 1;
+    }
+  }
+  const sliceList = Array.from(slices.values()).sort(
+    (a, b) =>
+      b.bySeverity.Critical - a.bySeverity.Critical ||
+      b.bySeverity.High - a.bySeverity.High ||
+      b.pointers - a.pointers ||
+      a.path.localeCompare(b.path)
+  );
+  return {
+    schemaVersion: result.schemaVersion,
+    mode: result.mode,
+    workspace: result.workspace,
+    summary: true,
+    note: 'Excerpt-free summary. Fetch detailed pointers per slice with: scan --path <slice> --json (optionally --max-pointers N).',
+    filesScanned: result.filesScanned,
+    pointersCount: result.pointersCount,
+    fixturePointers,
+    byCategory: result.byCategory,
+    bySeverity,
+    slices: sliceList
+  };
+}
+
+/**
+ * Keep the highest-severity pointers (non-fixture before fixture, then file/line order) and report what was omitted.
+ * @param {ReturnType<typeof scanWorkspace>} result
+ * @param {number} maxPointers
+ */
+export function capPointers(result, maxPointers) {
+  if (result.pointers.length <= maxPointers) {
+    return { ...result, truncated: false, omittedPointers: 0 };
+  }
+  const ranked = [...result.pointers].sort(
+    (a, b) =>
+      SEVERITY_ORDER[a.severityHint] - SEVERITY_ORDER[b.severityHint] ||
+      Number(Boolean(a.likelyFixture)) - Number(Boolean(b.likelyFixture)) ||
+      a.file.localeCompare(b.file) ||
+      a.line - b.line
+  );
+  return {
+    ...result,
+    pointers: ranked.slice(0, maxPointers),
+    truncated: true,
+    omittedPointers: result.pointers.length - maxPointers
+  };
+}
+
+/**
+ * Strip verbose excerpts and repetitive disproof questions for compact coordinator consumption.
+ * @param {ReturnType<typeof scanWorkspace>} result
+ */
+export function compactPointers(result) {
+  return {
+    ...result,
+    compact: true,
+    pointers: result.pointers.map(
+      ({ ruleId, category, severityHint, verificationStatus, file, line, title, likelyFixture }) => ({
+        ruleId,
+        category,
+        severityHint,
+        verificationStatus,
+        file,
+        line,
+        title,
+        ...(likelyFixture ? { likelyFixture } : {})
+      })
+    )
+  };
+}
+
 /**
  * Perform a strictly read-only 0-token static scan over a workspace or `--diff <gitRef>`.
  * @param {string} workspaceDir
- * @param {{ diffRef?: string, categories?: Set<string> }} [opts]
+ * @param {{ diffRef?: string, categories?: Set<string>, pathPrefixes?: string[], excludeFixtures?: boolean }} [opts]
  */
 export function scanWorkspace(workspaceDir, opts = {}) {
   const absWs = path.resolve(workspaceDir);
@@ -597,8 +735,10 @@ export function scanWorkspace(workspaceDir, opts = {}) {
   /** @type {CandidatePointer[]} */
   const pointers = [];
   let filesScanned = 0;
+  let fixturePointers = 0;
 
   for (const relFile of targetRelFiles) {
+    if (!matchesPathPrefixes(relFile, opts.pathPrefixes)) continue;
     const absFile = path.join(absWs, relFile);
     if (!fs.existsSync(absFile)) continue;
     const stat = fs.statSync(absFile);
@@ -611,12 +751,12 @@ export function scanWorkspace(workspaceDir, opts = {}) {
     filesScanned += 1;
     const text = buf.toString('utf8');
     const onlyLines = diffLineMap ? diffLineMap.get(relFile) || null : null;
-    pointers.push(
-      ...scanFileContent(relFile, text, {
-        categories: opts.categories,
-        onlyLines
-      })
-    );
+    const likelyFixture = isLikelyFixturePath(relFile);
+    for (const p of scanFileContent(relFile, text, { categories: opts.categories, onlyLines })) {
+      if (likelyFixture) fixturePointers += 1;
+      if (opts.excludeFixtures && likelyFixture) continue;
+      pointers.push({ ...p, likelyFixture });
+    }
   }
 
   /** @type {Record<string, number>} */
@@ -636,6 +776,7 @@ export function scanWorkspace(workspaceDir, opts = {}) {
     note: 'All pointers are deterministic 0-token candidates. Every item MUST pass adversarial disproof (4-proof rule) before being reported as a Confirmed Finding.',
     filesScanned,
     pointersCount: pointers.length,
+    fixturePointers,
     byCategory,
     pointers
   };
@@ -777,10 +918,37 @@ function renderHumanScan(result) {
     `  secrets-privacy=${result.byCategory['secrets-privacy']} | ci-workflows=${result.byCategory['ci-workflows']} | code-sinks=${result.byCategory['code-sinks']}`
   ];
   for (const p of result.pointers) {
-    lines.push(`- [${p.severityHint}] ${p.ruleId} ${p.file}:${p.line} — ${p.title}`);
-    lines.push(`    Excerpt: ${p.maskedExcerpt}`);
-    lines.push(`    Disproof check: ${p.disproofQuestion}`);
+    lines.push(`- [${p.severityHint}] ${p.ruleId} ${p.file}:${p.line} — ${p.title}${p.likelyFixture ? ' (likely fixture)' : ''}`);
+    if (p.maskedExcerpt !== undefined) {
+      lines.push(`    Excerpt: ${p.maskedExcerpt}`);
+    }
+    if (p.disproofQuestion !== undefined) {
+      lines.push(`    Disproof check: ${p.disproofQuestion}`);
+    }
   }
+  if ('truncated' in result && result.truncated) {
+    lines.push(`(${result.omittedPointers} lower-priority pointers omitted by --max-pointers)`);
+  }
+  return lines.join('\n') + '\n';
+}
+
+/**
+ * Render a human-readable scan summary (no excerpts).
+ * @param {ReturnType<typeof summarizeScan>} summary
+ * @returns {string}
+ */
+function renderHumanSummary(summary) {
+  const sev = summary.bySeverity;
+  const lines = [
+    `[security-audit-scan] mode=${summary.mode} filesScanned=${summary.filesScanned} candidatePointers=${summary.pointersCount} likelyFixture=${summary.fixturePointers}`,
+    `  Critical=${sev.Critical} | High=${sev.High} | Medium=${sev.Medium} | Low=${sev.Low}`
+  ];
+  for (const s of summary.slices) {
+    lines.push(
+      `- ${s.path}: ${s.pointers} pointers (C=${s.bySeverity.Critical} H=${s.bySeverity.High} M=${s.bySeverity.Medium} L=${s.bySeverity.Low}, likelyFixture=${s.fixturePointers})`
+    );
+  }
+  lines.push('Detail per slice: scan --path <slice> --json');
   return lines.join('\n') + '\n';
 }
 
@@ -791,6 +959,7 @@ function printUsage() {
       '',
       'Usage:',
       '  audit-scan.mjs scan [--workspace <dir>] [--diff <git-ref>] [--categories secrets-privacy,ci-workflows,code-sinks] [--json]',
+      '                      [--path <dir-or-file>...] [--summary [--summary-depth <N>]] [--exclude-fixtures] [--compact] [--max-pointers <N>]',
       '  audit-scan.mjs blueprint --id <SEC-ID> --title <text> --law-file <path>... --owned-file <path>... --invariant <text>',
       '                           [--profile <name>...] [--verify-cmd <name=cmd>...] [--max-diff-lines <N>] [--json]',
       ''
@@ -811,12 +980,46 @@ export function main(argv) {
     }
 
     if (subcommand === 'scan') {
-      const { flags } = parseArgs(rest, new Set(['json']));
+      const { flags, lists } = parseArgs(
+        rest,
+        new Set(['json', 'summary', 'exclude-fixtures', 'compact']),
+        new Set(['path'])
+      );
       for (const k of Object.keys(flags)) {
-        if (!['workspace', 'diff', 'categories', 'json'].includes(k)) {
+        if (!['workspace', 'diff', 'categories', 'json', 'summary', 'summary-depth', 'max-pointers', 'exclude-fixtures', 'compact'].includes(k)) {
           throw new ConfigError(`Unknown flag --${k} for scan.`);
         }
       }
+
+      /** @param {string} name */
+      const positiveIntFlag = (name) => {
+        if (flags[name] === undefined) return undefined;
+        const n = Number(flags[name]);
+        if (!Number.isInteger(n) || n < 1) {
+          throw new ConfigError(`--${name} must be a positive integer.`);
+        }
+        return n;
+      };
+      const summaryDepth = positiveIntFlag('summary-depth');
+      const maxPointers = positiveIntFlag('max-pointers');
+      if (summaryDepth !== undefined && flags.summary !== 'true') {
+        throw new ConfigError('--summary-depth requires --summary.');
+      }
+      if (maxPointers !== undefined && flags.summary === 'true') {
+        throw new ConfigError('--max-pointers cannot be combined with --summary (a summary has no pointer list).');
+      }
+      if (flags.compact === 'true' && flags.summary === 'true') {
+        throw new ConfigError('--compact cannot be combined with --summary.');
+      }
+      const pathPrefixes = (lists.path || [])
+        .flatMap((v) => v.split(','))
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((s) => {
+          const cleanDot = s.replace(/\\/g, '/').replace(/\/+$/, '');
+          if (cleanDot === '.' || cleanDot === './') return '.';
+          return normalizeSafeRelPath(cleanDot, '--path');
+        });
 
       /** @type {Set<string> | undefined} */
       let categories;
@@ -833,13 +1036,25 @@ export function main(argv) {
       const workspaceDir = flags.workspace ? path.resolve(flags.workspace) : process.cwd();
       const result = scanWorkspace(workspaceDir, {
         diffRef: flags.diff,
-        categories
+        categories,
+        pathPrefixes,
+        excludeFixtures: flags['exclude-fixtures'] === 'true'
       });
 
+      if (flags.summary === 'true') {
+        const summary = summarizeScan(result, { depth: summaryDepth });
+        process.stdout.write(
+          flags.json === 'true' ? JSON.stringify(summary, null, 2) + '\n' : renderHumanSummary(summary)
+        );
+        return 0;
+      }
+
+      const capped = maxPointers !== undefined ? capPointers(result, maxPointers) : result;
+      const output = flags.compact === 'true' ? compactPointers(capped) : capped;
       if (flags.json === 'true') {
-        process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+        process.stdout.write(JSON.stringify(output, null, 2) + '\n');
       } else {
-        process.stdout.write(renderHumanScan(result));
+        process.stdout.write(renderHumanScan(output));
       }
       return 0;
     }
