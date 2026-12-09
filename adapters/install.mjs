@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 /**
  * @typedef {'highTier' | 'lowTier' | 'readOnly'} TierName
  * @typedef {{ highTier: string, lowTier: string, readOnly: string }} TierModels
- * @typedef {{ skill: 'orchestrator' | 'proofstack', tier: TierName, access: string }} RoleSpec
+ * @typedef {{ skill: string, tier: TierName, access: string }} RoleSpec
  * @typedef {{ description: string, highTier: string, lowTier: string, readOnly: string }} PresetSpec
  * @typedef {{
  *   schemaVersion: string,
@@ -23,7 +23,8 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const DEFAULT_PRESETS_PATH = path.join(__dirname, 'presets.json');
 
 const VALID_TARGETS = new Set(['claude', 'open-skills', 'dual', 'antigravity']);
-const VALID_SKILLS = new Set(['all', 'proofstack', 'orchestrator']);
+const CANONICAL_SKILLS = ['orchestrator', 'proofstack', 'telemetry'];
+const VALID_INDIVIDUAL_SKILLS = new Set(CANONICAL_SKILLS);
 const VALID_ENGINES = new Set(['node', 'ts', 'rust']);
 const PLUGIN_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SEMVER_RE =
@@ -194,6 +195,49 @@ export function rewriteGateCommand(markdownContent, gateCommand) {
     /node skills\/proofstack\/scripts\/gate\.mjs|skills\/proofstack\/scripts\/gate\.mjs/g,
     (match) => (match.startsWith('node ') ? trimmed : gatePath)
   );
+}
+
+/**
+ * Rewrite canonical `skills/<skill>/scripts/<script>.mjs` references (other than `gate.mjs`)
+ * for a target skills root (`.claude/skills`, `.agents/skills`, or `skills`).
+ * @param {string} markdownContent
+ * @param {string} skillRootRel
+ * @returns {string}
+ */
+export function rewriteSkillScriptPaths(markdownContent, skillRootRel) {
+  if (!skillRootRel || !skillRootRel.trim()) {
+    throw new ConfigError('Target skill root path cannot be empty.');
+  }
+  const cleanRoot = skillRootRel.trim().replace(/\/+$/, '');
+  if (cleanRoot === 'skills') {
+    return markdownContent;
+  }
+  return markdownContent.replace(
+    /(?<![./a-zA-Z0-9_-])(node\s+)?skills\/(?!proofstack\/scripts\/gate\.mjs\b)([a-z0-9-]+)\/scripts\/([a-z0-9-]+\.mjs)/g,
+    (_full, nodePrefix, skillName, scriptName) => `${nodePrefix || ''}${cleanRoot}/${skillName}/scripts/${scriptName}`
+  );
+}
+
+/**
+ * Parse `--skills` option supporting `all`, single skill names, or comma-separated lists.
+ * @param {string} skillsOpt
+ * @returns {string[]}
+ */
+export function parseSelectedSkills(skillsOpt) {
+  const raw = (skillsOpt || '').trim();
+  if (!raw) {
+    throw new ConfigError(`Invalid --skills "${skillsOpt}". Expected: all, ${CANONICAL_SKILLS.join(', ')}.`);
+  }
+  if (raw === 'all') {
+    return [...CANONICAL_SKILLS];
+  }
+  const tokens = raw.split(',').map((s) => s.trim());
+  if (tokens.some((t) => !t || !VALID_INDIVIDUAL_SKILLS.has(t))) {
+    throw new ConfigError(
+      `Invalid --skills "${skillsOpt}". Expected: all or comma-separated list of ${CANONICAL_SKILLS.join(', ')}.`
+    );
+  }
+  return Array.from(new Set(tokens));
 }
 
 /**
@@ -451,17 +495,26 @@ function cmdListPresets(args) {
 }
 
 /**
- * Install selected skills into a target skills root and rewrite gate paths.
+ * Install selected skills into a target skills root and rewrite gate/script paths.
  * @param {{
  *   selectedSkills: string[],
  *   dstSkillsRoot: string,
+ *   skillRootRel: string,
  *   engine: string,
  *   gateCommand: string,
  *   dryRun: boolean,
  *   writtenAbsPaths: string[]
  * }} opts
  */
-function installSkillsInto({ selectedSkills, dstSkillsRoot, engine, gateCommand, dryRun, writtenAbsPaths }) {
+function installSkillsInto({
+  selectedSkills,
+  dstSkillsRoot,
+  skillRootRel,
+  engine,
+  gateCommand,
+  dryRun,
+  writtenAbsPaths
+}) {
   for (const skillName of selectedSkills) {
     const srcSkill = path.join(REPO_ROOT, 'skills', skillName);
     const dstSkill = path.join(dstSkillsRoot, skillName);
@@ -474,8 +527,13 @@ function installSkillsInto({ selectedSkills, dstSkillsRoot, engine, gateCommand,
       for (const absFile of skillFiles) {
         if (!absFile.endsWith('.md')) continue;
         const raw = fs.readFileSync(absFile, 'utf8');
-        if (raw.includes('skills/proofstack/scripts/gate.mjs')) {
-          fs.writeFileSync(absFile, rewriteGateCommand(raw, gateCommand), 'utf8');
+        let rewritten = raw;
+        if (rewritten.includes('skills/proofstack/scripts/gate.mjs')) {
+          rewritten = rewriteGateCommand(rewritten, gateCommand);
+        }
+        rewritten = rewriteSkillScriptPaths(rewritten, skillRootRel);
+        if (rewritten !== raw) {
+          fs.writeFileSync(absFile, rewritten, 'utf8');
         }
       }
     }
@@ -493,11 +551,12 @@ function installSkillsInto({ selectedSkills, dstSkillsRoot, engine, gateCommand,
 }
 
 /**
- * Install role agent markdown files into a target agents root with rewritten model and gate command.
+ * Install role agent markdown files into a target agents root with rewritten model and script commands.
  * @param {{
  *   catalog: PresetsCatalog,
  *   selectedSkillSet: Set<string>,
  *   dstAgentsRoot: string,
+ *   skillRootRel: string,
  *   tiers: TierModels,
  *   gateCommand: string,
  *   agentFormat?: 'claude' | 'antigravity',
@@ -509,6 +568,7 @@ function installAgentsInto({
   catalog,
   selectedSkillSet,
   dstAgentsRoot,
+  skillRootRel,
   tiers,
   gateCommand,
   agentFormat = 'claude',
@@ -525,6 +585,7 @@ function installAgentsInto({
       rewritten = rewriteAgentFrontmatterForAntigravity(rewritten, spec.access);
     }
     rewritten = rewriteGateCommand(rewritten, gateCommand);
+    rewritten = rewriteSkillScriptPaths(rewritten, skillRootRel);
     writtenAbsPaths.push(dstAgent);
     if (!dryRun) {
       fs.mkdirSync(path.dirname(dstAgent), { recursive: true });
@@ -556,9 +617,7 @@ function cmdInstall(args) {
   if (!VALID_TARGETS.has(target)) {
     throw new ConfigError(`Invalid --target "${target}". Expected: claude, open-skills, dual, antigravity.`);
   }
-  if (!VALID_SKILLS.has(skillsOpt)) {
-    throw new ConfigError(`Invalid --skills "${skillsOpt}". Expected: all, proofstack, orchestrator.`);
-  }
+  const selectedSkills = parseSelectedSkills(skillsOpt);
   if (!VALID_ENGINES.has(engine)) {
     throw new ConfigError(`Invalid --engine "${engine}". Expected: node, ts, rust.`);
   }
@@ -570,7 +629,6 @@ function cmdInstall(args) {
     readOnly: flags['readonly-model']
   });
 
-  const selectedSkills = skillsOpt === 'all' ? ['orchestrator', 'proofstack'] : [skillsOpt];
   const selectedSkillSet = new Set(selectedSkills);
   /** @type {string[]} */
   const writtenAbsPaths = [];
@@ -584,6 +642,7 @@ function cmdInstall(args) {
     installSkillsInto({
       selectedSkills,
       dstSkillsRoot: path.join(dest, '.claude', 'skills'),
+      skillRootRel: '.claude/skills',
       engine,
       gateCommand: claudeGateCmd,
       dryRun,
@@ -593,6 +652,7 @@ function cmdInstall(args) {
       catalog,
       selectedSkillSet,
       dstAgentsRoot: path.join(dest, '.claude', 'agents'),
+      skillRootRel: '.claude/skills',
       tiers,
       gateCommand: claudeGateCmd,
       dryRun,
@@ -605,6 +665,7 @@ function cmdInstall(args) {
     installSkillsInto({
       selectedSkills,
       dstSkillsRoot: path.join(dest, '.agents', 'skills'),
+      skillRootRel: '.agents/skills',
       engine,
       gateCommand: openGateCmd,
       dryRun,
@@ -641,6 +702,7 @@ function cmdInstall(args) {
     installSkillsInto({
       selectedSkills,
       dstSkillsRoot: path.join(dest, 'skills'),
+      skillRootRel: 'skills',
       engine,
       gateCommand: agyGateCmd,
       dryRun,
@@ -650,6 +712,7 @@ function cmdInstall(args) {
       catalog,
       selectedSkillSet,
       dstAgentsRoot: path.join(dest, 'agents'),
+      skillRootRel: 'skills',
       tiers,
       gateCommand: agyGateCmd,
       agentFormat: 'antigravity',
@@ -728,7 +791,7 @@ function printUsage() {
       '',
       'Usage:',
       '  install.mjs list-presets [--json]',
-      '  install.mjs install --dest <dir> [--target claude|open-skills|dual|antigravity] [--skills all|proofstack|orchestrator]',
+      '  install.mjs install --dest <dir> [--target claude|open-skills|dual|antigravity] [--skills all|proofstack|orchestrator|telemetry|<csv>]',
       '                      [--preset <name>] [--high-model <id>] [--low-model <id>] [--readonly-model <id>]',
       '                      [--engine node|ts|rust] [--no-gitignore] [--dry-run] [--json]',
       ''

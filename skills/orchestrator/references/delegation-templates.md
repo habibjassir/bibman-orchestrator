@@ -216,6 +216,11 @@ You are performing independent verification in READ-ONLY mode. Do not modify any
 - **Resolved Blockers:** <summary or "None">
 - **Non-Blocking Follow-ups:** <Medium/Low items or "None">
 
+### Model & Token Telemetry (`node skills/telemetry/scripts/telemetry.mjs report`)
+- **High-Tier Coordinator:** `declared=<model>` | `observed=<model | UNVERIFIED_BY_HARNESS>`
+- **Subagents Executed:** `<role>: declared=<model> | observed=<model | UNVERIFIED_BY_HARNESS>`
+- **Token Usage:** `<observed coordinator + subagent tokens when transcript is available, or estimated offline overhead>`
+
 ### Untested / Residual Risks
 - <Any manual step, environment constraint, or follow-up item, or "None">
 ```

@@ -1,6 +1,6 @@
 {
   "name": "bibman-orchestrator",
-  "description": "Formal-first wave orchestration (/orchestrator) and deterministic LAWS/PROOF verification gates (/proofstack) with zero external dependencies.",
+  "description": "Formal-first wave orchestration (/orchestrator), deterministic LAWS/PROOF verification gates (/proofstack), and multi-harness model & token telemetry (/telemetry) with zero external dependencies.",
   "version": "0.2.0",
   "author": {
     "name": "habibjassir",
