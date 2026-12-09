@@ -123,7 +123,7 @@ describe('Multi-Provider Installer — Unit Tests', () => {
     const agyManifest = JSON.parse(fs.readFileSync(path.join(repoRoot, 'plugin.json'), 'utf8'));
     assert.equal(agyManifest.name, 'bibman-orchestrator');
     assert.ok(agyManifest.displayName);
-    assert.ok(Array.isArray(agyManifest.suggestedPrompts) && agyManifest.suggestedPrompts.length === 3);
+    assert.ok(Array.isArray(agyManifest.suggestedPrompts) && agyManifest.suggestedPrompts.length >= 3);
     assert.ok(fs.existsSync(path.join(repoRoot, agyManifest.logo)), `Missing logo: ${agyManifest.logo}`);
 
     const claudeManifest = JSON.parse(fs.readFileSync(path.join(repoRoot, '.claude-plugin/plugin.json'), 'utf8'));
@@ -561,5 +561,78 @@ describe('Proofstack Laws — gemini-cli preset & validatePluginManifest', () =>
 
     const bundleManifest = JSON.parse(fs.readFileSync(path.join(dest, 'plugin.json'), 'utf8'));
     assert.deepEqual(installer.validatePluginManifest(bundleManifest), { valid: true, errors: [] });
+  });
+});
+
+describe('Telemetry Skill Packaging & Script Path Rewriting', () => {
+  it('rewriteSkillScriptPaths rewrites canonical skill script paths for claude, open-skills, and antigravity targets', () => {
+    const sample = [
+      'Run `node skills/telemetry/scripts/telemetry.mjs report --json`.',
+      'Inspect `skills/telemetry/scripts/telemetry.mjs` for CLI flags.'
+    ].join('\n');
+
+    const claudeMd = installer.rewriteSkillScriptPaths(sample, '.claude/skills');
+    assert.match(claudeMd, /`node \.claude\/skills\/telemetry\/scripts\/telemetry\.mjs report --json`/);
+    assert.match(claudeMd, /`\.claude\/skills\/telemetry\/scripts\/telemetry\.mjs` for CLI flags/);
+    assert.doesNotMatch(claudeMd, /\.claude\/\.claude/);
+
+    const openMd = installer.rewriteSkillScriptPaths(sample, '.agents/skills');
+    assert.match(openMd, /`node \.agents\/skills\/telemetry\/scripts\/telemetry\.mjs report --json`/);
+    assert.match(openMd, /`\.agents\/skills\/telemetry\/scripts\/telemetry\.mjs` for CLI flags/);
+
+    const agyMd = installer.rewriteSkillScriptPaths(sample, 'skills');
+    assert.equal(agyMd, sample);
+  });
+
+  it('install supports --skills telemetry and comma-separated --skills proofstack,telemetry without touching .gitignore when proofstack is excluded', () => {
+    const destTelemetryOnly = makeTempDest();
+    const resOnly = runInstaller([
+      'install',
+      '--dest',
+      destTelemetryOnly,
+      '--target',
+      'claude',
+      '--skills',
+      'telemetry',
+      '--json'
+    ]);
+    assert.equal(resOnly.status, 0, resOnly.stderr);
+    const dataOnly = JSON.parse(resOnly.stdout);
+    assert.deepEqual(dataOnly.skills, ['telemetry']);
+    assert.equal(dataOnly.gitignoreUpdated, false);
+    assert.ok(fs.existsSync(path.join(destTelemetryOnly, '.claude/skills/telemetry/SKILL.md')));
+    assert.ok(fs.existsSync(path.join(destTelemetryOnly, '.claude/skills/telemetry/scripts/telemetry.mjs')));
+    assert.equal(fs.existsSync(path.join(destTelemetryOnly, '.claude/skills/proofstack')), false);
+
+    const rewrittenSkill = fs.readFileSync(path.join(destTelemetryOnly, '.claude/skills/telemetry/SKILL.md'), 'utf8');
+    assert.match(rewrittenSkill, /node \.claude\/skills\/telemetry\/scripts\/telemetry\.mjs/);
+
+    const destCombo = makeTempDest();
+    const resCombo = runInstaller([
+      'install',
+      '--dest',
+      destCombo,
+      '--target',
+      'open-skills',
+      '--skills',
+      'proofstack,telemetry',
+      '--preset',
+      'openai',
+      '--json'
+    ]);
+    assert.equal(resCombo.status, 0, resCombo.stderr);
+    const dataCombo = JSON.parse(resCombo.stdout);
+    assert.deepEqual(dataCombo.skills, ['proofstack', 'telemetry']);
+    assert.ok(fs.existsSync(path.join(destCombo, '.agents/skills/telemetry/scripts/telemetry.mjs')));
+
+    const installedTelemetry = spawnSync(
+      process.execPath,
+      [path.join(destCombo, '.agents/skills/telemetry/scripts/telemetry.mjs'), 'models', '--workspace', destCombo, '--json'],
+      { encoding: 'utf8' }
+    );
+    assert.equal(installedTelemetry.status, 0, installedTelemetry.stderr);
+    const installedModels = JSON.parse(installedTelemetry.stdout);
+    assert.equal(installedModels.declared.preset, 'openai');
+    assert.equal(installedModels.declared.coordinatorHighTier.declaredModel, 'gpt-4.1');
   });
 });

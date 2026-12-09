@@ -34,6 +34,9 @@ jobs:
       - name: Run multi-provider installer tests
         run: node --test adapters/install.test.mjs
 
+      - name: Run model & token telemetry tests
+        run: node --test tests/telemetry.test.mjs
+
       - name: Run Homebrew formula renderer tests
         run: node --test packaging/homebrew/render-formula.test.mjs
 
