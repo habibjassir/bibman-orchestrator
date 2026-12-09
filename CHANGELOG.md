@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Gemini CLI preset & manifest validator:** Added the `gemini-cli` model preset (`gemini-2.5-pro` / `gemini-2.5-flash` / `gemini-2.5-flash-lite`) in `adapters/presets.json` and exported pure `validatePluginManifest(manifest)` in `adapters/install.mjs` (enforced during `--target antigravity` packaging).
 
 ### Fixed
+- **Antigravity subagent tool frontmatter:** Translated `agents/*.md` YAML `tools:` from Claude Code names (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`) and removed `disallowedTools`/`maxTurns` when packaging `--target antigravity` in `adapters/install.mjs`, emitting native `read_file`/`write_file`/`edit_file`/`run_command` tools plus `mainAgent: false` and `subagent: true`.
 - **Flat Antigravity plugin `.zip` root:** Packaged `bibman-orchestrator-antigravity-plugin.zip` in `.github/workflows/rust-release.yml` with `plugin.json` at the archive root so Windows/macOS archive extractors create a single-level plugin folder under `~/.gemini/config/plugins/`.
 
 ### Changed

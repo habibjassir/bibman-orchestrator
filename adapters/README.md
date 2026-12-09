@@ -94,6 +94,8 @@ When `--target open-skills` or `--target dual` is used, `install.mjs` writes `<d
 
 `adapters/install.mjs` also exports `validatePluginManifest(manifest)` (pure, side-effect-free validation returning `{ valid, errors }`), invoked automatically during `--target antigravity` packaging to verify `name`, `description`, `version` (SemVer 2.0.0), and optional `displayName`, `license`, `logo`, `author`, `homepage`, `repository`, and `suggestedPrompts` fields.
 
+When packaging `--target antigravity`, `install.mjs` also translates `agents/*.md` YAML frontmatter tool names from Claude Code identifiers (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`, `disallowedTools`, `maxTurns`) into Antigravity's native subagent tool names (`read_file`, `write_file`, `edit_file`, `run_command`) with `mainAgent: false` and `subagent: true`.
+
 ---
 
 ## Verification
