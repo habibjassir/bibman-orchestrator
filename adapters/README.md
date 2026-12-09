@@ -35,7 +35,7 @@ node adapters/install.mjs install --dest ~/.gemini/config/plugins/bibman-orchest
 
 - `--dest <path>`: Target project root or plugin output directory (required).
 - `--target claude|open-skills|dual|antigravity`: Output layout (`claude` default).
-- `--skills all|proofstack|orchestrator|telemetry|<csv>`: Which skills to install (`all` default; comma-separated subsets such as `proofstack,telemetry` are also supported).
+- `--skills all|proofstack|orchestrator|security-audit|telemetry|<csv>`: Which skills to install (`all` default; comma-separated subsets such as `proofstack,security-audit` are also supported).
 - `--preset <name>`: Model-tier preset from `adapters/presets.json` (`antigravity` default when `--target antigravity`; `default` otherwise).
 - `--high-model <id>`, `--low-model <id>`, `--readonly-model <id>`: Per-tier overrides.
 - `--engine node|ts|rust`: Gate engine configured for Proofstack (`node` default; `ts` copies `engines/ts/gate.ts` into `proofstack/scripts/gate.ts`).
@@ -47,7 +47,7 @@ node adapters/install.mjs install --dest ~/.gemini/config/plugins/bibman-orchest
 
 ## Built-In Model Presets
 
-| Preset | `highTier` (`lawgiver`, `formal-auditor`, `implementer`, `reviewer`) | `lowTier` (`worker-lite`) | `readOnly` (`explorer`, `verifier`) |
+| Preset | `highTier` (`lawgiver`, `formal-auditor`, `implementer`, `reviewer`, `security-auditor`) | `lowTier` (`worker-lite`) | `readOnly` (`explorer`, `verifier`, `security-scout`) |
 | :--- | :--- | :--- | :--- |
 | `default` | `inherit` | `haiku` | `sonnet` |
 | `antigravity` | `inherit` | `flash` | `flash_lite` |

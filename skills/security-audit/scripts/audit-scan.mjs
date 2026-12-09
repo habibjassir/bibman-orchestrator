@@ -1,0 +1,917 @@
+#!/usr/bin/env node
+// @ts-check
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+/**
+ * @typedef {'secrets-privacy' | 'ci-workflows' | 'code-sinks'} ScanCategory
+ * @typedef {'Critical' | 'High' | 'Medium' | 'Low'} SeverityHint
+ * @typedef {{
+ *   ruleId: string,
+ *   category: ScanCategory,
+ *   severityHint: SeverityHint,
+ *   verificationStatus: 'CANDIDATE_REQUIRES_DISPROOF',
+ *   file: string,
+ *   line: number,
+ *   title: string,
+ *   disproofQuestion: string,
+ *   maskedExcerpt: string
+ * }} CandidatePointer
+ */
+
+const VALID_CATEGORIES = /** @type {const} */ (['secrets-privacy', 'ci-workflows', 'code-sinks']);
+const VALID_CATEGORY_SET = new Set(/** @type {readonly string[]} */ (VALID_CATEGORIES));
+
+const CODE_EXTENSIONS = new Set([
+  '.js',
+  '.mjs',
+  '.cjs',
+  '.ts',
+  '.tsx',
+  '.jsx',
+  '.py',
+  '.rs',
+  '.go',
+  '.java',
+  '.rb',
+  '.php',
+  '.sh',
+  '.ps1'
+]);
+
+const IGNORED_DIRS = new Set(['.git', 'node_modules', 'target', 'dist', 'dist-plugin', '.proofstack']);
+
+const SECRET_PATTERNS = [
+  /\bgh[pousr]_[A-Za-z0-9_]{30,}\b/g,
+  /\b(?:AKIA|ASIA)(?!IOSFODNN7EXAMPLE\b)[0-9A-Z]{16}\b/g,
+  /\bxox[baprs]-[0-9A-Za-z-]{20,}\b/g,
+  /\b(?:sk-(?:proj-|live-)?[A-Za-z0-9_-]{24,}|(?:sk|rk)_live_[0-9A-Za-z]{20,})\b/g
+];
+
+const PEM_PRIVATE_KEY_RE = /-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----/;
+
+const WIN_USER_PATH_RE =
+  /[A-Za-z]:(?:\\{1,2}|\/)[Uu]sers(?:\\{1,2}|\/)(?!Public\b|Default\b|All Users\b|<)([A-Za-z0-9][A-Za-z0-9._-]*)/g;
+const MAC_USER_PATH_RE = /(?<![A-Za-z0-9_:])\/Users\/(?!Shared\b|<)([A-Za-z0-9][A-Za-z0-9._-]*)\//g;
+const LINUX_USER_PATH_RE =
+  /(?<![A-Za-z0-9_:])\/home\/(?!runner\b|ubuntu\b|node\b|nonroot\b|debian\b|<)([A-Za-z0-9][A-Za-z0-9._-]*)\//g;
+
+const UNTRUSTED_GH_EXPR_RE =
+  /\$\{\{\s*github\.(?:head_ref|event\.(?:issue\.(?:title|body)|pull_request\.(?:title|body)|comment\.body|review\.body|discussion\.(?:title|body)|head_commit\.message|commits\[[^\]]*\]\.message))\s*\}\}/;
+
+export class ConfigError extends Error {
+  /** @param {string} message */
+  constructor(message) {
+    super(message);
+    this.name = 'ConfigError';
+  }
+}
+
+/**
+ * Redact OS user home paths (`C:\Users\<user>`, `/Users/<user>`, `/home/<user>`) into `<HOME>`.
+ * @param {string} inputPath
+ * @param {string} [homeDir]
+ * @returns {string}
+ */
+export function redactHomePath(inputPath, homeDir = os.homedir()) {
+  if (!inputPath) return inputPath;
+  let norm = String(inputPath).replace(/\\/g, '/');
+  const normHome = homeDir ? String(homeDir).replace(/\\/g, '/').replace(/\/+$/, '') : '';
+  if (normHome.length > 1) {
+    if (norm.toLowerCase() === normHome.toLowerCase()) {
+      norm = '<HOME>';
+    } else if (norm.toLowerCase().startsWith(normHome.toLowerCase() + '/')) {
+      norm = '<HOME>' + norm.slice(normHome.length);
+    }
+  }
+  norm = norm.replace(/^[a-zA-Z]:\/[Uu]sers\/[^/\s"']+(?=\/|$)/, '<HOME>');
+  norm = norm.replace(/^\/Users\/[^/\s"']+(?=\/|$)/, '<HOME>');
+  norm = norm.replace(/^\/home\/[^/\s"']+(?=\/|$)/, '<HOME>');
+  return norm;
+}
+
+/**
+ * Mask secret values, private key headers, and personal usernames inside a line excerpt.
+ * @param {string} line
+ * @returns {string}
+ */
+export function maskSensitiveExcerpt(line) {
+  let masked = line.trim();
+  masked = masked.replace(/\b(gh[pousr]_)([A-Za-z0-9_]{30,})\b/g, '$1<REDACTED_SECRET>');
+  masked = masked.replace(/\b((?:AKIA|ASIA)(?!IOSFODNN7EXAMPLE\b))([0-9A-Z]{16})\b/g, '$1<REDACTED_SECRET>');
+  masked = masked.replace(/\b(xox[baprs]-)([0-9A-Za-z-]{20,})\b/g, '$1<REDACTED_SECRET>');
+  masked = masked.replace(
+    /\b(sk-(?:proj-|live-)?|(?:sk|rk)_live_)([A-Za-z0-9_-]{20,})\b/g,
+    '$1<REDACTED_SECRET>'
+  );
+  masked = masked.replace(
+    /-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----/g,
+    '-----BEGIN <REDACTED_PRIVATE_KEY>-----'
+  );
+  masked = masked.replace(
+    /([A-Za-z]:(?:\\{1,2}|\/)[Uu]sers(?:\\{1,2}|\/))(?!Public\b|Default\b|All Users\b|<)[A-Za-z0-9][A-Za-z0-9._-]*/g,
+    '$1<REDACTED_USER>'
+  );
+  masked = masked.replace(
+    /((?<![A-Za-z0-9_:])\/Users\/)(?!Shared\b|<)[A-Za-z0-9][A-Za-z0-9._-]*(?=\/|['"\s),]|$)/g,
+    '$1<REDACTED_USER>'
+  );
+  masked = masked.replace(
+    /((?<![A-Za-z0-9_:])\/home\/)(?!runner\b|ubuntu\b|node\b|nonroot\b|debian\b|<)[A-Za-z0-9][A-Za-z0-9._-]*(?=\/|['"\s),]|$)/g,
+    '$1<REDACTED_USER>'
+  );
+  if (masked.length > 160) {
+    masked = masked.slice(0, 157) + '...';
+  }
+  return masked;
+}
+
+/**
+ * Normalize and validate a safe workspace-relative POSIX path without traversal.
+ * @param {string} rawPath
+ * @param {string} label
+ * @returns {string}
+ */
+export function normalizeSafeRelPath(rawPath, label) {
+  if (typeof rawPath !== 'string' || !rawPath.trim()) {
+    throw new ConfigError(`${label} cannot be empty.`);
+  }
+  const clean = rawPath.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  if (clean.startsWith('/') || /^[a-zA-Z]:/.test(clean)) {
+    throw new ConfigError(`${label} must be a relative path inside the workspace: "${rawPath}"`);
+  }
+  const parts = clean.split('/');
+  if (parts.some((p) => !p || p === '.' || p === '..')) {
+    throw new ConfigError(`${label} must not contain empty, ".", or ".." segments: "${rawPath}"`);
+  }
+  return clean;
+}
+
+/**
+ * Scan a single file's text and return deterministic `file:line` candidate pointers for adversarial triage.
+ * @param {string} relPath
+ * @param {string} content
+ * @param {{ categories?: Set<string>, onlyLines?: Set<number> | null }} [opts]
+ * @returns {CandidatePointer[]}
+ */
+export function scanFileContent(relPath, content, opts = {}) {
+  const normPath = relPath.replace(/\\/g, '/');
+  const activeCategories = opts.categories || VALID_CATEGORY_SET;
+  const onlyLines = opts.onlyLines || null;
+  /** @type {CandidatePointer[]} */
+  const pointers = [];
+
+  /**
+   * @param {number} lineNo
+   * @returns {boolean}
+   */
+  const lineAllowed = (lineNo) => !onlyLines || onlyLines.has(lineNo);
+
+  /**
+   * @param {{
+   *   ruleId: string,
+   *   category: ScanCategory,
+   *   severityHint: SeverityHint,
+   *   line: number,
+   *   title: string,
+   *   disproofQuestion: string,
+   *   rawLine: string
+   * }} item
+   */
+  const emit = (item) => {
+    if (!activeCategories.has(item.category)) return;
+    if (!lineAllowed(item.line)) return;
+    pointers.push({
+      ruleId: item.ruleId,
+      category: item.category,
+      severityHint: item.severityHint,
+      verificationStatus: 'CANDIDATE_REQUIRES_DISPROOF',
+      file: normPath,
+      line: item.line,
+      title: item.title,
+      disproofQuestion: item.disproofQuestion,
+      maskedExcerpt: maskSensitiveExcerpt(item.rawLine)
+    });
+  };
+
+  const lines = content.split(/\r?\n/);
+  const baseName = path.posix.basename(normPath);
+
+  // 1. Tracked sensitive filenames (.env*, private key files)
+  if (activeCategories.has('secrets-privacy')) {
+    const isEnvSecretFile =
+      (baseName === '.env' || baseName.startsWith('.env.')) &&
+      !/\.(?:example|sample|template|dist|schema)$/i.test(baseName);
+    const isKeyFile =
+      baseName === 'id_rsa' ||
+      baseName === 'id_ed25519' ||
+      /\.(?:pem|p12|pfx|key)$/i.test(baseName);
+
+    if (isEnvSecretFile || isKeyFile) {
+      emit({
+        ruleId: 'SEC-TRACKED-ENV-OR-CRED',
+        category: 'secrets-privacy',
+        severityHint: 'High',
+        line: 1,
+        title: `Sensitive credential or environment file tracked in repository (${baseName})`,
+        disproofQuestion:
+          'Verify whether this tracked file holds real or active environment credentials rather than a public certificate or dummy fixture.',
+        rawLine: lines[0] || baseName
+      });
+    }
+  }
+
+  // Line-by-line Secrets & Privacy scan
+  if (activeCategories.has('secrets-privacy')) {
+    for (let idx = 0; idx < lines.length; idx++) {
+      const lineNo = idx + 1;
+      if (!lineAllowed(lineNo)) continue;
+      const line = lines[idx];
+
+      if (PEM_PRIVATE_KEY_RE.test(line)) {
+        emit({
+          ruleId: 'SEC-PRIVATE-KEY',
+          category: 'secrets-privacy',
+          severityHint: 'Critical',
+          line: lineNo,
+          title: 'PEM private key header detected',
+          disproofQuestion:
+            'Confirm whether an actual private key block follows this header or if the line is a regex/detector literal.',
+          rawLine: line
+        });
+      }
+
+      let matchedToken = false;
+      for (const re of SECRET_PATTERNS) {
+        re.lastIndex = 0;
+        if (re.test(line)) {
+          matchedToken = true;
+          break;
+        }
+      }
+      if (matchedToken) {
+        emit({
+          ruleId: 'SEC-SECRET-TOKEN',
+          category: 'secrets-privacy',
+          severityHint: 'Critical',
+          line: lineNo,
+          title: 'High-confidence API token or cloud access key prefix detected',
+          disproofQuestion:
+            'Verify whether this value is a live/committed secret vs. a synthetic unit-test fixture or documentation placeholder.',
+          rawLine: line
+        });
+      }
+
+      WIN_USER_PATH_RE.lastIndex = 0;
+      MAC_USER_PATH_RE.lastIndex = 0;
+      LINUX_USER_PATH_RE.lastIndex = 0;
+      if (WIN_USER_PATH_RE.test(line) || MAC_USER_PATH_RE.test(line) || LINUX_USER_PATH_RE.test(line)) {
+        emit({
+          ruleId: 'SEC-LOCAL-WORKSTATION-PATH',
+          category: 'secrets-privacy',
+          severityHint: 'Medium',
+          line: lineNo,
+          title: 'Hardcoded workstation home directory path detected',
+          disproofQuestion:
+            'Verify whether this leaks a developer username/workstation path in production/docs or is an intentional synthetic test input.',
+          rawLine: line
+        });
+      }
+    }
+  }
+
+  // 2. GitHub Actions CI workflow checks
+  const isGhWorkflow = /^\.github\/workflows\/[^/]+\.ya?ml$/i.test(normPath);
+  if (isGhWorkflow && activeCategories.has('ci-workflows')) {
+    const hasPullRequestTarget = /\bpull_request_target\s*:/.test(content);
+    let hasPermissionsDecl = false;
+    let inRunBlock = false;
+    let runKeyIndent = 0;
+
+    for (let idx = 0; idx < lines.length; idx++) {
+      const lineNo = idx + 1;
+      const line = lines[idx];
+      const trimmed = line.trim();
+
+      if (/^\s*permissions\s*:/.test(line)) {
+        hasPermissionsDecl = true;
+        if (/^\s*permissions\s*:\s*write-all\b/.test(line)) {
+          emit({
+            ruleId: 'CI-BROAD-OR-MISSING-PERMISSIONS',
+            category: 'ci-workflows',
+            severityHint: 'High',
+            line: lineNo,
+            title: 'Overly broad GITHUB_TOKEN permissions (write-all)',
+            disproofQuestion:
+              'Check whether the job genuinely requires write-all instead of minimal scoped job-level permissions.',
+            rawLine: line
+          });
+        }
+      }
+
+      if (hasPullRequestTarget && /github\.event\.pull_request\.head\.(?:sha|ref)\b/.test(line)) {
+        emit({
+          ruleId: 'CI-PULL-REQUEST-TARGET-CHECKOUT',
+          category: 'ci-workflows',
+          severityHint: 'Critical',
+          line: lineNo,
+          title: 'Untrusted PR head checked out inside pull_request_target workflow',
+          disproofQuestion:
+            'Verify whether subsequent steps execute any code, scripts, build hooks, or package managers from the checked-out PR head with base repo secrets/write token.',
+          rawLine: line
+        });
+      }
+
+      const usesMatch = /^\s*(?:-\s*)?uses:\s*([A-Za-z0-9_.-]+)\/([^@\s#]+)@([^\s#]+)/.exec(line);
+      if (usesMatch) {
+        const owner = usesMatch[1];
+        const ref = usesMatch[3];
+        const isFirstParty = owner === 'actions' || owner === 'github';
+        const isPinnedSha = /^[0-9a-f]{40}$/.test(ref);
+        if (!isFirstParty && !isPinnedSha) {
+          emit({
+            ruleId: 'CI-UNPINNED-THIRD-PARTY-ACTION',
+            category: 'ci-workflows',
+            severityHint: 'Medium',
+            line: lineNo,
+            title: `Third-party GitHub Action not pinned to full 40-char commit SHA (${owner}/${usesMatch[2]}@${ref})`,
+            disproofQuestion:
+              'Verify whether the workflow runs with privileged tokens/secrets where mutable tag hijacking poses supply-chain risk.',
+            rawLine: line
+          });
+        }
+      }
+
+      // Track YAML `run:` scalar vs multiline block indentation so `env:` indirection is NOT misflagged
+      if (trimmed && !trimmed.startsWith('#')) {
+        const keyIndentMatch = /^(\s*(?:-\s+)?)/.exec(line);
+        const effectiveCol = keyIndentMatch ? keyIndentMatch[1].length : 0;
+        if (inRunBlock && effectiveCol <= runKeyIndent) {
+          inRunBlock = false;
+        }
+      }
+
+      const runStart = /^(\s*(?:-\s+)?)run:\s*(.*)$/.exec(line);
+      if (runStart) {
+        const col = runStart[1].length;
+        const rhs = runStart[2].trim();
+        if (rhs.startsWith('|') || rhs.startsWith('>')) {
+          inRunBlock = true;
+          runKeyIndent = col;
+        } else {
+          inRunBlock = false;
+          if (UNTRUSTED_GH_EXPR_RE.test(rhs)) {
+            emit({
+              ruleId: 'CI-UNTRUSTED-EXPR-IN-RUN',
+              category: 'ci-workflows',
+              severityHint: 'Critical',
+              line: lineNo,
+              title: 'Untrusted GitHub event expression interpolated directly into shell run command',
+              disproofQuestion:
+                'Confirm that ${{ ... }} expands before shell parsing here, allowing attacker-controlled PR/issue text to inject arbitrary shell commands unless moved to an env: variable.',
+              rawLine: line
+            });
+          }
+        }
+      } else if (inRunBlock && UNTRUSTED_GH_EXPR_RE.test(line)) {
+        emit({
+          ruleId: 'CI-UNTRUSTED-EXPR-IN-RUN',
+          category: 'ci-workflows',
+          severityHint: 'Critical',
+          line: lineNo,
+          title: 'Untrusted GitHub event expression interpolated inside multiline shell run block',
+          disproofQuestion:
+            'Confirm that ${{ ... }} expands directly inside the run script rather than through a quoted environment variable.',
+          rawLine: line
+        });
+      }
+    }
+
+    if (!hasPermissionsDecl && lines.length > 0) {
+      emit({
+        ruleId: 'CI-BROAD-OR-MISSING-PERMISSIONS',
+        category: 'ci-workflows',
+        severityHint: 'Medium',
+        line: 1,
+        title: 'GitHub Actions workflow omits explicit top-level or job-level permissions block',
+        disproofQuestion:
+          'Check whether repository default GITHUB_TOKEN permissions could grant unintended write access when permissions: is omitted.',
+        rawLine: lines[0]
+      });
+    }
+  }
+
+  // 3. Code Sink Candidate Pointers
+  const ext = path.posix.extname(normPath).toLowerCase();
+  if (CODE_EXTENSIONS.has(ext) && activeCategories.has('code-sinks')) {
+    for (let idx = 0; idx < lines.length; idx++) {
+      const lineNo = idx + 1;
+      if (!lineAllowed(lineNo)) continue;
+      const line = lines[idx];
+      const trimmed = line.trim();
+      if (trimmed.startsWith('//') || trimmed.startsWith('#') || trimmed.startsWith('*')) {
+        continue;
+      }
+
+      if (
+        /\b(?:exec|execSync)\s*\(\s*`[^`]*\$\{/.test(line) ||
+        /\bsubprocess\.(?:run|Popen|call|check_output)\b[^\n]*\bshell\s*=\s*True\b/.test(line) ||
+        /\bCommand::new\(\s*"(?:sh|bash|cmd|powershell)"\s*\)/.test(line)
+      ) {
+        emit({
+          ruleId: 'SINK-SHELL-INTERPOLATION',
+          category: 'code-sinks',
+          severityHint: 'High',
+          line: lineNo,
+          title: 'Shell command execution with dynamic interpolation or shell=True',
+          disproofQuestion:
+            'Trace callers to verify whether any external, CLI, git, or user-controlled value reaches this shell command without argument-array separation.',
+          rawLine: line
+        });
+      }
+
+      if (/\beval\s*\(/.test(line) || /\bnew\s+Function\s*\(/.test(line) || /\bpickle\.loads?\s*\(/.test(line)) {
+        emit({
+          ruleId: 'SINK-DYNAMIC-CODE-EXEC',
+          category: 'code-sinks',
+          severityHint: 'High',
+          line: lineNo,
+          title: 'Dynamic code evaluation or unsafe deserialization sink',
+          disproofQuestion:
+            'Trace all inputs reaching this sink to confirm whether untrusted data can control evaluated code or serialized payloads.',
+          rawLine: line
+        });
+      }
+
+      if (
+        /\brejectUnauthorized\s*:\s*false\b/.test(line) ||
+        /NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]?0/.test(line) ||
+        /\bInsecureSkipVerify\s*:\s*true\b/.test(line)
+      ) {
+        emit({
+          ruleId: 'SINK-TLS-VERIFICATION-DISABLED',
+          category: 'code-sinks',
+          severityHint: 'High',
+          line: lineNo,
+          title: 'TLS certificate validation explicitly disabled',
+          disproofQuestion:
+            'Verify whether this code runs in production network paths (enabling MITM) or is strictly isolated to a local loopback test harness.',
+          rawLine: line
+        });
+      }
+
+      if (
+        /\bdangerouslySetInnerHTML\b/.test(line) ||
+        /\.innerHTML\s*=/.test(line) ||
+        /`\s*(?:SELECT|INSERT|UPDATE|DELETE)\b[^`]*\$\{/i.test(line)
+      ) {
+        emit({
+          ruleId: 'SINK-UNSAFE-HTML-OR-SQL',
+          category: 'code-sinks',
+          severityHint: 'High',
+          line: lineNo,
+          title: 'Raw HTML injection or interpolated SQL query sink',
+          disproofQuestion:
+            'Trace dataflow to verify whether interpolated expressions are untrusted inputs bypassing parameterized queries or HTML sanitization.',
+          rawLine: line
+        });
+      }
+    }
+  }
+
+  return pointers;
+}
+
+/**
+ * Extract added line numbers per file from `git diff --unified=0` output.
+ * @param {string} unifiedDiff
+ * @returns {Map<string, Set<number>>}
+ */
+export function parseAddedLinesFromDiff(unifiedDiff) {
+  /** @type {Map<string, Set<number>>} */
+  const fileLines = new Map();
+  /** @type {string | null} */
+  let currentFile = null;
+  let currentNewLine = 0;
+
+  for (const line of unifiedDiff.split(/\r?\n/)) {
+    if (line.startsWith('+++ ')) {
+      const rawTarget = line.slice(4).trim();
+      if (rawTarget === '/dev/null') {
+        currentFile = null;
+      } else {
+        currentFile = rawTarget.startsWith('b/') ? rawTarget.slice(2) : rawTarget;
+        if (!fileLines.has(currentFile)) {
+          fileLines.set(currentFile, new Set());
+        }
+      }
+      continue;
+    }
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (hunk) {
+      currentNewLine = Number(hunk[1]);
+      continue;
+    }
+    if (!currentFile) continue;
+    if (line.startsWith('+') && !line.startsWith('+++')) {
+      const set = fileLines.get(currentFile);
+      if (set) set.add(currentNewLine);
+      currentNewLine += 1;
+    } else if (!line.startsWith('-') && !line.startsWith('\\')) {
+      currentNewLine += 1;
+    }
+  }
+  return fileLines;
+}
+
+/**
+ * Fallback recursive directory walk when workspace is not a git repository.
+ * @param {string} rootDir
+ * @param {string} currentDir
+ * @param {string[]} out
+ */
+function walkNonIgnoredFiles(rootDir, currentDir, out) {
+  for (const entry of fs.readdirSync(currentDir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (IGNORED_DIRS.has(entry.name)) continue;
+      walkNonIgnoredFiles(rootDir, path.join(currentDir, entry.name), out);
+    } else if (entry.isFile()) {
+      out.push(path.relative(rootDir, path.join(currentDir, entry.name)).replace(/\\/g, '/'));
+    }
+  }
+}
+
+/**
+ * Perform a strictly read-only 0-token static scan over a workspace or `--diff <gitRef>`.
+ * @param {string} workspaceDir
+ * @param {{ diffRef?: string, categories?: Set<string> }} [opts]
+ */
+export function scanWorkspace(workspaceDir, opts = {}) {
+  const absWs = path.resolve(workspaceDir);
+  if (!fs.existsSync(absWs)) {
+    throw new ConfigError(`Workspace directory does not exist: ${redactHomePath(absWs)}`);
+  }
+
+  /** @type {Map<string, Set<number>> | null} */
+  let diffLineMap = null;
+  /** @type {string[]} */
+  let targetRelFiles = [];
+
+  if (opts.diffRef !== undefined) {
+    const cleanRef = opts.diffRef.trim();
+    if (!cleanRef || cleanRef.startsWith('-')) {
+      throw new ConfigError(`Invalid --diff git reference "${opts.diffRef}" (must not be empty or start with "-").`);
+    }
+    const diffRes = spawnSync('git', ['diff', '--unified=0', cleanRef], {
+      cwd: absWs,
+      encoding: 'utf8',
+      maxBuffer: 16 * 1024 * 1024
+    });
+    if (diffRes.status !== 0) {
+      throw new ConfigError(`git diff failed for ref "${cleanRef}": ${(diffRes.stderr || '').trim()}`);
+    }
+    diffLineMap = parseAddedLinesFromDiff(diffRes.stdout || '');
+    targetRelFiles = Array.from(diffLineMap.keys()).sort();
+  } else {
+    const lsRes = spawnSync('git', ['ls-files'], {
+      cwd: absWs,
+      encoding: 'utf8',
+      maxBuffer: 16 * 1024 * 1024
+    });
+    if (lsRes.status === 0 && lsRes.stdout) {
+      targetRelFiles = lsRes.stdout
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .sort();
+    } else {
+      walkNonIgnoredFiles(absWs, absWs, targetRelFiles);
+      targetRelFiles.sort();
+    }
+  }
+
+  /** @type {CandidatePointer[]} */
+  const pointers = [];
+  let filesScanned = 0;
+
+  for (const relFile of targetRelFiles) {
+    const absFile = path.join(absWs, relFile);
+    if (!fs.existsSync(absFile)) continue;
+    const stat = fs.statSync(absFile);
+    if (!stat.isFile() || stat.size > 2 * 1024 * 1024) continue;
+
+    const buf = fs.readFileSync(absFile);
+    // Skip binary files containing NUL bytes
+    if (buf.includes(0)) continue;
+
+    filesScanned += 1;
+    const text = buf.toString('utf8');
+    const onlyLines = diffLineMap ? diffLineMap.get(relFile) || null : null;
+    pointers.push(
+      ...scanFileContent(relFile, text, {
+        categories: opts.categories,
+        onlyLines
+      })
+    );
+  }
+
+  /** @type {Record<string, number>} */
+  const byCategory = {
+    'secrets-privacy': 0,
+    'ci-workflows': 0,
+    'code-sinks': 0
+  };
+  for (const p of pointers) {
+    byCategory[p.category] = (byCategory[p.category] || 0) + 1;
+  }
+
+  return {
+    schemaVersion: '1.0',
+    mode: opts.diffRef ? `diff:${opts.diffRef.trim()}` : 'workspace',
+    workspace: redactHomePath(absWs),
+    note: 'All pointers are deterministic 0-token candidates. Every item MUST pass adversarial disproof (4-proof rule) before being reported as a Confirmed Finding.',
+    filesScanned,
+    pointersCount: pointers.length,
+    byCategory,
+    pointers
+  };
+}
+
+/**
+ * Build a Proofstack `bugfix` spec JSON object from a confirmed security finding without touching disk.
+ * @param {{
+ *   id: string,
+ *   title: string,
+ *   profiles?: string[],
+ *   lawFiles: string[],
+ *   ownedFiles: string[],
+ *   invariant: string,
+ *   verifyCommands?: Array<{ name: string, cmd: string }>,
+ *   maxDiffLines?: number
+ * }} opts
+ */
+export function buildProofstackBugfixBlueprint(opts) {
+  if (!opts.id || !/^[A-Za-z0-9_-]+$/.test(opts.id.trim())) {
+    throw new ConfigError('--id must be a non-empty alphanumeric/hyphen ID (for example "SEC-01").');
+  }
+  if (!opts.title || !opts.title.trim()) {
+    throw new ConfigError('--title is required to generate a Proofstack bugfix blueprint.');
+  }
+  if (!opts.invariant || !opts.invariant.trim()) {
+    throw new ConfigError('--invariant is required to define the falsifiable security LAW-01.');
+  }
+  if (!Array.isArray(opts.lawFiles) || opts.lawFiles.length === 0) {
+    throw new ConfigError('At least one --law-file is required.');
+  }
+  if (!Array.isArray(opts.ownedFiles) || opts.ownedFiles.length === 0) {
+    throw new ConfigError('At least one --owned-file is required.');
+  }
+
+  const lawFiles = Array.from(new Set(opts.lawFiles.map((p) => normalizeSafeRelPath(p, '--law-file'))));
+  const ownedFiles = Array.from(new Set(opts.ownedFiles.map((p) => normalizeSafeRelPath(p, '--owned-file'))));
+
+  const lawSet = new Set(lawFiles);
+  for (const owned of ownedFiles) {
+    if (lawSet.has(owned)) {
+      throw new ConfigError(`Disjoint boundary violation: "${owned}" cannot appear in both lawFiles and ownedFiles.`);
+    }
+  }
+
+  const slug = `${opts.id.trim()}-${opts.title.trim()}`
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+
+  const profiles = Array.from(new Set(['generic', ...(opts.profiles || []).filter(Boolean)]));
+  const maxDiffLines = opts.maxDiffLines === undefined ? 120 : opts.maxDiffLines;
+  if (!Number.isInteger(maxDiffLines) || maxDiffLines <= 0) {
+    throw new ConfigError('--max-diff-lines must be a positive integer.');
+  }
+
+  const verifyCommands =
+    opts.verifyCommands && opts.verifyCommands.length > 0
+      ? opts.verifyCommands
+      : [{ name: 'laws', cmd: `<run-failing-then-passing-regression-law:${lawFiles[0]}>` }];
+
+  return {
+    taskId: slug,
+    playbook: 'bugfix',
+    profiles,
+    lawFiles,
+    ownedFiles,
+    allowlistPaths: [],
+    extraAntiCheatRules: [],
+    laws: [
+      {
+        id: 'LAW-01',
+        statement: opts.invariant.trim()
+      }
+    ],
+    verifyCommands,
+    maxDiffLines
+  };
+}
+
+/**
+ * Parse CLI arguments supporting repeatable flags and boolean switches.
+ * @param {string[]} args
+ * @param {Set<string>} booleanFlags
+ * @param {Set<string>} repeatableFlags
+ * @returns {{ flags: Record<string, string>, lists: Record<string, string[]> }}
+ */
+function parseArgs(args, booleanFlags, repeatableFlags = new Set()) {
+  /** @type {Record<string, string>} */
+  const flags = {};
+  /** @type {Record<string, string[]>} */
+  const lists = {};
+
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i];
+    if (!token.startsWith('--')) {
+      throw new ConfigError(`Unexpected positional argument "${token}".`);
+    }
+    const eqIdx = token.indexOf('=');
+    let key;
+    let val;
+    if (eqIdx !== -1) {
+      key = token.slice(2, eqIdx);
+      val = token.slice(eqIdx + 1);
+    } else {
+      key = token.slice(2);
+      if (booleanFlags.has(key)) {
+        flags[key] = 'true';
+        continue;
+      }
+      const next = args[i + 1];
+      if (next === undefined || next.startsWith('--')) {
+        throw new ConfigError(`Missing value for flag --${key}`);
+      }
+      val = next;
+      i++;
+    }
+
+    if (repeatableFlags.has(key)) {
+      if (!lists[key]) lists[key] = [];
+      lists[key].push(val);
+    } else {
+      flags[key] = val;
+    }
+  }
+
+  return { flags, lists };
+}
+
+/**
+ * Render human-readable pre-scan output.
+ * @param {ReturnType<typeof scanWorkspace>} result
+ * @returns {string}
+ */
+function renderHumanScan(result) {
+  const lines = [
+    `[security-audit-scan] mode=${result.mode} filesScanned=${result.filesScanned} candidatePointers=${result.pointersCount}`,
+    `  secrets-privacy=${result.byCategory['secrets-privacy']} | ci-workflows=${result.byCategory['ci-workflows']} | code-sinks=${result.byCategory['code-sinks']}`
+  ];
+  for (const p of result.pointers) {
+    lines.push(`- [${p.severityHint}] ${p.ruleId} ${p.file}:${p.line} — ${p.title}`);
+    lines.push(`    Excerpt: ${p.maskedExcerpt}`);
+    lines.push(`    Disproof check: ${p.disproofQuestion}`);
+  }
+  return lines.join('\n') + '\n';
+}
+
+function printUsage() {
+  process.stdout.write(
+    [
+      'Bibman Orchestrator — Zero-Dependency Security Audit Pre-Scanner & Proofstack Bridge',
+      '',
+      'Usage:',
+      '  audit-scan.mjs scan [--workspace <dir>] [--diff <git-ref>] [--categories secrets-privacy,ci-workflows,code-sinks] [--json]',
+      '  audit-scan.mjs blueprint --id <SEC-ID> --title <text> --law-file <path>... --owned-file <path>... --invariant <text>',
+      '                           [--profile <name>...] [--verify-cmd <name=cmd>...] [--max-diff-lines <N>] [--json]',
+      ''
+    ].join('\n')
+  );
+}
+
+/**
+ * @param {string[]} argv
+ * @returns {number}
+ */
+export function main(argv) {
+  const [subcommand, ...rest] = argv;
+  try {
+    if (!subcommand || subcommand === '--help' || subcommand === '-h') {
+      printUsage();
+      return subcommand ? 0 : 2;
+    }
+
+    if (subcommand === 'scan') {
+      const { flags } = parseArgs(rest, new Set(['json']));
+      for (const k of Object.keys(flags)) {
+        if (!['workspace', 'diff', 'categories', 'json'].includes(k)) {
+          throw new ConfigError(`Unknown flag --${k} for scan.`);
+        }
+      }
+
+      /** @type {Set<string> | undefined} */
+      let categories;
+      if (flags.categories) {
+        const parts = flags.categories.split(',').map((s) => s.trim()).filter(Boolean);
+        if (parts.length === 0 || parts.some((c) => !VALID_CATEGORY_SET.has(c))) {
+          throw new ConfigError(
+            `Invalid --categories "${flags.categories}". Expected comma-separated subset of: ${VALID_CATEGORIES.join(', ')}`
+          );
+        }
+        categories = new Set(parts);
+      }
+
+      const workspaceDir = flags.workspace ? path.resolve(flags.workspace) : process.cwd();
+      const result = scanWorkspace(workspaceDir, {
+        diffRef: flags.diff,
+        categories
+      });
+
+      if (flags.json === 'true') {
+        process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+      } else {
+        process.stdout.write(renderHumanScan(result));
+      }
+      return 0;
+    }
+
+    if (subcommand === 'blueprint') {
+      const { flags, lists } = parseArgs(
+        rest,
+        new Set(['json']),
+        new Set(['law-file', 'owned-file', 'profile', 'verify-cmd'])
+      );
+      for (const k of Object.keys(flags)) {
+        if (!['id', 'title', 'invariant', 'max-diff-lines', 'json'].includes(k)) {
+          throw new ConfigError(`Unknown flag --${k} for blueprint.`);
+        }
+      }
+
+      /** @type {Array<{ name: string, cmd: string }>} */
+      const verifyCommands = [];
+      for (const rawCmd of lists['verify-cmd'] || []) {
+        const eq = rawCmd.indexOf('=');
+        if (eq <= 0 || eq === rawCmd.length - 1) {
+          throw new ConfigError(`--verify-cmd "${rawCmd}" must use format "<name>=<command>".`);
+        }
+        verifyCommands.push({
+          name: rawCmd.slice(0, eq).trim(),
+          cmd: rawCmd.slice(eq + 1).trim()
+        });
+      }
+
+      const maxDiffLines =
+        flags['max-diff-lines'] !== undefined ? Number(flags['max-diff-lines']) : undefined;
+
+      const spec = buildProofstackBugfixBlueprint({
+        id: flags.id || '',
+        title: flags.title || '',
+        invariant: flags.invariant || '',
+        profiles: lists.profile || [],
+        lawFiles: lists['law-file'] || [],
+        ownedFiles: lists['owned-file'] || [],
+        verifyCommands,
+        maxDiffLines
+      });
+
+      process.stdout.write(JSON.stringify(spec, null, 2) + '\n');
+      return 0;
+    }
+
+    throw new ConfigError(`Unknown subcommand "${subcommand}". Expected: scan, blueprint.`);
+  } catch (err) {
+    if (err instanceof ConfigError) {
+      process.stderr.write(`[security-audit-scan] CONFIG_ERROR: ${err.message}\n`);
+      return 2;
+    }
+    const msg = err instanceof Error ? err.stack || err.message : String(err);
+    process.stderr.write(`[security-audit-scan] INTERNAL_ERROR: ${msg}\n`);
+    return 2;
+  }
+}
+
+/**
+ * @returns {boolean}
+ */
+function isExecutedDirectly() {
+  if (!process.argv[1]) return false;
+  try {
+    const entryHref = pathToFileURL(fs.realpathSync(process.argv[1])).href;
+    return entryHref === import.meta.url;
+  } catch {
+    return pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+  }
+}
+
+if (isExecutedDirectly()) {
+  process.exitCode = main(process.argv.slice(2));
+}

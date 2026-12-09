@@ -327,7 +327,7 @@ describe('Multi-Provider Installer — CLI Integration Tests', () => {
       assert.doesNotMatch(md, /^disallowedTools:|^maxTurns:|\s+-\s+(Read|Write|Edit|Glob|Grep|Bash)$/m);
     }
 
-    for (const roRole of ['formal-auditor', 'reviewer', 'verifier', 'explorer']) {
+    for (const roRole of ['formal-auditor', 'reviewer', 'verifier', 'explorer', 'security-scout', 'security-auditor']) {
       const md = fs.readFileSync(path.join(dest, `agents/${roRole}.md`), 'utf8');
       assert.match(md, /  - read_file\r?\n  - run_command/);
       assert.doesNotMatch(md, /write_file|edit_file/);
@@ -634,5 +634,37 @@ describe('Telemetry Skill Packaging & Script Path Rewriting', () => {
     const installedModels = JSON.parse(installedTelemetry.stdout);
     assert.equal(installedModels.declared.preset, 'openai');
     assert.equal(installedModels.declared.coordinatorHighTier.declaredModel, 'gpt-4.1');
+  });
+
+  it('install --skills security-audit packages security-scout (readOnly) and security-auditor (highTier) and rewrites audit-scan.mjs paths', () => {
+    const destClaude = makeTempDest();
+    const resClaude = runInstaller([
+      'install',
+      '--dest',
+      destClaude,
+      '--target',
+      'claude',
+      '--skills',
+      'security-audit',
+      '--preset',
+      'tiered-strict',
+      '--json'
+    ]);
+    assert.equal(resClaude.status, 0, resClaude.stderr);
+    const dataClaude = JSON.parse(resClaude.stdout);
+    assert.deepEqual(dataClaude.skills, ['security-audit']);
+    assert.equal(dataClaude.gitignoreUpdated, false);
+
+    const scoutMd = fs.readFileSync(path.join(destClaude, '.claude/agents/security-scout.md'), 'utf8');
+    const auditorMd = fs.readFileSync(path.join(destClaude, '.claude/agents/security-auditor.md'), 'utf8');
+    assert.match(scoutMd, /^model: sonnet$/m);
+    assert.match(auditorMd, /^model: opus$/m);
+    assert.match(scoutMd, /^disallowedTools:/m);
+    assert.match(auditorMd, /^disallowedTools:/m);
+
+    const skillMd = fs.readFileSync(path.join(destClaude, '.claude/skills/security-audit/SKILL.md'), 'utf8');
+    assert.match(skillMd, /node \.claude\/skills\/security-audit\/scripts\/audit-scan\.mjs scan/);
+    assert.ok(fs.existsSync(path.join(destClaude, '.claude/skills/security-audit/scripts/audit-scan.mjs')));
+    assert.equal(fs.existsSync(path.join(destClaude, '.claude/agents/worker-lite.md')), false);
   });
 });

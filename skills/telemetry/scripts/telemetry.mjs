@@ -75,7 +75,9 @@ const DEFAULT_ROLE_SPECS = {
   verifier: { skill: 'orchestrator', tier: 'readOnly', access: 'read-only-exec' },
   lawgiver: { skill: 'proofstack', tier: 'highTier', access: 'law-write' },
   'worker-lite': { skill: 'proofstack', tier: 'lowTier', access: 'owned-write' },
-  'formal-auditor': { skill: 'proofstack', tier: 'highTier', access: 'read-only' }
+  'formal-auditor': { skill: 'proofstack', tier: 'highTier', access: 'read-only' },
+  'security-scout': { skill: 'security-audit', tier: 'readOnly', access: 'read-only' },
+  'security-auditor': { skill: 'security-audit', tier: 'highTier', access: 'read-only' }
 };
 
 /** @type {Record<string, { highTier: string, lowTier: string, readOnly: string }>} */
