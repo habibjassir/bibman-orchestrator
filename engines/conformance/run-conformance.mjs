@@ -547,4 +547,484 @@ if (!CUSTOM_ENGINE_CMD) {
       ]);
     });
   });
+
+  describe('Node.js 18+ Engine — Code-Aware Lexical Projection Laws', () => {
+    it('LAW-01: detectLangSyntax maps file extensions to c-style, rust, go, python, and plain', () => {
+      for (const p of [
+        'src/app.ts',
+        'src/App.tsx',
+        'mod.mts',
+        'mod.cts',
+        'index.js',
+        'Comp.jsx',
+        'gate.mjs',
+        'cfg.cjs',
+        'Main.JAVA',
+        'SRC/APP.TS'
+      ]) {
+        assert.equal(gate.detectLangSyntax(p), 'c-style', `Expected c-style for ${p}`);
+      }
+      for (const p of ['src/lib.rs', 'LIB.RS']) {
+        assert.equal(gate.detectLangSyntax(p), 'rust', `Expected rust for ${p}`);
+      }
+      for (const p of ['main.go', 'pkg/UTIL.GO']) {
+        assert.equal(gate.detectLangSyntax(p), 'go', `Expected go for ${p}`);
+      }
+      for (const p of ['app.py', 'stubs/api.pyi', 'SCRIPT.PY']) {
+        assert.equal(gate.detectLangSyntax(p), 'python', `Expected python for ${p}`);
+      }
+      for (const p of ['Makefile', 'README', 'docs/notes.md', 'config.json']) {
+        assert.equal(gate.detectLangSyntax(p), 'plain', `Expected plain for ${p}`);
+      }
+    });
+
+    it('LAW-02: projectFileLines handles TS/JS strings, escapes, comments, template literals, and CRLF', () => {
+      const src = [
+        'const dbl = "escaped \\" quote as any @ts-ignore";',
+        "const sgl = 'escaped \\' quote as any @ts-ignore';",
+        '// @ts-ignore as any TODO',
+        '/* multi-line',
+        ' * as any TODO',
+        ' */',
+        'const tpl = `hello ${x as any} world`;',
+        'const nested = `${({ a: 1 as any }).a} tail`;',
+        'const real = (2 as any);'
+      ].join('\r\n') + '\r\n';
+
+      const proj = gate.projectFileLines(src, 'c-style');
+      assert.equal(proj.length, 9);
+      for (const line of proj) {
+        assert.ok(!line.codeText.includes('\r'), 'codeText must strip \\r');
+        assert.ok(!line.commentText.includes('\r'), 'commentText must strip \\r');
+        assert.ok(!line.rawText.includes('\r'), 'rawText must strip \\r');
+      }
+
+      // Line 1-2: double and single quoted strings with escaped quotes hide content
+      assert.ok(!proj[0].codeText.includes('as any'));
+      assert.ok(!proj[0].commentText.includes('@ts-ignore'));
+      assert.ok(proj[0].rawText.includes('as any'));
+      assert.ok(!proj[1].codeText.includes('as any'));
+      assert.ok(!proj[1].commentText.includes('@ts-ignore'));
+
+      // Line 3: single-line comment hides from codeText, preserves in commentText
+      assert.ok(!proj[2].codeText.includes('as any'));
+      assert.ok(!proj[2].codeText.includes('@ts-ignore'));
+      assert.ok(proj[2].commentText.includes('@ts-ignore'));
+      assert.ok(proj[2].commentText.includes('TODO'));
+
+      // Line 4-6: multi-line block comment hides from codeText, preserves in commentText
+      assert.ok(!proj[4].codeText.includes('as any'));
+      assert.ok(proj[4].commentText.includes('TODO'));
+
+      // Line 7: template literal exposes ${...} in codeText, masks surrounding literal text
+      assert.ok(proj[6].codeText.includes('x as any'));
+      assert.ok(!proj[6].codeText.includes('hello'));
+      assert.ok(!proj[6].codeText.includes('world'));
+      assert.ok(!proj[6].commentText.includes('hello'));
+      assert.ok(!proj[6].commentText.includes('world'));
+
+      // Line 8: nested braces inside ${...} keep .a in codeText while masking tail outside
+      assert.ok(proj[7].codeText.includes('1 as any'));
+      assert.ok(proj[7].codeText.includes('.a'));
+      assert.ok(!proj[7].codeText.includes('tail'));
+      assert.ok(!proj[7].commentText.includes('tail'));
+
+      // Line 9: real code remains in codeText
+      assert.ok(proj[8].codeText.includes('2 as any'));
+    });
+
+    it('LAW-03: projectFileLines handles Rust lifetimes, chars, raw strings, identifier-r strings, and nested comments', () => {
+      const src = [
+        "pub fn f<'a>(s: &'a str, t: &'static str, u: &'_ str) -> char {",
+        "    let c1 = 'x'; let c2 = '\\''; let c3 = '\\n';",
+        '    let raw0 = r"unsafe {}";',
+        '    let raw1 = r#"has "inner" and \\" and unsafe { todo!(); }"#;',
+        '    let raw_multi = r#"line1',
+        'unsafe { todo!(); }',
+        '"#;',
+        '    let raw_bytes = br#"unsafe {}"#;',
+        '    let raw_cstr = cr#"todo!()"#;',
+        '    let not_raw = bar"escaped \\" unsafe { 1 }";',
+        '    /* outer /* nested unsafe { */ still comment */',
+        '    let real = unsafe { 1 };',
+        "    'x'",
+        '}'
+      ].join('\n');
+
+      const proj = gate.projectFileLines(src, 'rust');
+      assert.equal(proj.length, 14);
+
+      // Lifetimes stay in codeText and do not swallow subsequent lines
+      assert.ok(proj[0].codeText.includes("'a"));
+      assert.ok(proj[0].codeText.includes("'static"));
+      assert.ok(proj[0].codeText.includes("'_"));
+
+      // Char literals masked in codeText and commentText
+      assert.ok(proj[1].codeText.includes('let c1 ='));
+      assert.ok(!proj[1].codeText.includes("'x'"));
+      assert.ok(!proj[1].codeText.includes("\\'"));
+      assert.ok(!proj[1].codeText.includes('\\n'));
+      assert.ok(!proj[1].commentText.includes("'x'"));
+
+      // Raw strings (single-line, inner quotes, multi-line, br#, cr#) masked
+      assert.ok(!proj[2].codeText.includes('unsafe'));
+      assert.ok(!proj[2].commentText.includes('unsafe'));
+      assert.ok(!proj[3].codeText.includes('unsafe'));
+      assert.ok(!proj[3].codeText.includes('todo!'));
+      assert.ok(!proj[5].codeText.includes('unsafe'));
+      assert.ok(!proj[5].commentText.includes('todo!'));
+      assert.ok(!proj[7].codeText.includes('unsafe'));
+      assert.ok(!proj[8].codeText.includes('todo!'));
+
+      // Identifier ending in r before " is normal string, so \" stays escaped and unsafe { 1 } remains masked
+      assert.ok(proj[9].codeText.includes('bar'));
+      assert.ok(!proj[9].codeText.includes('unsafe'));
+      assert.ok(!proj[9].commentText.includes('unsafe'));
+
+      // Nested block comment tracks depth
+      assert.ok(!proj[10].codeText.includes('unsafe'));
+      assert.ok(!proj[10].codeText.includes('still comment'));
+      assert.ok(proj[10].commentText.includes('still comment'));
+
+      // Real unsafe block appears in codeText
+      assert.ok(proj[11].codeText.includes('unsafe { 1 }'));
+    });
+
+    it('LAW-04: projectFileLines handles Python triple-quoted strings, escapes, and # comments', () => {
+      const src = [
+        '"""single raise NotImplementedError # type: ignore"""',
+        '"""escaped \\""" raise NotImplementedError # type: ignore"""',
+        "'''multi",
+        "\\''' raise NotImplementedError # noqa",
+        "'''",
+        '"""backslash \\\\"""',
+        'x = 1  # type: ignore # noqa',
+        'def real(): raise NotImplementedError()'
+      ].join('\n');
+
+      const proj = gate.projectFileLines(src, 'python');
+      assert.equal(proj.length, 8);
+
+      for (const idx of [0, 1, 2, 3, 4, 5]) {
+        assert.ok(!proj[idx].codeText.includes('NotImplementedError'), `line ${idx + 1} codeText must mask NotImplementedError`);
+        assert.ok(!proj[idx].commentText.includes('type: ignore'), `line ${idx + 1} commentText must mask # type: ignore`);
+        assert.ok(!proj[idx].commentText.includes('noqa'), `line ${idx + 1} commentText must mask # noqa`);
+      }
+
+      // Line 7: # comment preserved in commentText, masked in codeText
+      assert.ok(!proj[6].codeText.includes('type: ignore'));
+      assert.ok(proj[6].commentText.includes('# type: ignore'));
+      assert.ok(proj[6].commentText.includes('# noqa'));
+
+      // Line 8: real code after backslash-terminated triple string appears in codeText
+      assert.ok(proj[7].codeText.includes('raise NotImplementedError()'));
+    });
+
+    it('LAW-05: projectFileLines handles Go raw backtick strings, Go comments, and plain files', () => {
+      const goSrc = [
+        'const doc = `// nolint',
+        't.Skip()`',
+        'x := 1 // nolint',
+        't.Skip()'
+      ].join('\n');
+
+      const goProj = gate.projectFileLines(goSrc, 'go');
+      assert.equal(goProj.length, 4);
+      assert.ok(!goProj[0].commentText.includes('nolint'));
+      assert.ok(!goProj[0].codeText.includes('nolint'));
+      assert.ok(!goProj[1].codeText.includes('t.Skip'));
+      assert.ok(!goProj[1].commentText.includes('t.Skip'));
+      assert.ok(!goProj[2].codeText.includes('nolint'));
+      assert.ok(goProj[2].commentText.includes('// nolint'));
+      assert.ok(goProj[3].codeText.includes('t.Skip()'));
+      assert.ok(!goProj[3].commentText.includes('t.Skip'));
+
+      const plainSrc = 'line 1 // comment\r\n"quoted as any"\r\n';
+      const plainProj = gate.projectFileLines(plainSrc, 'plain');
+      assert.equal(plainProj.length, 2);
+      assert.deepEqual(plainProj[0], {
+        codeText: 'line 1 // comment',
+        commentText: 'line 1 // comment',
+        rawText: 'line 1 // comment'
+      });
+      assert.deepEqual(plainProj[1], {
+        codeText: '"quoted as any"',
+        commentText: '"quoted as any"',
+        rawText: '"quoted as any"'
+      });
+    });
+
+    it('LAW-06: parseScanMode, getAntiCheatRules targets, and scanProjectedLinesForAntiCheat', () => {
+      assert.equal(gate.parseScanMode('line'), 'line');
+      assert.equal(gate.parseScanMode('code-aware'), 'code-aware');
+      assert.throws(() => gate.parseScanMode('ast'));
+      assert.throws(() => gate.parseScanMode(''));
+      assert.throws(() => gate.parseScanMode(123));
+
+      const allRules = gate.getAntiCheatRules([
+        'generic',
+        'typescript',
+        'javascript',
+        'python',
+        'rust',
+        'go',
+        'java'
+      ]);
+      const byId = new Map(allRules.map((r) => [r.id, r]));
+
+      const expectedComment = [
+        'gen-todo-stub',
+        'ts-ignore',
+        'ts-expect-error',
+        'ts-nocheck',
+        'ts-eslint-disable',
+        'js-eslint-disable',
+        'py-type-ignore',
+        'py-noqa',
+        'go-nolint'
+      ];
+      const expectedCode = [
+        'gen-skip-test',
+        'gen-only-test',
+        'ts-as-any',
+        'py-pytest-skip',
+        'py-unittest-skip',
+        'py-not-implemented',
+        'rs-unsafe',
+        'rs-allow-attr',
+        'rs-ignore-test',
+        'rs-todo-macro',
+        'go-skip-test',
+        'java-suppress-warnings',
+        'java-disabled-test'
+      ];
+
+      for (const id of expectedComment) {
+        assert.equal(byId.get(id)?.target, 'comment', `Expected comment target for ${id}`);
+      }
+      for (const id of expectedCode) {
+        assert.equal(byId.get(id)?.target, 'code', `Expected code target for ${id}`);
+      }
+
+      const customRules = gate.getAntiCheatRules(
+        ['generic'],
+        [
+          { id: 'custom-code', pattern: 'SECRET_CODE', target: 'code' },
+          { id: 'custom-comment', pattern: 'SECRET_COMMENT', target: 'comment' },
+          { id: 'custom-any', pattern: 'SECRET_ANY', target: 'any' },
+          { id: 'custom-default', pattern: 'SECRET_DEFAULT' }
+        ]
+      );
+      const customById = new Map(customRules.map((r) => [r.id, r]));
+      assert.equal(customById.get('custom-code')?.target, 'code');
+      assert.equal(customById.get('custom-comment')?.target, 'comment');
+      assert.equal(customById.get('custom-any')?.target, 'any');
+      assert.equal(customById.get('custom-default')?.target, 'any');
+
+      assert.throws(() =>
+        gate.getAntiCheatRules(['generic'], [{ id: 'bad-target', pattern: 'x', target: 'string' }])
+      );
+
+      const longPadding = 'a'.repeat(180);
+      const projections = gate.projectFileLines(
+        [
+          'const s = "SECRET_CODE SECRET_COMMENT SECRET_ANY";',
+          `  const x = (1 as any); // @ts-ignore ${longPadding}  `
+        ].join('\n'),
+        'c-style'
+      );
+      const scanRules = gate.getAntiCheatRules(
+        ['typescript'],
+        [
+          { id: 'custom-code', pattern: 'SECRET_CODE', target: 'code' },
+          { id: 'custom-comment', pattern: 'SECRET_COMMENT', target: 'comment' },
+          { id: 'custom-any', pattern: 'SECRET_ANY', target: 'any' }
+        ]
+      );
+
+      const findings = gate.scanProjectedLinesForAntiCheat('src/app.ts', [1, 2], projections, scanRules);
+      const line1Ids = findings.filter((f) => f.line === 1).map((f) => f.ruleId);
+      assert.deepEqual(line1Ids, ['custom-any']);
+
+      const line2Findings = findings.filter((f) => f.line === 2);
+      const line2Ids = line2Findings.map((f) => f.ruleId).sort();
+      assert.deepEqual(line2Ids, ['ts-as-any', 'ts-ignore']);
+      for (const f of line2Findings) {
+        assert.equal(f.snippet.length, 160);
+        assert.ok(f.snippet.startsWith('const x = (1 as any); // @ts-ignore'));
+      }
+    });
+
+    it('LAW-07: CLI init-laws & verify with scanMode=code-aware across TS, Rust, Python, Go and multi-line diff context', () => {
+      const repo = createTempGitRepo({
+        'src/app.ts': '/*\n * existing doc\n */\nexport const v = 1;\n',
+        'src/lib.rs': 'pub fn base() -> i32 { 1 }\n',
+        'src/app.py': 'def base():\n    return 1\n',
+        'src/main.go': 'package main\nfunc base() {}\n'
+      });
+
+      const { lawsPath } = freezeSpec(repo, {
+        taskId: 'code-aware-01',
+        playbook: 'feature',
+        scanMode: 'code-aware',
+        profiles: ['generic', 'typescript', 'rust', 'python', 'go'],
+        lawFiles: [],
+        ownedFiles: ['src/app.ts', 'src/lib.rs', 'src/app.py', 'src/main.go'],
+        verifyCommands: []
+      });
+
+      const manifest = JSON.parse(fs.readFileSync(path.join(repo, lawsPath), 'utf8'));
+      assert.equal(manifest.scanMode, 'code-aware');
+
+      // False-positive traps across all 4 languages, including line added inside an existing multi-line block comment
+      writeRepoFiles(repo, {
+        'src/app.ts': [
+          '/*',
+          ' * as any and it.skip() inside existing block comment',
+          ' */',
+          'export const v = 1;',
+          'const msg = "as any @ts-ignore it.skip() TODO";',
+          'const tpl = `hello ${1 + 1} world`;'
+        ].join('\n') + '\n',
+        'src/lib.rs': [
+          'pub fn base() -> i32 { 1 }',
+          "pub fn ok<'a>(s: &'a str) -> &'a str {",
+          '    let doc = r#"unsafe { todo!(); }"#;',
+          '    /* /* nested unsafe { */ still comment */',
+          '    s',
+          '}'
+        ].join('\n') + '\n',
+        'src/app.py': [
+          'def base():',
+          '    return 1',
+          '"""',
+          'raise NotImplementedError',
+          '# type: ignore',
+          '@pytest.mark.skip',
+          '"""',
+          'x = "# noqa raise NotImplementedError"'
+        ].join('\n') + '\n',
+        'src/main.go': [
+          'package main',
+          'func base() {}',
+          'const doc = `// nolint',
+          't.Skip()`'
+        ].join('\n') + '\n'
+      });
+
+      const lineRes = runEngine(['verify', '--laws', lawsPath, '--scan-mode', 'line', '--json'], repo);
+      assert.equal(lineRes.status, 1);
+      const lineProof = JSON.parse(lineRes.stdout);
+      assert.equal(lineProof.verdict, 'GATE_FAILED');
+      assert.equal(lineProof.shields.antiCheat.scanMode, 'line');
+      assert.ok(lineProof.shields.antiCheat.findings.length > 0);
+
+      const awareRes = runEngine(['verify', '--laws', lawsPath, '--json'], repo);
+      assert.equal(awareRes.status, 0, `${awareRes.stderr}\n${awareRes.stdout}`);
+      const awareProof = JSON.parse(awareRes.stdout);
+      assert.equal(awareProof.verdict, 'ALL_LAWS_HOLD');
+      assert.equal(awareProof.shields.antiCheat.scanMode, 'code-aware');
+      assert.equal(awareProof.shields.antiCheat.findings.length, 0);
+
+      // Genuine violations across all 4 languages
+      writeRepoFiles(repo, {
+        'src/app.ts': [
+          'export const v = 1;',
+          '// @ts-ignore',
+          'const x = 1;',
+          'const z = `${x as any}`;'
+        ].join('\n') + '\n',
+        'src/lib.rs': 'pub fn base() -> i32 { 1 }\npub fn f() -> i32 { unsafe { 1 } }\n',
+        'src/app.py': 'def base():\n    return 1\ndef g():\n    raise NotImplementedError()\n',
+        'src/main.go': 'package main\nfunc base() {}\nfunc f() { _ = 1 // nolint\n}\n'
+      });
+
+      const failRes = runEngine(['verify', '--laws', lawsPath, '--json'], repo);
+      assert.equal(failRes.status, 1);
+      const failProof = JSON.parse(failRes.stdout);
+      assert.equal(failProof.verdict, 'GATE_FAILED');
+      assert.equal(failProof.shields.antiCheat.scanMode, 'code-aware');
+      const foundIds = new Set(failProof.shields.antiCheat.findings.map((f) => f.ruleId));
+      for (const expected of ['ts-ignore', 'ts-as-any', 'rs-unsafe', 'py-not-implemented', 'go-nolint']) {
+        assert.ok(foundIds.has(expected), `Missing genuine finding: ${expected}`);
+      }
+    });
+
+    it('LAW-08: CLI config error handling & --scan-mode override on init-laws', () => {
+      const repo = createTempGitRepo({
+        'src/impl.ts': 'export const ok = true;\n'
+      });
+
+      const specAbs = path.join(repo, '.proofstack', 'spec.json');
+      fs.mkdirSync(path.dirname(specAbs), { recursive: true });
+      fs.writeFileSync(
+        specAbs,
+        JSON.stringify(
+          {
+            taskId: 'scan-override-01',
+            profiles: ['generic', 'typescript'],
+            lawFiles: [],
+            ownedFiles: ['src/impl.ts'],
+            verifyCommands: []
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+
+      const overrideRes = runEngine(
+        ['init-laws', '--from-spec', '.proofstack/spec.json', '--scan-mode', 'code-aware', '--json'],
+        repo
+      );
+      assert.equal(overrideRes.status, 0, `${overrideRes.stderr}\n${overrideRes.stdout}`);
+      const overrideOut = JSON.parse(overrideRes.stdout);
+      const manifest = JSON.parse(fs.readFileSync(path.join(repo, overrideOut.lawsPath), 'utf8'));
+      assert.equal(manifest.scanMode, 'code-aware');
+
+      const badInitRes = runEngine(
+        ['init-laws', '--from-spec', '.proofstack/spec.json', '--scan-mode', 'invalid'],
+        repo
+      );
+      assert.equal(badInitRes.status, 2);
+
+      const badVerifyRes = runEngine(
+        ['verify', '--laws', overrideOut.lawsPath, '--scan-mode', 'invalid'],
+        repo
+      );
+      assert.equal(badVerifyRes.status, 2);
+
+      const bogusSpecAbs = path.join(repo, '.proofstack', 'bogus-target.json');
+      fs.writeFileSync(
+        bogusSpecAbs,
+        JSON.stringify(
+          {
+            taskId: 'bogus-target-01',
+            profiles: ['generic'],
+            lawFiles: [],
+            ownedFiles: ['src/impl.ts'],
+            extraAntiCheatRules: [{ id: 'bad', pattern: 'foo', target: 'bogus' }]
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+      const bogusRes = runEngine(['init-laws', '--from-spec', '.proofstack/bogus-target.json'], repo);
+      assert.equal(bogusRes.status, 2);
+
+      // Also verify malformed extraAntiCheatRules[].target is rejected eagerly when loading .laws.json
+      const malformedLawsAbs = path.join(repo, '.proofstack', 'malformed-target.laws.json');
+      const malformedManifest = JSON.parse(fs.readFileSync(path.join(repo, overrideOut.lawsPath), 'utf8'));
+      malformedManifest.extraAntiCheatRules = [{ id: 'bad', pattern: 'foo', target: 'bogus' }];
+      fs.writeFileSync(malformedLawsAbs, JSON.stringify(malformedManifest, null, 2), 'utf8');
+      const malformedVerifyRes = runEngine(['verify', '--laws', '.proofstack/malformed-target.laws.json'], repo);
+      assert.equal(malformedVerifyRes.status, 2);
+      const malformedCheckRes = runEngine(
+        ['check-receipt', '--laws', '.proofstack/malformed-target.laws.json', '--proof', overrideOut.lawsPath],
+        repo
+      );
+      assert.equal(malformedCheckRes.status, 2);
+    });
+  });
 }

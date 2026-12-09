@@ -50,7 +50,7 @@ Every Protocol v1 gate engine evaluates four sequential shields during `verify`:
 
 1. **`lawsIntegrity` (`INTACT` | `TAMPERED`):** Compares raw-byte SHA-256 hashes of every declared `lawFile` against the frozen `.laws.json` manifest.
 2. **`ownership` (`CLEAN` | `VIOLATION`):** Runs `git status --porcelain -uall` (excluding `.proofstack/**`), verifying that every modified, renamed, or untracked file belongs exclusively to `ownedFiles` and never overlaps `lawFiles`.
-3. **`antiCheat` (`CLEAN` | `VIOLATION`):** Scans added lines in tracked unified diffs (`git diff HEAD --unified=0`) and full contents of newly created untracked `ownedFiles` against built-in language profiles (`generic`, `typescript`, `javascript`, `python`, `rust`, `go`, `java`) plus optional custom rules and `maxDiffLines` budgets. Supports `"line"` scanning across all engines and optional `"code-aware"` lexical projection in the Rust engine to exclude string literals and comments from false positives.
+3. **`antiCheat` (`CLEAN` | `VIOLATION`):** Scans added lines in tracked unified diffs (`git diff HEAD --unified=0`) and full contents of newly created untracked `ownedFiles` against built-in language profiles (`generic`, `typescript`, `javascript`, `python`, `rust`, `go`, `java`) plus optional custom rules and `maxDiffLines` budgets. Supports `"line"` scanning across all engines and optional `"code-aware"` lexical projection in the Node.js and Rust engines to exclude string literals and comments from false positives.
 4. **`commands` (`PASS` | `FAIL` | `SKIPPED`):** Runs configured typecheck, lint, test, and build commands when Shields 1–3 pass (unless `--run-commands-always` is passed), recording exit codes, timings, and output tails.
 
 ### Receipt Freshness (`workspaceFingerprint`)

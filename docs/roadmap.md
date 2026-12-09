@@ -8,7 +8,7 @@ Planned capabilities and engine implementations for the skills pack.
 
 - **`/orchestrator`:** Multi-phase parallel wave orchestration with strict file ownership, worktree isolation, approval gates, and independent `verifier` / `reviewer` checks.
 - **`/proofstack`:** Formal-first delegation skill with `feature`, `bugfix`, `refactor`, and `arena` playbooks, Protocol v1 specification, and Law-Guided Waves composition.
-- **Node.js 18+ Gate Engine (`gate.mjs`):** Zero-dependency deterministic verifier supporting `init-laws`, `verify`, `check-receipt`, and `profiles` with 7 built-in anti-cheat profiles.
+- **Node.js 18+ Gate Engine (`gate.mjs`):** Zero-dependency deterministic verifier supporting `init-laws`, `verify`, `check-receipt`, and `profiles` with 7 built-in anti-cheat profiles and `--scan-mode code-aware` multi-language lexical projection.
 - **Native TypeScript Gate Engine (`engines/ts/`):** Zero-dependency TypeScript implementation of Protocol v1 targeting Node 22.6+, Bun, and Deno, verified against `engines/conformance/` and cross-engine parity tests.
 - **Compiled Rust CLI Gate Engine (`engines/rust/`):** Zero-dependency `proofstack-gate` binary (`std`-only) with `--scan-mode code-aware` lexical anti-cheat filtering, validated via `cargo test` and GitHub Actions CI/release workflows.
 - **Shared Conformance Suite (`engines/conformance/`):** Black-box Protocol v1 test suite for cross-engine parity.
@@ -23,5 +23,5 @@ Planned capabilities and engine implementations for the skills pack.
 
 1. **Homebrew Tap Publishing & Optional Windows Authenticode CA:**
    - Publish `packaging/homebrew/proofstack-gate.rb` with tagged tarball checksums and evaluate an Authenticode signing certificate (such as Certum Open Source or Foundation sponsorship) once project adoption grows.
-2. **Code-Aware Lexical Parity in Node.js & TypeScript Engines:**
-   - Port the multi-language lexical projection (`--scan-mode code-aware`) to `gate.mjs` and `engines/ts/gate.ts`.
+2. **Code-Aware Lexical Parity in TypeScript Engine:**
+   - Port the multi-language lexical projection (`--scan-mode code-aware`) to `engines/ts/gate.ts` (already supported in `engines/rust/` and `gate.mjs`) to complete full three-engine parity.
