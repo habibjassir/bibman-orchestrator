@@ -136,4 +136,45 @@ describe('TypeScript Gate Engine — Unit & Cross-Engine Parity', () => {
       assert.notEqual(fpDangle1Ts, fpDangle2Ts);
     }
   });
+
+  it('SEC-02: detectLangSyntax, parseScanMode, projectFileLines, and target scanning match Node engine', () => {
+    for (const p of ['src/a.ts', 'App.tsx', 'mod.mts', 'lib.rs', 'main.go', 'app.py', 'stubs/a.pyi', 'README.md']) {
+      assert.equal(tsGate.detectLangSyntax(p), nodeGate.detectLangSyntax(p));
+    }
+    assert.equal(tsGate.parseScanMode('code-aware'), 'code-aware');
+    assert.equal(tsGate.parseScanMode('line'), 'line');
+    assert.throws(() => tsGate.parseScanMode('invalid'));
+
+    const samples: Array<[tsGate.LangSyntax, string]> = [
+      [
+        'c-style',
+        [
+          'const s = "as any @ts-ignore";',
+          'const t = `a ${x as any} b`;',
+          'dangerousCall(x); // trailing comment'
+        ].join('\n')
+      ],
+      ['rust', 'fn f<\'a>(s: &\'a str) { let r = r#"unsafe { }"#; /* /* nested */ */ unsafe { 1 } }\n'],
+      ['go', 'const s = `// nolint\nt.Skip()`\n_ = 1 // nolint\n'],
+      ['python', '"""\nraise NotImplementedError\n"""\ndef f(): # noqa\n    pass\n'],
+      ['plain', 'plain text\n']
+    ];
+    for (const [lang, code] of samples) {
+      assert.deepEqual(tsGate.projectFileLines(code, lang), nodeGate.projectFileLines(code, lang));
+    }
+
+    const eolRule = [{ id: 'code-eol', pattern: 'dangerousCall\\([^)]*\\);\\s*$', target: 'code' as const }];
+    const tsRules = tsGate.getAntiCheatRules(['generic', 'typescript'], eolRule);
+    const nodeRules = nodeGate.getAntiCheatRules(['generic', 'typescript'], eolRule);
+    assert.deepEqual(
+      tsRules.map((r) => ({ id: r.id, target: r.target })),
+      nodeRules.map((r) => ({ id: r.id, target: r.target }))
+    );
+
+    const projections = tsGate.projectFileLines(samples[0][1], 'c-style');
+    assert.deepEqual(
+      tsGate.scanProjectedLinesForAntiCheat('src/app.ts', [1, 2, 3], projections, tsRules),
+      nodeGate.scanProjectedLinesForAntiCheat('src/app.ts', [1, 2, 3], projections, nodeRules)
+    );
+  });
 });

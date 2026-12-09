@@ -6,6 +6,16 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
+export type LangSyntax = 'c-style' | 'rust' | 'go' | 'python' | 'plain';
+export type RuleTarget = 'code' | 'comment' | 'any';
+export type ScanMode = 'line' | 'code-aware';
+
+export interface LineProjection {
+  codeText: string;
+  commentText: string;
+  rawText: string;
+}
+
 export interface FrozenLawFile {
   path: string;
   sha256: string;
@@ -27,6 +37,7 @@ export interface AntiCheatRuleSpec {
   pattern: string;
   flags?: string;
   description?: string;
+  target?: RuleTarget;
 }
 
 export interface LawsManifest {
@@ -36,6 +47,7 @@ export interface LawsManifest {
   createdAt: string;
   baseCommit?: string | null;
   profiles: string[];
+  scanMode?: ScanMode;
   lawFiles: FrozenLawFile[];
   ownedFiles: string[];
   allowlistPaths: string[];
@@ -58,6 +70,7 @@ export interface CompiledRule {
   regex: RegExp;
   description: string;
   profile: string;
+  target: RuleTarget;
 }
 
 export interface AntiCheatFinding {
@@ -243,6 +256,312 @@ const BUILTIN_PROFILES: Record<string, BuiltinRuleDef[]> = {
   ]
 };
 
+const BUILTIN_RULE_TARGETS: Record<string, RuleTarget> = {
+  'gen-skip-test': 'code', 'gen-only-test': 'code', 'gen-todo-stub': 'comment',
+  'ts-ignore': 'comment', 'ts-expect-error': 'comment', 'ts-nocheck': 'comment',
+  'ts-as-any': 'code', [`ts-eslint${'-'}disable`]: 'comment', [`js-eslint${'-'}disable`]: 'comment',
+  'py-type-ignore': 'comment', 'py-noqa': 'comment', 'py-pytest-skip': 'code',
+  'py-unittest-skip': 'code', 'py-not-implemented': 'code',
+  'rs-unsafe': 'code', 'rs-allow-attr': 'code', 'rs-ignore-test': 'code', 'rs-todo-macro': 'code',
+  'go-nolint': 'comment', 'go-skip-test': 'code',
+  'java-suppress-warnings': 'code', 'java-disabled-test': 'code'
+};
+
+type LexerState =
+  | { kind: 'normal' }
+  | { kind: 'line-comment' }
+  | { kind: 'block-comment'; depth: number }
+  | { kind: 'string'; quote: string; multiline: boolean; escaped: boolean }
+  | { kind: 'triple-string'; quote: string; escaped: boolean }
+  | { kind: 'raw-backtick' }
+  | { kind: 'rust-raw-string'; hashes: number };
+
+export function parseScanMode(raw: unknown): ScanMode {
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed === 'line' || trimmed === 'code-aware') return trimmed;
+  }
+  throw new ConfigError(`Invalid scanMode "${String(raw)}". Expected "line" or "code-aware".`);
+}
+
+function parseRuleTarget(raw: unknown): RuleTarget {
+  if (raw === undefined || raw === null) return 'any';
+  if (raw === 'code' || raw === 'comment' || raw === 'any') return raw;
+  throw new ConfigError('extraAntiCheatRules "target" must be "code", "comment", or "any".');
+}
+
+export function detectLangSyntax(relPath: string): LangSyntax {
+  const lower = relPath.toLowerCase();
+  if (!lower.includes('.')) return 'plain';
+  const ext = lower.slice(lower.lastIndexOf('.') + 1);
+  if (/^(ts|tsx|mts|cts|js|jsx|mjs|cjs|java)$/.test(ext)) return 'c-style';
+  if (ext === 'rs') return 'rust';
+  if (ext === 'go') return 'go';
+  if (ext === 'py' || ext === 'pyi') return 'python';
+  return 'plain';
+}
+
+function hasNHashes(chars: string[], start: number, hashes: number): boolean {
+  if (start + hashes > chars.length) return false;
+  for (let k = 0; k < hashes; k++) {
+    if (chars[start + k] !== '#') return false;
+  }
+  return true;
+}
+
+function isIdentChar(ch: string): boolean {
+  return /^[a-zA-Z0-9_]$/.test(ch);
+}
+
+function tryRustRawStringStart(chars: string[], i: number): { prefixLen: number; hashes: number } | null {
+  if (i > 0 && isIdentChar(chars[i - 1])) return null;
+  let p = i;
+  if ((chars[p] === 'b' || chars[p] === 'c') && chars[p + 1] === 'r') p += 2;
+  else if (chars[p] === 'r') p += 1;
+  else return null;
+  let hashes = 0;
+  while (p < chars.length && chars[p] === '#') {
+    hashes += 1;
+    p += 1;
+  }
+  return chars[p] === '"' ? { prefixLen: p - i + 1, hashes } : null;
+}
+
+function tryRustCharLiteralLen(chars: string[], i: number): number | null {
+  const next = chars[i + 1];
+  if (next === undefined || next === '\n' || next === '\r' || next === "'") return null;
+  if (next !== '\\') return chars[i + 2] === "'" ? 3 : null;
+  let p = i + 2;
+  const maxScan = Math.min(chars.length, i + 16);
+  while (p < maxScan) {
+    if (chars[p] === '\n' || chars[p] === '\r') return null;
+    if (chars[p] === "'" && p > i + 2) return p - i + 1;
+    p += 1;
+  }
+  return null;
+}
+
+export function projectFileLines(content: string, lang: LangSyntax): LineProjection[] {
+  if (lang === 'plain') {
+    const lines = content.split('\n').map((l) => {
+      const clean = l.endsWith('\r') ? l.slice(0, -1) : l;
+      return { codeText: clean, commentText: clean, rawText: clean };
+    });
+    if (lines.length > 0 && lines[lines.length - 1].rawText === '') lines.pop();
+    return lines;
+  }
+
+  const chars = Array.from(content);
+  const out: LineProjection[] = [];
+  let codeBuf = '';
+  let commentBuf = '';
+  let rawBuf = '';
+  const emit = (c: string, m: string, r: string): void => {
+    codeBuf += c;
+    commentBuf += m;
+    rawBuf += r;
+  };
+
+  let state: LexerState = { kind: 'normal' };
+  const templateBraceStack: number[] = [];
+  let braceDepth = 0;
+
+  let i = 0;
+  while (i < chars.length) {
+    const ch = chars[i];
+    if (ch === '\r') {
+      i += 1;
+      continue;
+    }
+    if (ch === '\n') {
+      out.push({ codeText: codeBuf, commentText: commentBuf, rawText: rawBuf });
+      codeBuf = '';
+      commentBuf = '';
+      rawBuf = '';
+      if (state.kind === 'line-comment') {
+        state = { kind: 'normal' };
+      } else if (state.kind === 'string') {
+        if (!state.multiline && !state.escaped) state = { kind: 'normal' };
+        else if (state.escaped) state = { kind: 'string', quote: state.quote, multiline: state.multiline, escaped: false };
+      }
+      i += 1;
+      continue;
+    }
+
+    if (state.kind === 'line-comment') {
+      emit(' ', ch, ch);
+      i += 1;
+    } else if (state.kind === 'block-comment') {
+      if (ch === '*' && chars[i + 1] === '/') {
+        emit('  ', '*/', '*/');
+        i += 2;
+        state = state.depth <= 1 ? { kind: 'normal' } : { kind: 'block-comment', depth: state.depth - 1 };
+      } else if (lang === 'rust' && ch === '/' && chars[i + 1] === '*') {
+        emit('  ', '/*', '/*');
+        i += 2;
+        state = { kind: 'block-comment', depth: state.depth + 1 };
+      } else {
+        emit(' ', ch, ch);
+        i += 1;
+      }
+    } else if (state.kind === 'string') {
+      if (state.escaped) {
+        emit(' ', ' ', ch);
+        state = { kind: 'string', quote: state.quote, multiline: state.multiline, escaped: false };
+        i += 1;
+      } else if (ch === '\\') {
+        emit(' ', ' ', ch);
+        state = { kind: 'string', quote: state.quote, multiline: state.multiline, escaped: true };
+        i += 1;
+      } else if (lang === 'c-style' && state.quote === '`' && ch === '$' && chars[i + 1] === '{') {
+        emit('${', '  ', '${');
+        templateBraceStack.push(braceDepth);
+        braceDepth += 1;
+        state = { kind: 'normal' };
+        i += 2;
+      } else if (ch === state.quote) {
+        emit(' ', ' ', ch);
+        state = { kind: 'normal' };
+        i += 1;
+      } else {
+        emit(' ', ' ', ch);
+        i += 1;
+      }
+    } else if (state.kind === 'triple-string') {
+      if (state.escaped) {
+        emit(' ', ' ', ch);
+        state = { kind: 'triple-string', quote: state.quote, escaped: false };
+        i += 1;
+      } else if (ch === '\\') {
+        emit(' ', ' ', ch);
+        state = { kind: 'triple-string', quote: state.quote, escaped: true };
+        i += 1;
+      } else if (ch === state.quote && chars[i + 1] === state.quote && chars[i + 2] === state.quote) {
+        const q3 = state.quote.repeat(3);
+        emit('   ', '   ', q3);
+        state = { kind: 'normal' };
+        i += 3;
+      } else {
+        emit(' ', ' ', ch);
+        i += 1;
+      }
+    } else if (state.kind === 'raw-backtick') {
+      emit(' ', ' ', ch);
+      if (ch === '`') state = { kind: 'normal' };
+      i += 1;
+    } else if (state.kind === 'rust-raw-string') {
+      emit(' ', ' ', ch);
+      if (ch === '"' && hasNHashes(chars, i + 1, state.hashes)) {
+        const hashes = state.hashes;
+        emit(' '.repeat(hashes), ' '.repeat(hashes), '#'.repeat(hashes));
+        state = { kind: 'normal' };
+        i += 1 + hashes;
+      } else {
+        i += 1;
+      }
+    } else {
+      if (lang === 'python') {
+        if (ch === '#') {
+          emit(' ', '#', '#');
+          state = { kind: 'line-comment' };
+          i += 1;
+          continue;
+        }
+        if ((ch === '"' || ch === "'") && chars[i + 1] === ch && chars[i + 2] === ch) {
+          emit('   ', '   ', ch.repeat(3));
+          state = { kind: 'triple-string', quote: ch, escaped: false };
+          i += 3;
+          continue;
+        }
+        if (ch === '"' || ch === "'") {
+          emit(' ', ' ', ch);
+          state = { kind: 'string', quote: ch, multiline: false, escaped: false };
+          i += 1;
+          continue;
+        }
+        emit(ch, ' ', ch);
+        i += 1;
+        continue;
+      }
+
+      if (ch === '/' && chars[i + 1] === '/') {
+        emit('  ', '//', '//');
+        state = { kind: 'line-comment' };
+        i += 2;
+        continue;
+      }
+      if (ch === '/' && chars[i + 1] === '*') {
+        emit('  ', '/*', '/*');
+        state = { kind: 'block-comment', depth: 1 };
+        i += 2;
+        continue;
+      }
+      if (lang === 'rust') {
+        const rawStart = tryRustRawStringStart(chars, i);
+        if (rawStart) {
+          const prefix = chars.slice(i, i + rawStart.prefixLen).join('');
+          emit(' '.repeat(rawStart.prefixLen), ' '.repeat(rawStart.prefixLen), prefix);
+          state = { kind: 'rust-raw-string', hashes: rawStart.hashes };
+          i += rawStart.prefixLen;
+          continue;
+        }
+        if (ch === "'") {
+          const charLitLen = tryRustCharLiteralLen(chars, i);
+          if (charLitLen !== null) {
+            const lit = chars.slice(i, i + charLitLen).join('');
+            emit(' '.repeat(charLitLen), ' '.repeat(charLitLen), lit);
+            i += charLitLen;
+            continue;
+          }
+          emit("'", ' ', "'");
+          i += 1;
+          continue;
+        }
+      }
+
+      if (ch === '"' || ch === "'") {
+        emit(' ', ' ', ch);
+        state = { kind: 'string', quote: ch, multiline: false, escaped: false };
+        i += 1;
+        continue;
+      }
+      if (ch === '`' && (lang === 'c-style' || lang === 'go')) {
+        emit(' ', ' ', '`');
+        state = lang === 'go'
+          ? { kind: 'raw-backtick' }
+          : { kind: 'string', quote: '`', multiline: true, escaped: false };
+        i += 1;
+        continue;
+      }
+      if (lang === 'c-style') {
+        if (ch === '{') {
+          braceDepth += 1;
+        } else if (ch === '}') {
+          if (
+            templateBraceStack.length > 0 &&
+            braceDepth === templateBraceStack[templateBraceStack.length - 1] + 1
+          ) {
+            braceDepth -= 1;
+            templateBraceStack.pop();
+            emit('}', ' ', '}');
+            state = { kind: 'string', quote: '`', multiline: true, escaped: false };
+            i += 1;
+            continue;
+          }
+          braceDepth = Math.max(0, braceDepth - 1);
+        }
+      }
+      emit(ch, ' ', ch);
+      i += 1;
+    }
+  }
+
+  if (rawBuf.length > 0) {
+    out.push({ codeText: codeBuf, commentText: commentBuf, rawText: rawBuf });
+  }
+  return out;
+}
+
 class ConfigError extends Error {
   constructor(message: string) {
     super(message);
@@ -359,7 +678,8 @@ export function getAntiCheatRules(
         id: def.id,
         regex: new RegExp(def.pattern),
         description: def.description,
-        profile
+        profile,
+        target: Object.hasOwn(BUILTIN_RULE_TARGETS, def.id) ? BUILTIN_RULE_TARGETS[def.id] : 'any'
       });
     }
   }
@@ -368,6 +688,7 @@ export function getAntiCheatRules(
     if (!extra || !extra.id || !extra.pattern) {
       throw new ConfigError('Each extra anti-cheat rule requires "id" and "pattern".');
     }
+    const target = parseRuleTarget(extra.target);
     if (seenIds.has(extra.id)) continue;
     seenIds.add(extra.id);
     try {
@@ -376,7 +697,8 @@ export function getAntiCheatRules(
         id: extra.id,
         regex,
         description: extra.description || `Custom rule ${extra.id}`,
-        profile: 'custom'
+        profile: 'custom',
+        target
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -530,6 +852,41 @@ export function scanLinesForAntiCheat(
           ruleId: rule.id,
           description: rule.description,
           snippet: item.text.trim().slice(0, 160)
+        });
+      }
+    }
+  }
+  return findings;
+}
+
+export function scanProjectedLinesForAntiCheat(
+  filePath: string,
+  lineNumbers: number[],
+  projections: LineProjection[],
+  rules: CompiledRule[]
+): AntiCheatFinding[] {
+  const findings: AntiCheatFinding[] = [];
+  for (const lineNum of lineNumbers) {
+    if (lineNum < 1) continue;
+    const proj = projections[lineNum - 1];
+    if (!proj) continue;
+    for (const rule of rules) {
+      if (rule.regex.global) {
+        rule.regex.lastIndex = 0;
+      }
+      const targetText =
+        rule.target === 'code'
+          ? proj.codeText
+          : rule.target === 'comment'
+            ? proj.commentText
+            : proj.rawText;
+      if (rule.regex.test(targetText)) {
+        findings.push({
+          file: filePath,
+          line: lineNum,
+          ruleId: rule.id,
+          description: rule.description,
+          snippet: proj.rawText.trim().slice(0, 160)
         });
       }
     }
@@ -879,9 +1236,11 @@ function checkAntiCheat(
   cwd: string,
   manifest: LawsManifest,
   ownership: { entries: GitStatusEntry[]; diffPaths: Set<string>; symlinkViolations: string[] },
-  baseline: BaselineState
+  baseline: BaselineState,
+  scanMode: ScanMode = 'line'
 ): {
   status: 'CLEAN' | 'VIOLATION';
+  scanMode: ScanMode;
   diffLines: number;
   maxDiffLines: number | null;
   findings: AntiCheatFinding[];
@@ -890,6 +1249,7 @@ function checkAntiCheat(
   if (!baseline.historyValid) {
     return {
       status: 'CLEAN',
+      scanMode,
       diffLines: 0,
       maxDiffLines: maxDiff,
       findings: []
@@ -941,8 +1301,14 @@ function checkAntiCheat(
       }
       totalDiffLines += rawLines.length;
       if (!skipScan) {
-        const numbered = rawLines.map((text, idx) => ({ line: idx + 1, text }));
-        findings.push(...scanLinesForAntiCheat(relPath, numbered, rules));
+        if (scanMode === 'code-aware') {
+          const projections = projectFileLines(content, detectLangSyntax(relPath));
+          const lineNums = projections.map((_, idx) => idx + 1);
+          findings.push(...scanProjectedLinesForAntiCheat(relPath, lineNums, projections, rules));
+        } else {
+          const numbered = rawLines.map((text, idx) => ({ line: idx + 1, text }));
+          findings.push(...scanLinesForAntiCheat(relPath, numbered, rules));
+        }
       }
       continue;
     }
@@ -954,7 +1320,14 @@ function checkAntiCheat(
     const parsed = extractAddedLinesFromUnifiedDiff(diffRes.stdout);
     totalDiffLines += parsed.diffLines;
     if (!skipScan && parsed.addedLines.length > 0) {
-      findings.push(...scanLinesForAntiCheat(relPath, parsed.addedLines, rules));
+      if (scanMode === 'code-aware' && pathInfo.kind === 'file') {
+        const content = fs.readFileSync(pathInfo.absPath, 'utf8');
+        const projections = projectFileLines(content, detectLangSyntax(relPath));
+        const addedNums = parsed.addedLines.map((n) => n.line);
+        findings.push(...scanProjectedLinesForAntiCheat(relPath, addedNums, projections, rules));
+      } else {
+        findings.push(...scanLinesForAntiCheat(relPath, parsed.addedLines, rules));
+      }
     }
   }
 
@@ -962,6 +1335,7 @@ function checkAntiCheat(
 
   return {
     status: findings.length === 0 && !overBudget ? 'CLEAN' : 'VIOLATION',
+    scanMode,
     diffLines: totalDiffLines,
     maxDiffLines: maxDiff,
     findings
@@ -1001,12 +1375,25 @@ function validateLawsManifest(raw: unknown): LawsManifest {
       `Disjoint ownership violation: files appear in both lawFiles and ownedFiles: ${overlaps.join(', ')}`
     );
   }
+  if (obj.scanMode !== undefined && obj.scanMode !== null) {
+    parseScanMode(obj.scanMode);
+  }
   if (Object.prototype.hasOwnProperty.call(obj, 'baseCommit')) {
     if (obj.baseCommit !== null) {
       if (typeof obj.baseCommit !== 'string' || !/^[a-fA-F0-9]{7,64}$/.test(obj.baseCommit)) {
         throw new ConfigError('Laws manifest "baseCommit" must be a hex commit SHA or null.');
       }
       obj.baseCommit = obj.baseCommit.toLowerCase();
+    }
+  }
+  if (Array.isArray(obj.extraAntiCheatRules)) {
+    for (const extra of obj.extraAntiCheatRules) {
+      if (extra && typeof extra === 'object') {
+        const ruleObj = extra as Record<string, unknown>;
+        if (ruleObj.target !== undefined && ruleObj.target !== null) {
+          parseRuleTarget(ruleObj.target);
+        }
+      }
     }
   }
   return obj as unknown as LawsManifest;
@@ -1169,6 +1556,11 @@ function cmdInitLaws(args: string[]): number {
     throw new ConfigError(`maxDiffLines must be a non-negative integer, got: ${String(maxDiffLines)}`);
   }
 
+  const scanModeRaw = getOne(flags, 'scan-mode');
+  const scanMode = scanModeRaw !== undefined
+    ? parseScanMode(scanModeRaw)
+    : (spec.scanMode !== undefined && spec.scanMode !== null ? parseScanMode(spec.scanMode) : 'line');
+
   const baseCommit = isGitRepo(cwd) ? getGitHead(cwd) : null;
 
   const manifest: LawsManifest = {
@@ -1178,6 +1570,7 @@ function cmdInitLaws(args: string[]): number {
     createdAt: new Date().toISOString(),
     baseCommit,
     profiles,
+    scanMode,
     lawFiles: frozenLawFiles,
     ownedFiles: normOwnedPaths,
     allowlistPaths: normAllowlist,
@@ -1283,7 +1676,11 @@ function cmdVerify(args: string[]): number {
     baseline,
     gitSymlinkPaths
   );
-  const antiCheat = checkAntiCheat(cwd, manifest, ownership, baseline);
+  const scanModeFlag = getOne(flags, 'scan-mode');
+  const scanMode = scanModeFlag !== undefined
+    ? parseScanMode(scanModeFlag)
+    : (manifest.scanMode ? parseScanMode(manifest.scanMode) : 'line');
+  const antiCheat = checkAntiCheat(cwd, manifest, ownership, baseline, scanMode);
 
   const staticPassed =
     lawsIntegrity.status === 'INTACT' &&
@@ -1569,8 +1966,8 @@ function printUsage(): void {
       'proofstack deterministic gate engine — TypeScript (Protocol v1)',
       '',
       'Usage:',
-      '  gate.ts init-laws --from-spec <spec.json> [--out <laws.json>] [--cwd <dir>] [--json]',
-      '  gate.ts verify --laws <laws.json> [--expected-laws-sha256 <sha256>] [--out <proof.json>] [--cwd <dir>] [--run-commands-always] [--json]',
+      '  gate.ts init-laws --from-spec <spec.json> [--scan-mode line|code-aware] [--out <laws.json>] [--cwd <dir>] [--json]',
+      '  gate.ts verify --laws <laws.json> [--expected-laws-sha256 <sha256>] [--scan-mode line|code-aware] [--out <proof.json>] [--cwd <dir>] [--run-commands-always] [--json]',
       '  gate.ts check-receipt --laws <laws.json> --proof <proof.json> [--expected-laws-sha256 <sha256>] [--cwd <dir>] [--json]',
       '  gate.ts profiles [--json]',
       ''
