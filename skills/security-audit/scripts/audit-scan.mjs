@@ -2,10 +2,39 @@
 // @ts-check
 
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
+
+import {
+  ConfigError,
+  buildEvidenceBundle,
+  buildParityMatrix,
+  extractDictLookups,
+  extractFsOps,
+  extractValidatedFields,
+  extractWorkspaceFacts,
+  isLikelyFixturePath,
+  maskSensitiveExcerpt,
+  normalizeSafeRelPath,
+  redactHomePath,
+  validateVerdicts
+} from './facts.mjs';
+
+export {
+  ConfigError,
+  buildEvidenceBundle,
+  buildParityMatrix,
+  extractDictLookups,
+  extractFsOps,
+  extractValidatedFields,
+  extractWorkspaceFacts,
+  isLikelyFixturePath,
+  maskSensitiveExcerpt,
+  normalizeSafeRelPath,
+  redactHomePath,
+  validateVerdicts
+};
 
 /**
  * @typedef {'secrets-privacy' | 'ci-workflows' | 'code-sinks'} ScanCategory
@@ -63,94 +92,6 @@ const LINUX_USER_PATH_RE =
 
 const UNTRUSTED_GH_EXPR_RE =
   /\$\{\{\s*github\.(?:head_ref|event\.(?:issue\.(?:title|body)|pull_request\.(?:title|body)|comment\.body|review\.body|discussion\.(?:title|body)|head_commit\.message|commits\[[^\]]*\]\.message))\s*\}\}/;
-
-export class ConfigError extends Error {
-  /** @param {string} message */
-  constructor(message) {
-    super(message);
-    this.name = 'ConfigError';
-  }
-}
-
-/**
- * Redact OS user home paths (`C:\Users\<user>`, `/Users/<user>`, `/home/<user>`) into `<HOME>`.
- * @param {string} inputPath
- * @param {string} [homeDir]
- * @returns {string}
- */
-export function redactHomePath(inputPath, homeDir = os.homedir()) {
-  if (!inputPath) return inputPath;
-  let norm = String(inputPath).replace(/\\/g, '/');
-  const normHome = homeDir ? String(homeDir).replace(/\\/g, '/').replace(/\/+$/, '') : '';
-  if (normHome.length > 1) {
-    if (norm.toLowerCase() === normHome.toLowerCase()) {
-      norm = '<HOME>';
-    } else if (norm.toLowerCase().startsWith(normHome.toLowerCase() + '/')) {
-      norm = '<HOME>' + norm.slice(normHome.length);
-    }
-  }
-  norm = norm.replace(/^[a-zA-Z]:\/[Uu]sers\/[^/\s"']+(?=\/|$)/, '<HOME>');
-  norm = norm.replace(/^\/Users\/[^/\s"']+(?=\/|$)/, '<HOME>');
-  norm = norm.replace(/^\/home\/[^/\s"']+(?=\/|$)/, '<HOME>');
-  return norm;
-}
-
-/**
- * Mask secret values, private key headers, and personal usernames inside a line excerpt.
- * @param {string} line
- * @returns {string}
- */
-export function maskSensitiveExcerpt(line) {
-  let masked = line.trim();
-  masked = masked.replace(/\b(gh[pousr]_)([A-Za-z0-9_]{30,})\b/g, '$1<REDACTED_SECRET>');
-  masked = masked.replace(/\b((?:AKIA|ASIA)(?!IOSFODNN7EXAMPLE\b))([0-9A-Z]{16})\b/g, '$1<REDACTED_SECRET>');
-  masked = masked.replace(/\b(xox[baprs]-)([0-9A-Za-z-]{20,})\b/g, '$1<REDACTED_SECRET>');
-  masked = masked.replace(
-    /\b(sk-(?:proj-|live-)?|(?:sk|rk)_live_)([A-Za-z0-9_-]{20,})\b/g,
-    '$1<REDACTED_SECRET>'
-  );
-  masked = masked.replace(
-    /-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----/g,
-    '-----BEGIN <REDACTED_PRIVATE_KEY>-----'
-  );
-  masked = masked.replace(
-    /([A-Za-z]:(?:\\{1,2}|\/)[Uu]sers(?:\\{1,2}|\/))(?!Public\b|Default\b|All Users\b|<)[A-Za-z0-9][A-Za-z0-9._-]*/g,
-    '$1<REDACTED_USER>'
-  );
-  masked = masked.replace(
-    /((?<![A-Za-z0-9_:])\/Users\/)(?!Shared\b|<)[A-Za-z0-9][A-Za-z0-9._-]*(?=\/|['"\s),]|$)/g,
-    '$1<REDACTED_USER>'
-  );
-  masked = masked.replace(
-    /((?<![A-Za-z0-9_:])\/home\/)(?!runner\b|ubuntu\b|node\b|nonroot\b|debian\b|<)[A-Za-z0-9][A-Za-z0-9._-]*(?=\/|['"\s),]|$)/g,
-    '$1<REDACTED_USER>'
-  );
-  if (masked.length > 160) {
-    masked = masked.slice(0, 157) + '...';
-  }
-  return masked;
-}
-
-/**
- * Normalize and validate a safe workspace-relative POSIX path without traversal.
- * @param {string} rawPath
- * @param {string} label
- * @returns {string}
- */
-export function normalizeSafeRelPath(rawPath, label) {
-  if (typeof rawPath !== 'string' || !rawPath.trim()) {
-    throw new ConfigError(`${label} cannot be empty.`);
-  }
-  const clean = rawPath.trim().replace(/\\/g, '/').replace(/^\.\//, '');
-  if (clean.startsWith('/') || /^[a-zA-Z]:/.test(clean)) {
-    throw new ConfigError(`${label} must be a relative path inside the workspace: "${rawPath}"`);
-  }
-  const parts = clean.split('/');
-  if (parts.some((p) => !p || p === '.' || p === '..')) {
-    throw new ConfigError(`${label} must not contain empty, ".", or ".." segments: "${rawPath}"`);
-  }
-  return clean;
-}
 
 /**
  * Scan a single file's text and return deterministic `file:line` candidate pointers for adversarial triage.
@@ -549,20 +490,6 @@ function walkNonIgnoredFiles(rootDir, currentDir, out) {
 const SEVERITY_ORDER = Object.freeze({ Critical: 0, High: 1, Medium: 2, Low: 3 });
 
 /**
- * Whether a repository-relative path looks like test or fixture material (test dirs, `*.test.*`, `*.spec.*`).
- * Pointers there still need disproof, but usually a quick one: they are often synthetic inputs.
- * @param {string} relPath
- * @returns {boolean}
- */
-export function isLikelyFixturePath(relPath) {
-  const p = relPath.replace(/\\/g, '/');
-  return (
-    /(^|\/)(tests?|__tests__|fixtures?|__fixtures__|testdata|spec)\//i.test(p) ||
-    /\.(test|spec)\.[^/]+$/i.test(p)
-  );
-}
-
-/**
  * @param {string} relFile
  * @param {string[] | undefined} prefixes normalized relative path prefixes (directory or file)
  */
@@ -952,14 +879,110 @@ function renderHumanSummary(summary) {
   return lines.join('\n') + '\n';
 }
 
+/**
+ * @param {ReturnType<typeof extractWorkspaceFacts>} facts
+ * @returns {string}
+ */
+function renderHumanFacts(facts) {
+  const lines = [
+    `[security-audit-facts] mode=${facts.mode} filesAnalyzed=${facts.filesAnalyzed} fixturesSkipped=${facts.fixturesSkipped} estimatedTokens~=${facts.estimatedTokens} cache=(enabled=${facts.cache.enabled}, hits=${facts.cache.hits}, misses=${facts.cache.misses})`
+  ];
+  const uncheckedFs = facts.fsOps.filter((f) => f.hasUncheckedStatOrRead);
+  lines.push(`- Filesystem ops: ${facts.fsOps.length} file(s) (${uncheckedFs.length} without lstat/symlink_metadata)`);
+  for (const f of uncheckedFs.slice(0, 10)) {
+    lines.push(`    * ${f.file}: ops=[${f.ops.join(', ')}]`);
+  }
+  lines.push(`- Parity groups: ${facts.parityMatrix.length}`);
+  for (const g of facts.parityMatrix) {
+    lines.push(`    * [${g.files.join(', ')}] shared=${g.sharedFieldsCount} divergences=${g.divergences.length}`);
+    for (const d of g.divergences.slice(0, 10)) {
+      lines.push(`        - ${d.field}: missing in [${d.missingIn.join(', ')}]`);
+    }
+  }
+  lines.push(`- Unguarded dictionary lookups: ${facts.dictLookups.length} file(s)`);
+  for (const d of facts.dictLookups.slice(0, 10)) {
+    lines.push(`    * ${d.file}: ${d.unguarded.map((u) => `${u.expr}@L${u.line}`).join(', ')}`);
+  }
+  return lines.join('\n') + '\n';
+}
+
+/**
+ * @param {ReturnType<typeof buildEvidenceBundle>} bundle
+ * @returns {string}
+ */
+function renderHumanBundle(bundle) {
+  const lines = [`[security-audit-bundle] hypotheses=${bundle.hypotheses.length}`];
+  for (const h of bundle.hypotheses) {
+    lines.push(`- ${h.id} (sha256=${h.bundleSha256.slice(0, 12)}...)${h.claim ? `: ${h.claim}` : ''}`);
+    for (const s of h.snippets) {
+      lines.push(`  [${s.file}:${s.startLine}-${s.endLine}]`);
+      for (const l of s.lines) {
+        lines.push(`    ${l.line}: ${l.text}`);
+      }
+    }
+  }
+  return lines.join('\n') + '\n';
+}
+
+/**
+ * @param {ReturnType<typeof validateVerdicts>} report
+ * @returns {string}
+ */
+function renderHumanVerdicts(report) {
+  const s = report.summary;
+  const lines = [
+    `[security-audit-verdicts] valid=${report.valid} total=${s.total} confirmed=${s.confirmed} external=${s.externalAssumptions} refuted=${s.refuted}`
+  ];
+  for (const err of report.errors) {
+    lines.push(`  - ERROR: ${err}`);
+  }
+  return lines.join('\n') + '\n';
+}
+
+/**
+ * @param {string[] | undefined} rawList
+ * @returns {string[]}
+ */
+function normalizePathPrefixes(rawList) {
+  return (rawList || [])
+    .flatMap((v) => v.split(','))
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => {
+      const cleanDot = s.replace(/\\/g, '/').replace(/\/+$/, '');
+      if (cleanDot === '.' || cleanDot === './') return '.';
+      return normalizeSafeRelPath(cleanDot, '--path');
+    });
+}
+
+/**
+ * @param {string} absPath
+ * @returns {any}
+ */
+function readJsonArgFile(absPath) {
+  if (!fs.existsSync(absPath)) {
+    throw new ConfigError(`JSON file not found: ${redactHomePath(absPath)}`);
+  }
+  try {
+    return JSON.parse(fs.readFileSync(absPath, 'utf8'));
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new ConfigError(`Invalid JSON in ${redactHomePath(absPath)}: ${msg}`);
+  }
+}
+
 function printUsage() {
   process.stdout.write(
     [
-      'Bibman Orchestrator — Zero-Dependency Security Audit Pre-Scanner & Proofstack Bridge',
+      'Bibman Orchestrator — Zero-Dependency Security Audit Pre-Scanner, Facts Pipeline & Proofstack Bridge',
       '',
       'Usage:',
       '  audit-scan.mjs scan [--workspace <dir>] [--diff <git-ref>] [--categories secrets-privacy,ci-workflows,code-sinks] [--json]',
       '                      [--path <dir-or-file>...] [--summary [--summary-depth <N>]] [--exclude-fixtures] [--compact] [--max-pointers <N>]',
+      '  audit-scan.mjs facts [--workspace <dir>] [--diff <git-ref>] [--path <dir-or-file>...] [--parity-group <a,b,c>...]',
+      '                       [--include-fixtures] [--cache-dir <dir>] [--json]',
+      '  audit-scan.mjs bundle (--request <file.json> | --range <file:start[-end]>...) [--id <HYP-ID>] [--claim <text>] [--workspace <dir>] [--context <N>] [--json]',
+      '  audit-scan.mjs validate-verdicts --verdicts <file.json> [--workspace <dir>] [--json]',
       '  audit-scan.mjs blueprint --id <SEC-ID> --title <text> --law-file <path>... --owned-file <path>... --invariant <text>',
       '                           [--profile <name>...] [--verify-cmd <name=cmd>...] [--max-diff-lines <N>] [--json]',
       ''
@@ -1011,15 +1034,7 @@ export function main(argv) {
       if (flags.compact === 'true' && flags.summary === 'true') {
         throw new ConfigError('--compact cannot be combined with --summary.');
       }
-      const pathPrefixes = (lists.path || [])
-        .flatMap((v) => v.split(','))
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .map((s) => {
-          const cleanDot = s.replace(/\\/g, '/').replace(/\/+$/, '');
-          if (cleanDot === '.' || cleanDot === './') return '.';
-          return normalizeSafeRelPath(cleanDot, '--path');
-        });
+      const pathPrefixes = normalizePathPrefixes(lists.path);
 
       /** @type {Set<string> | undefined} */
       let categories;
@@ -1102,7 +1117,121 @@ export function main(argv) {
       return 0;
     }
 
-    throw new ConfigError(`Unknown subcommand "${subcommand}". Expected: scan, blueprint.`);
+    if (subcommand === 'facts') {
+      const { flags, lists } = parseArgs(
+        rest,
+        new Set(['json', 'include-fixtures']),
+        new Set(['path', 'parity-group'])
+      );
+      for (const k of Object.keys(flags)) {
+        if (!['workspace', 'diff', 'json', 'include-fixtures', 'cache-dir'].includes(k)) {
+          throw new ConfigError(`Unknown flag --${k} for facts.`);
+        }
+      }
+      const pathPrefixes = normalizePathPrefixes(lists.path);
+      const parityGroups = (lists['parity-group'] || []).map((rawGrp) => {
+        const files = rawGrp
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map((s) => normalizeSafeRelPath(s, '--parity-group'));
+        if (files.length < 2) {
+          throw new ConfigError('--parity-group requires at least two comma-separated workspace file paths.');
+        }
+        return files;
+      });
+      const workspaceDir = flags.workspace ? path.resolve(flags.workspace) : process.cwd();
+      const cacheDir = flags['cache-dir'] ? path.resolve(flags['cache-dir']) : undefined;
+      const facts = extractWorkspaceFacts(workspaceDir, {
+        diffRef: flags.diff,
+        pathPrefixes,
+        includeFixtures: flags['include-fixtures'] === 'true',
+        parityGroups,
+        cacheDir
+      });
+      process.stdout.write(
+        flags.json === 'true' ? JSON.stringify(facts, null, 2) + '\n' : renderHumanFacts(facts)
+      );
+      return 0;
+    }
+
+    if (subcommand === 'bundle') {
+      const { flags, lists } = parseArgs(rest, new Set(['json']), new Set(['range']));
+      for (const k of Object.keys(flags)) {
+        if (!['workspace', 'request', 'id', 'claim', 'context', 'json'].includes(k)) {
+          throw new ConfigError(`Unknown flag --${k} for bundle.`);
+        }
+      }
+      const workspaceDir = flags.workspace ? path.resolve(flags.workspace) : process.cwd();
+      let contextLines = 0;
+      if (flags.context !== undefined) {
+        contextLines = Number(flags.context);
+        if (!Number.isInteger(contextLines) || contextLines < 0) {
+          throw new ConfigError('--context must be a non-negative integer.');
+        }
+      }
+
+      /** @type {any} */
+      let request;
+      if (flags.request) {
+        if ((lists.range || []).length > 0) {
+          throw new ConfigError('Pass either --request or --range, not both.');
+        }
+        request = readJsonArgFile(path.resolve(flags.request));
+      } else {
+        const rawRanges = lists.range || [];
+        if (rawRanges.length === 0) {
+          throw new ConfigError('bundle requires --request <file.json> or one or more --range <file:start[-end]>.');
+        }
+        const parsedRanges = rawRanges.map((rawSpec) => {
+          const m = /^(.+?):(\d+)(?:-(\d+))?$/.exec(rawSpec.trim());
+          if (!m) {
+            throw new ConfigError(`Invalid --range "${rawSpec}". Expected format <file:start[-end]>.`);
+          }
+          const startLine = Number(m[2]);
+          const endLine = m[3] ? Number(m[3]) : startLine;
+          return { file: m[1], startLine, endLine };
+        });
+        request = {
+          hypotheses: [
+            {
+              id: flags.id || 'HYP-01',
+              claim: flags.claim || '',
+              ranges: parsedRanges
+            }
+          ]
+        };
+      }
+
+      const bundle = buildEvidenceBundle(workspaceDir, request, { contextLines });
+      process.stdout.write(
+        flags.json === 'true' ? JSON.stringify(bundle, null, 2) + '\n' : renderHumanBundle(bundle)
+      );
+      return 0;
+    }
+
+    if (subcommand === 'validate-verdicts') {
+      const { flags } = parseArgs(rest, new Set(['json']));
+      for (const k of Object.keys(flags)) {
+        if (!['workspace', 'verdicts', 'json'].includes(k)) {
+          throw new ConfigError(`Unknown flag --${k} for validate-verdicts.`);
+        }
+      }
+      if (!flags.verdicts) {
+        throw new ConfigError('validate-verdicts requires --verdicts <file.json>.');
+      }
+      const workspaceDir = flags.workspace ? path.resolve(flags.workspace) : process.cwd();
+      const verdictsData = readJsonArgFile(path.resolve(flags.verdicts));
+      const report = validateVerdicts(workspaceDir, verdictsData);
+      process.stdout.write(
+        flags.json === 'true' ? JSON.stringify(report, null, 2) + '\n' : renderHumanVerdicts(report)
+      );
+      return report.valid ? 0 : 1;
+    }
+
+    throw new ConfigError(
+      `Unknown subcommand "${subcommand}". Expected: scan, facts, bundle, validate-verdicts, blueprint.`
+    );
   } catch (err) {
     if (err instanceof ConfigError) {
       process.stderr.write(`[security-audit-scan] CONFIG_ERROR: ${err.message}\n`);
