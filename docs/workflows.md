@@ -1,6 +1,6 @@
 # Workflows & Subagent Roles
 
-Bibman Orchestrator provides two composable workflows: **`/orchestrator`** for wave-based parallel execution and **`/proofstack`** for formal-first immutable contracts and zero-token verification gates.
+Bibman Orchestrator provides composable workflows: **`/orchestrator`** for wave-based parallel execution, **`/proofstack`** for formal-first immutable contracts and zero-token verification gates, and **`/telemetry`** for zero-dependency model visibility and token consumption telemetry.
 
 ---
 
@@ -63,7 +63,17 @@ On large tasks spanning multiple modules, `/orchestrator` activates **Law-Guided
 
 ---
 
-## 4. Subagent Role Roster
+## 4. `/telemetry` — Model Visibility & Token Consumption
+
+Separates **declared preset/agent configuration** from **observed transcript execution** (`MATCH`, `INHERITED_RESOLVED`, `OVERRIDE_OR_DRIFT`, `UNVERIFIED_BY_HARNESS`) and distinguishes **progressive offline prompt overhead** (`L0`–`L4` + excluded zero-token scripts) from **actual session token counters** (`Antigravity`, `Claude Code`, `Codex`, `Gemini CLI`), redacting workstation home paths (`<HOME>/...`) automatically.
+
+- Entry point: [skills/telemetry/SKILL.md](../skills/telemetry/SKILL.md)
+- Zero-dependency CLI: [skills/telemetry/scripts/telemetry.mjs](../skills/telemetry/scripts/telemetry.mjs)
+- Schema & progressive-layer reference: [transcript-schemas.md](../skills/telemetry/references/transcript-schemas.md)
+
+---
+
+## 5. Subagent Role Roster
 
 | Role | Skill | Tier | Scope & Responsibility | Definition |
 | :--- | :--- | :--- | :--- | :--- |

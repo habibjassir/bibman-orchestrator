@@ -123,5 +123,7 @@ You are the independent Formal Auditor for Proofstack task `<taskId>`. Operate s
 - **Owned Files Changed:** `<list>`
 - **Frozen Law Files:** `<list>`
 - **Commands Verified:** `<cmd1 (exit 0), cmd2 (exit 0)>`
+- **Model Execution (`node skills/telemetry/scripts/telemetry.mjs models`):** `High-Tier: <declared -> observed | UNVERIFIED_BY_HARNESS>` | `Worker-Lite: <declared -> observed | UNVERIFIED_BY_HARNESS>` | `Formal Auditor: <declared -> observed | UNVERIFIED_BY_HARNESS>`
+- **Token Telemetry (`node skills/telemetry/scripts/telemetry.mjs tokens`):** `<observed session breakdown when transcript is available, or offline progressive overhead>`
 - **Audit Notes / Residual Risks:** `<concise notes or "None">`
 ```

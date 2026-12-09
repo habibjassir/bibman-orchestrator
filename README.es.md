@@ -41,6 +41,7 @@ Bibman Orchestrator es un paquete portable de skills y verificación (`skills/`,
 | :--- | :--- | :--- | :--- |
 | **`/orchestrator`** | Orquestación en oleadas paralelas | Exploración paralela → plan + puerta de aprobación → oleadas disjuntas → verificación y revisión | `explorer`, `implementer`, `reviewer`, `verifier` |
 | **`/proofstack`** | `LAWS` inmutables y gates con cero tokens | Congelado SHA-256 de leyes → edición acotada (`máx. 3` intentos) → auditoría con `check-receipt` | `lawgiver`, `worker-lite`, `formal-auditor` |
+| **`/telemetry`** | Visibilidad de modelos y telemetría de tokens | Modelos declarados vs. observados en transcripts + overhead offline progresivo (`L0`–`L4`) vs. tokens reales | CLI cero-tokens (`telemetry.mjs`) |
 
 Ambos skills se combinan mediante **Law-Guided Waves** (`lawgiver` congela los contratos de cada oleada mientras `worker-lite` itera localmente contra el gate determinista). Consulta [docs/workflows.md](docs/workflows.md) para diagramas, playbooks y definición de roles.
 
@@ -67,6 +68,10 @@ npx skills add habibjassir/bibman-orchestrator
 
 ```text
 /orchestrator Implement multi-tenant rate limiting using Proofstack Law-Guided Waves
+```
+
+```text
+/telemetry report
 ```
 
 ---

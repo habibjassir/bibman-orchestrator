@@ -12,6 +12,7 @@ The repository separates **task coordination** from **correctness enforcement**:
 | :--- | :--- | :--- |
 | **Wave Coordination** | `/orchestrator` | Parallel read-only exploration, dependency-ordered wave scheduling, disjoint `Owned Files`, optional Git worktree isolation, and integration verification. |
 | **Formal Guardrails & Delegation** | `/proofstack` | Immutable `LAWS` authoring (`High-Tier`), Low-Inference Work Packets, bounded `Low-Tier` execution (max 3 cycles), zero-token deterministic gate checks, and read-only receipt auditing. |
+| **Model & Token Observability** | `/telemetry` (`telemetry.mjs`) | Reconciles declared preset/role models against observed local transcript models (`Antigravity`, `Claude Code`, `Codex`, `Gemini CLI`) and separates real transcript tokens from progressive-disclosure offline overhead (`L0`–`L4`). |
 | **Deterministic Gate Engine** | Protocol v1 (`gate.mjs` / alternatives) | Mechanical enforcement of law integrity, file ownership, anti-cheat rules, command execution, and cryptographic workspace receipts. |
 
 Both skills work independently or compose together via **Law-Guided Waves**, where `/orchestrator` schedules parallel waves and `/proofstack` locks per-unit `LAWS` and gates every worker output.
@@ -89,6 +90,6 @@ Protocol v1 ([protocol-v1.md](../skills/proofstack/references/protocol-v1.md)) d
 Automation under `.github/workflows/` minimizes runner consumption while keeping all three engines verified:
 
 - **`ci.yml`:** Triggers on `pull_request` targeting `develop` or `main` and on `push` to `main` (it does not re-run on merges into `develop`).
-  - `conformance-node-ts` runs on `ubuntu-latest` (1x minute cost) executing Node.js 18+ conformance, TypeScript parity tests, TypeScript conformance, multi-provider installer tests (`adapters/install.test.mjs`), and Homebrew formula renderer tests (`packaging/homebrew/render-formula.test.mjs`).
+  - `conformance-node-ts` runs on `ubuntu-latest` (1x minute cost) executing Node.js 18+ conformance, TypeScript parity tests, TypeScript conformance, multi-provider installer tests (`adapters/install.test.mjs`), model & token telemetry tests (`tests/telemetry.test.mjs`), and Homebrew formula renderer tests (`packaging/homebrew/render-formula.test.mjs`).
   - `conformance-rust` runs on `ubuntu-latest` only when files under `engines/rust/`, `engines/conformance/`, or `.github/workflows/ci.yml` change (or on `push` to `main`).
 - **`rust-release.yml`:** Triggers only on manual `workflow_dispatch` or `v*` tag pushes. It builds and verifies release binaries across `ubuntu-latest`, `windows-latest`, and `macos-arm64`, packages `bibman-orchestrator-antigravity-plugin.zip`, generates per-artifact `.sha256` checksums plus consolidated `SHA256SUMS.txt`, issues free Sigstore/SLSA build provenance attestations (`actions/attest-build-provenance@v2`), and publishes tag releases without compiling release binaries locally.
