@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- **Flat Antigravity plugin `.zip` root:** Packaged `bibman-orchestrator-antigravity-plugin.zip` in `.github/workflows/rust-release.yml` with `plugin.json` at the archive root so Windows/macOS archive extractors create a single-level plugin folder under `~/.gemini/config/plugins/`.
+
 ### Changed
 - **Verification & zip extraction docs:** Simplified [docs/signing-and-verification.md](docs/signing-and-verification.md) for end-release verification (`SHA256SUMS.txt`, `gh attestation verify`, source builds) and updated `bibman-orchestrator-antigravity-plugin.zip` extraction target to `~/.gemini/config/plugins/` across READMEs, `docs/installation.md`, and `.github/workflows/rust-release.yml`.
 
