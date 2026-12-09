@@ -186,13 +186,16 @@ describe('Multi-Provider Installer — Unit Tests', () => {
 });
 
 describe('Multi-Provider Installer — CLI Integration Tests', () => {
-  it('list-presets --json returns all 8 built-in presets', () => {
+  it('list-presets --json returns all 9 built-in presets', () => {
     const res = runInstaller(['list-presets', '--json']);
     assert.equal(res.status, 0, res.stderr);
     const data = JSON.parse(res.stdout);
-    for (const name of ['default', 'antigravity', 'gemini-cli', 'tiered-strict', 'openai', 'local-oss', 'open-weights', 'abstract']) {
+    for (const name of ['default', 'antigravity', 'antigravity-eco', 'gemini-cli', 'tiered-strict', 'openai', 'local-oss', 'open-weights', 'abstract']) {
       assert.ok(data.presets[name], `Missing preset ${name}`);
     }
+    assert.equal(data.presets['antigravity-eco'].highTier, 'pro');
+    assert.equal(data.presets['antigravity-eco'].lowTier, 'flash');
+    assert.equal(data.presets['antigravity-eco'].readOnly, 'flash_lite');
   });
 
   it('install --target claude --preset openai rewrites agent models and updates .gitignore idempotently', () => {
@@ -293,6 +296,9 @@ describe('Multi-Provider Installer — CLI Integration Tests', () => {
     assert.equal(roles.gateEngine.type, 'rust');
     assert.equal(roles.gateEngine.command, 'proofstack-gate');
     assert.equal(roles.roles['worker-lite'].model, 'custom-l');
+    assert.deepEqual(roles.coordinatorBudget, { maxAvgContextTokens: 60000 });
+    assert.deepEqual(roles.roles['security-auditor'].budget, { maxSteps: 10, maxTotalTokens: 250000 });
+    assert.deepEqual(roles.roles['security-scout'].budget, { maxSteps: 12, maxTotalTokens: 200000 });
     assert.equal(roles.roles['verifier'].model, 'custom-r');
   });
 

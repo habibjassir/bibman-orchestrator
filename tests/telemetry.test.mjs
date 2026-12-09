@@ -496,3 +496,118 @@ describe('Telemetry CLI — End-to-End Subcommands & Privacy Defaults', () => {
     }
   });
 });
+
+describe('Telemetry Budgets — OVER_BUDGET per role and coordinator', () => {
+  /** Coordinator figures from a real /security-audit run that burned 20.4M tokens. */
+  const burnRun = {
+    steps: 92,
+    usage: { inputTokens: 990911, cacheReadTokens: 15836093, cacheWriteTokens: 0, outputTokens: 142325, thinkingTokens: 0, totalTokens: 16969329 }
+  };
+  const leanRun = {
+    steps: 18,
+    usage: { inputTokens: 90000, cacheReadTokens: 450000, cacheWriteTokens: 0, outputTokens: 20000, thinkingTokens: 0, totalTokens: 560000 }
+  };
+
+  it('evaluateBudget flags the 92-step full-window coordinator and passes a lean one', () => {
+    const budget = { maxSteps: 25, maxAvgContextTokens: 60000 };
+    const burn = telemetry.evaluateBudget(budget, burnRun);
+    assert.equal(burn.status, 'OVER_BUDGET');
+    assert.equal(burn.avgContextTokens, 182902);
+    assert.deepEqual(
+      burn.breaches.map((b) => b.metric),
+      ['steps', 'avgContextTokens']
+    );
+
+    const lean = telemetry.evaluateBudget(budget, leanRun);
+    assert.equal(lean.status, 'WITHIN_BUDGET');
+    assert.equal(lean.avgContextTokens, 30000);
+    assert.deepEqual(lean.breaches, []);
+
+    assert.equal(telemetry.evaluateBudget(null, burnRun).status, 'NO_BUDGET');
+    assert.equal(telemetry.evaluateBudget(budget, null).status, 'UNVERIFIED_BY_HARNESS');
+  });
+
+  it('normalizeBudget fails closed on unknown keys and non-positive-integer limits', () => {
+    assert.deepEqual(telemetry.normalizeBudget({ maxSteps: 20 }, 'b'), { maxSteps: 20 });
+    assert.equal(telemetry.normalizeBudget(undefined, 'b'), null);
+    assert.throws(() => telemetry.normalizeBudget({ maxStep: 20 }, 'b'), telemetry.ConfigError);
+    assert.throws(() => telemetry.normalizeBudget({ maxSteps: 0 }, 'b'), telemetry.ConfigError);
+    assert.throws(() => telemetry.normalizeBudget({ maxSteps: '20' }, 'b'), telemetry.ConfigError);
+    assert.throws(() => telemetry.normalizeBudget([20], 'b'), telemetry.ConfigError);
+  });
+
+  it('reconcileModels adds budgetStatus beside the unchanged model status, from presets.json budgets', () => {
+    const declared = telemetry.resolveDeclaredModels(REPO_ROOT, { preset: 'antigravity' });
+    assert.deepEqual(declared.coordinatorHighTier.budget, { maxAvgContextTokens: 60000 });
+    assert.deepEqual(declared.roles['security-auditor'].budget, { maxSteps: 10, maxTotalTokens: 250000 });
+    assert.deepEqual(declared.roles['security-scout'].budget, { maxSteps: 12, maxTotalTokens: 200000 });
+    assert.equal(declared.roles['explorer'].budget, null);
+
+    const observed = {
+      transcriptsAnalyzed: [],
+      harnessesDetected: ['antigravity'],
+      coordinator: { observedModels: ['Gemini 4 Carbon (High)'], ...burnRun },
+      subagents: [
+        {
+          agentType: 'security-auditor', roleLabel: 'group 1', requestedModel: null, observedModels: ['Gemini 4 Carbon (High)'],
+          transcriptPath: null, steps: 20,
+          usage: { inputTokens: 100000, cacheReadTokens: 1300000, cacheWriteTokens: 0, outputTokens: 68236, thinkingTokens: 0, totalTokens: 1468236 }
+        },
+        {
+          agentType: 'security-scout', roleLabel: 'slice A', requestedModel: null, observedModels: ['Gemini 3.5 Flash-Lite'],
+          transcriptPath: null, steps: 9,
+          usage: { inputTokens: 10000, cacheReadTokens: 30000, cacheWriteTokens: 0, outputTokens: 6106, thinkingTokens: 0, totalTokens: 46106 }
+        },
+        {
+          agentType: 'constructor', roleLabel: null, requestedModel: null, observedModels: [],
+          transcriptPath: null, steps: 1,
+          usage: { inputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 1, thinkingTokens: 0, totalTokens: 2 }
+        }
+      ],
+      totals: { coordinatorTokens: 0, subagentTokens: 0, grandTotalTokens: 0, cacheHitRatePct: 0, delegatedTokenSharePct: 0 }
+    };
+    const rec = telemetry.reconcileModels(declared, /** @type {any} */ (observed));
+    assert.equal(rec.coordinator.status, 'INHERITED_RESOLVED');
+    assert.equal(rec.coordinator.budgetStatus, 'OVER_BUDGET');
+    assert.equal(rec.coordinator.avgContextTokens, 182902);
+
+    const [auditor, scout, odd] = rec.subagentInvocations;
+    assert.equal(auditor.status, 'INHERITED_RESOLVED');
+    assert.equal(auditor.budgetStatus, 'OVER_BUDGET');
+    assert.deepEqual(auditor.budgetBreaches, [
+      { metric: 'steps', limit: 10, observed: 20 },
+      { metric: 'totalTokens', limit: 250000, observed: 1468236 }
+    ]);
+    assert.equal(scout.status, 'MATCH');
+    assert.equal(scout.budgetStatus, 'WITHIN_BUDGET');
+    assert.equal(odd.declaredModel, null);
+    assert.equal(odd.budgetStatus, 'NO_BUDGET');
+  });
+
+  it('.agents/roles.json budgets override the catalog, and an invalid one is a ConfigError (exit 2 on the CLI)', () => {
+    const ws = makeTempDir();
+    fs.mkdirSync(path.join(ws, '.agents'), { recursive: true });
+    const manifest = {
+      schemaVersion: '1.0',
+      preset: 'antigravity',
+      tiers: { highTier: 'inherit', lowTier: 'flash', readOnly: 'flash_lite' },
+      coordinatorBudget: { maxSteps: 30 },
+      skills: ['security-audit'],
+      roles: {
+        'security-scout': { skill: 'security-audit', tier: 'readOnly', model: 'flash_lite', access: 'read-only', budget: { maxSteps: 5 } },
+        'security-auditor': { skill: 'security-audit', tier: 'highTier', model: 'inherit', access: 'read-only' }
+      }
+    };
+    fs.writeFileSync(path.join(ws, '.agents', 'roles.json'), JSON.stringify(manifest), 'utf8');
+    const declared = telemetry.resolveDeclaredModels(ws);
+    assert.deepEqual(declared.coordinatorHighTier.budget, { maxSteps: 30 });
+    assert.deepEqual(declared.roles['security-scout'].budget, { maxSteps: 5 });
+    assert.equal(declared.roles['security-auditor'].budget.maxTotalTokens, 250000, 'falls back to presets.json');
+
+    manifest.roles['security-scout'].budget = { maxSteps: -1 };
+    fs.writeFileSync(path.join(ws, '.agents', 'roles.json'), JSON.stringify(manifest), 'utf8');
+    assert.throws(() => telemetry.resolveDeclaredModels(ws), telemetry.ConfigError);
+    const res = runTelemetryCli(['models', '--workspace', ws, '--json']);
+    assert.equal(res.status, 2, res.stderr);
+  });
+});

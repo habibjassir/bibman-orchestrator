@@ -22,8 +22,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  *   access: string,
  *   declaredModel: string,
  *   inheritsSessionModel: boolean,
- *   source: string
+ *   source: string,
+ *   budget?: RunBudget | null
  * }} DeclaredRoleModel
+ * @typedef {{ maxSteps?: number, maxTotalTokens?: number, maxAvgContextTokens?: number }} RunBudget
  * @typedef {{
  *   workspace: string,
  *   preset: string | null,
@@ -31,7 +33,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  *   coordinatorHighTier: {
  *     declaredModel: string,
  *     inheritsSessionModel: boolean,
- *     source: string
+ *     source: string,
+ *     budget?: RunBudget | null
  *   },
  *   roles: Record<string, DeclaredRoleModel>
  * }} DeclaredModelsConfig
@@ -392,6 +395,64 @@ export function analyzeOfflineOverhead(workspaceDir, opts = {}) {
  * @param {string} workspaceDir
  * @returns {{ roles: Record<string, { skill: string, tier: TierName, access: string }>, presets: Record<string, { highTier: string, lowTier: string, readOnly: string }> }}
  */
+const BUDGET_KEYS = Object.freeze(['maxSteps', 'maxTotalTokens', 'maxAvgContextTokens']);
+
+/**
+ * Validate an optional run budget (`{ maxSteps?, maxTotalTokens?, maxAvgContextTokens? }`).
+ * Fails closed: an unknown key or a non-positive-integer limit is a ConfigError, never silently ignored.
+ * @param {unknown} raw
+ * @param {string} label
+ * @returns {RunBudget | null}
+ */
+export function normalizeBudget(raw, label) {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new ConfigError(`${label} must be an object with ${BUDGET_KEYS.join(', ')}.`);
+  }
+  /** @type {RunBudget} */
+  const out = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!BUDGET_KEYS.includes(key)) {
+      throw new ConfigError(`${label} has unknown key "${key}". Allowed: ${BUDGET_KEYS.join(', ')}.`);
+    }
+    if (!Number.isInteger(value) || /** @type {number} */ (value) < 1) {
+      throw new ConfigError(`${label}.${key} must be a positive integer.`);
+    }
+    out[/** @type {keyof RunBudget} */ (key)] = /** @type {number} */ (value);
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+/**
+ * Compare one observed run (coordinator or subagent) against its budget.
+ * Average context per step = (input + cache_read + cache_write) / steps: what the run re-sent each step.
+ * @param {RunBudget | null | undefined} budget
+ * @param {{ steps: number, usage: TokenUsage } | null} run
+ * @returns {{ status: 'WITHIN_BUDGET' | 'OVER_BUDGET' | 'NO_BUDGET' | 'UNVERIFIED_BY_HARNESS', avgContextTokens: number | null, breaches: Array<{ metric: string, limit: number, observed: number }> }}
+ */
+export function evaluateBudget(budget, run) {
+  const avgContextTokens =
+    run && run.steps > 0
+      ? Math.round((run.usage.inputTokens + run.usage.cacheReadTokens + run.usage.cacheWriteTokens) / run.steps)
+      : null;
+  if (!budget) return { status: 'NO_BUDGET', avgContextTokens, breaches: [] };
+  if (!run || (run.steps === 0 && run.usage.totalTokens === 0)) {
+    return { status: 'UNVERIFIED_BY_HARNESS', avgContextTokens, breaches: [] };
+  }
+  /** @type {Array<{ metric: string, limit: number, observed: number }>} */
+  const breaches = [];
+  if (budget.maxSteps !== undefined && run.steps > budget.maxSteps) {
+    breaches.push({ metric: 'steps', limit: budget.maxSteps, observed: run.steps });
+  }
+  if (budget.maxTotalTokens !== undefined && run.usage.totalTokens > budget.maxTotalTokens) {
+    breaches.push({ metric: 'totalTokens', limit: budget.maxTotalTokens, observed: run.usage.totalTokens });
+  }
+  if (budget.maxAvgContextTokens !== undefined && avgContextTokens !== null && avgContextTokens > budget.maxAvgContextTokens) {
+    breaches.push({ metric: 'avgContextTokens', limit: budget.maxAvgContextTokens, observed: avgContextTokens });
+  }
+  return { status: breaches.length > 0 ? 'OVER_BUDGET' : 'WITHIN_BUDGET', avgContextTokens, breaches };
+}
+
 function loadCatalogWithFallback(workspaceDir) {
   const candidates = [
     path.join(workspaceDir, 'adapters', 'presets.json'),
@@ -399,20 +460,34 @@ function loadCatalogWithFallback(workspaceDir) {
   ];
   for (const p of candidates) {
     if (fs.existsSync(p)) {
+      /** @type {any} */
+      let parsed;
       try {
-        const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
-        if (parsed && parsed.roles && parsed.presets) {
-          return {
-            roles: { ...DEFAULT_ROLE_SPECS, ...parsed.roles },
-            presets: { ...BUILTIN_PRESETS, ...parsed.presets }
-          };
-        }
+        parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
       } catch {
-        // Fall back cleanly if invalid JSON
+        continue; // Fall back cleanly if invalid JSON
+      }
+      if (parsed && parsed.roles && parsed.presets) {
+        return {
+          roles: { ...DEFAULT_ROLE_SPECS, ...parsed.roles },
+          presets: { ...BUILTIN_PRESETS, ...parsed.presets },
+          coordinatorBudget: normalizeBudget(parsed.coordinatorBudget, 'presets.json coordinatorBudget')
+        };
       }
     }
   }
-  return { roles: { ...DEFAULT_ROLE_SPECS }, presets: { ...BUILTIN_PRESETS } };
+  return { roles: { ...DEFAULT_ROLE_SPECS }, presets: { ...BUILTIN_PRESETS }, coordinatorBudget: null };
+}
+
+/**
+ * Budget declared for a role in the catalog (own-property lookup only, so names like "constructor" resolve to none).
+ * @param {{ roles: Record<string, any> }} catalog
+ * @param {string} roleName
+ * @returns {RunBudget | null}
+ */
+function catalogRoleBudget(catalog, roleName) {
+  if (!Object.hasOwn(catalog.roles, roleName)) return null;
+  return normalizeBudget(catalog.roles[roleName].budget, `presets.json roles.${roleName}.budget`);
 }
 
 /**
@@ -444,7 +519,8 @@ export function resolveDeclaredModels(workspaceDir, opts = {}) {
         access: spec.access,
         declaredModel: model,
         inheritsSessionModel: model === 'inherit',
-        source: `preset:${opts.preset}`
+        source: `preset:${opts.preset}`,
+        budget: catalogRoleBudget(catalog, roleName)
       };
     }
     return {
@@ -454,7 +530,8 @@ export function resolveDeclaredModels(workspaceDir, opts = {}) {
       coordinatorHighTier: {
         declaredModel: tiers.highTier,
         inheritsSessionModel: tiers.highTier === 'inherit',
-        source: `preset:${opts.preset}`
+        source: `preset:${opts.preset}`,
+        budget: catalog.coordinatorBudget
       },
       roles
     };
@@ -475,7 +552,11 @@ export function resolveDeclaredModels(workspaceDir, opts = {}) {
         access: String(r.access || 'read-only'),
         declaredModel,
         inheritsSessionModel: declaredModel === 'inherit',
-        source: '.agents/roles.json'
+        source: '.agents/roles.json',
+        budget:
+          r.budget !== undefined
+            ? normalizeBudget(r.budget, `.agents/roles.json roles.${roleName}.budget`)
+            : catalogRoleBudget(catalog, roleName)
       };
     }
     return {
@@ -485,7 +566,11 @@ export function resolveDeclaredModels(workspaceDir, opts = {}) {
       coordinatorHighTier: {
         declaredModel: String(highModel),
         inheritsSessionModel: String(highModel) === 'inherit',
-        source: '.agents/roles.json'
+        source: '.agents/roles.json',
+        budget:
+          raw.coordinatorBudget !== undefined
+            ? normalizeBudget(raw.coordinatorBudget, '.agents/roles.json coordinatorBudget')
+            : catalog.coordinatorBudget
       },
       roles
     };
@@ -510,7 +595,8 @@ export function resolveDeclaredModels(workspaceDir, opts = {}) {
         access: spec.access,
         declaredModel,
         inheritsSessionModel: declaredModel === 'inherit',
-        source: `${relDir}/${entry.name}`
+        source: `${relDir}/${entry.name}`,
+        budget: catalogRoleBudget(catalog, roleName)
       };
     }
     if (Object.keys(roles).length > 0) break;
@@ -532,7 +618,8 @@ export function resolveDeclaredModels(workspaceDir, opts = {}) {
     coordinatorHighTier: {
       declaredModel: coordModel,
       inheritsSessionModel: coordModel === 'inherit',
-      source: agentSourceDir
+      source: agentSourceDir,
+      budget: catalog.coordinatorBudget
     },
     roles
   };
@@ -961,6 +1048,21 @@ export function modelsMatch(declaredModel, observedModel) {
 }
 
 /**
+ * Budget verdict fields attached to a reconciled run. Separate from the model `status`, which keeps its meaning.
+ * @param {RunBudget | null | undefined} budget
+ * @param {{ steps: number, usage: TokenUsage } | null} run
+ */
+function budgetFields(budget, run) {
+  const verdict = evaluateBudget(budget, run);
+  return {
+    budget: budget || null,
+    budgetStatus: verdict.status,
+    avgContextTokens: verdict.avgContextTokens,
+    budgetBreaches: verdict.breaches
+  };
+}
+
+/**
  * Reconcile declared role/coordinator models against observed transcript execution.
  * @param {DeclaredModelsConfig} declared
  * @param {ObservedTranscriptTree | null} observed
@@ -982,7 +1084,7 @@ export function reconcileModels(declared, observed) {
   }
 
   const subagentInvocations = (observed ? observed.subagents : []).map((sub) => {
-    const roleSpec = declared.roles[sub.agentType] || null;
+    const roleSpec = Object.hasOwn(declared.roles, sub.agentType) ? declared.roles[sub.agentType] : null;
     const declaredModel = roleSpec ? roleSpec.declaredModel : null;
     const effectiveObserved =
       sub.observedModels.length > 0
@@ -1012,7 +1114,8 @@ export function reconcileModels(declared, observed) {
       observedModels: sub.observedModels,
       status,
       steps: sub.steps,
-      totalTokens: sub.usage.totalTokens
+      totalTokens: sub.usage.totalTokens,
+      ...budgetFields(roleSpec ? roleSpec.budget : null, sub)
     };
   });
 
@@ -1022,7 +1125,8 @@ export function reconcileModels(declared, observed) {
       declaredModel: coordDeclared,
       observedModels: coordObserved,
       resolvedModel: coordObserved.length > 0 ? coordObserved[0] : null,
-      status: coordStatus
+      status: coordStatus,
+      ...budgetFields(declared.coordinatorHighTier.budget, observed ? observed.coordinator : null)
     },
     subagentInvocations
   };
@@ -1145,6 +1249,17 @@ function parseArgs(args, booleanFlags, repeatableFlags = new Set()) {
  * }} payload
  * @returns {string}
  */
+/**
+ * ` | budget=…` suffix for a reconciled run; empty when no budget is declared.
+ * @param {{ budgetStatus?: string, avgContextTokens?: number | null, budgetBreaches?: Array<{ metric: string, limit: number, observed: number }> }} run
+ */
+function budgetLabel(run) {
+  if (!run.budgetStatus || run.budgetStatus === 'NO_BUDGET') return '';
+  const breaches = (run.budgetBreaches || []).map((b) => `${b.metric} ${b.observed} > ${b.limit}`).join(', ');
+  const ctx = run.avgContextTokens !== null && run.avgContextTokens !== undefined ? ` (avg_context=${run.avgContextTokens})` : '';
+  return ` | budget=${run.budgetStatus}${breaches ? `: ${breaches}` : ''}${ctx}`;
+}
+
 function renderHumanReport(payload) {
   /** @type {string[]} */
   const lines = [];
@@ -1157,7 +1272,7 @@ function renderHumanReport(payload) {
     lines.push(
       `- High-Tier Coordinator: declared=${rec.coordinator.declaredModel} | observed=${
         rec.coordinator.observedModels.join(', ') || 'UNVERIFIED_BY_HARNESS'
-      } | status=${rec.coordinator.status}`
+      } | status=${rec.coordinator.status}${budgetLabel(rec.coordinator)}`
     );
     lines.push('- Declared Subagent Roles:');
     for (const [roleName, spec] of Object.entries(dec.roles)) {
@@ -1170,7 +1285,7 @@ function renderHumanReport(payload) {
         lines.push(
           `  - ${inv.agentType}${inv.roleLabel ? ` [${inv.roleLabel}]` : ''}: declared=${
             inv.declaredModel || 'n/a'
-          } | observed=${obsLabel} | status=${inv.status} | tokens=${inv.totalTokens}`
+          } | observed=${obsLabel} | status=${inv.status} | tokens=${inv.totalTokens}${budgetLabel(inv)}`
         );
       }
     }

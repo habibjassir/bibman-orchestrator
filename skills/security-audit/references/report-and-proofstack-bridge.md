@@ -14,7 +14,8 @@ You are executing a strictly READ-ONLY security surface & threat sweep for one s
 - **Assigned Directories / Files:** `<explicit slice>`
 - **Assigned Threat Domains:** `<subset of Design/Protocol, Injections, Permissions, Secrets/Privacy, CI/Workflows>`
 - **0-Token Pre-Scan Pointers in Your Slice:**
-  `<paste matching pointers from audit-scan.mjs scan --json, or "None">`
+  `<paste the compact pointers from audit-scan.mjs scan --path <slice> --exclude-fixtures --compact --max-pointers 20 --json, or "None">`
+- **Reading & Return Budget:** locate matching files and search with line numbers first, read cited ranges (~±40 lines; open a whole file only if under ~300 lines), and return at most ~2,000 tokens with code snippets of 5 lines or fewer.
 
 ## Instructions
 1. Trace trust boundaries, untrusted inputs, state transitions, and security invariants in your slice.
@@ -40,11 +41,11 @@ You are the independent High-Tier Adversarial Security Auditor. Operate strictly
 
 ## Inputs
 - **Audit Scope:** `<full-repo | diff against <baseRef>>`
-- **0-Token Pre-Scan Summary:** `<counts & pointers>`
-- **Candidate Hypotheses from Scouts:** `<HYP-01 .. HYP-NN>`
+- **Your Hypothesis Group (only these, at most ~3–4):** `<HYP-XX, HYP-YY: each with its path:line chain and claimed flaw>`
+- **Reading Budget:** read the cited ranges with about ±40 lines of context and search callers with line numbers before opening more; open a whole file only when it is under ~300 lines. Return at most ~1,500 tokens, with code snippets of 5 lines or fewer.
 
 ## Mandatory Disproof Steps
-For EVERY candidate hypothesis:
+For EVERY hypothesis in your group:
 1. Read the exact cited lines and callers directly.
 2. Apply the 4-Proof Rule:
    - Proof 1: Unbroken `path:line` source → propagation → sink/invariant chain.
@@ -97,13 +98,16 @@ For EVERY candidate hypothesis:
 ### External Trust Assumptions (Outside Git)
 - `<path:line — external proxy/IAM/CI setting assumption to verify out-of-band, or "None">`
 
+### Not Evaluated (Budget)
+- `<hypothesis groups beyond the per-run cap, each with severity hint and path:line, or "None">`
+
 ### Adversarial Disproof Summary
 - `<Concise count & 1–3 bullets noting key defenses verified at path:line that refuted false positives>`
 
 ### Model & Token Telemetry (`node skills/telemetry/scripts/telemetry.mjs report`)
 - **High-Tier Coordinator / Auditor:** `declared=<model>` | `observed=<model | UNVERIFIED_BY_HARNESS>`
 - **Security Scouts:** `declared=<model>` | `observed=<model | UNVERIFIED_BY_HARNESS>`
-- **Token Usage:** `<observed session tokens when transcript is available, plus 0-token pre-scan coverage>`
+- **Token Usage:** `<observed run tokens when transcript is available, plus 0-token pre-scan coverage>`
 
 ---
 **Optional Proofstack Remediation Gate:** Reply with the finding ID(s) you want remediated (for example `SEC-01` via `/proofstack bugfix`, or `SEC-01, SEC-02` via `/orchestrator` Law-Guided Waves). No repository or `.proofstack/` files have been modified.
