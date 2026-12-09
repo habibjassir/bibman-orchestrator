@@ -603,7 +603,15 @@ describe('Security Audit Facts Pipeline — Extractors, Bundler, Verdict Validat
     assert.equal(badData.errors.length, 2);
   });
 
-  it('Self-benchmark: repository facts extraction surfaces SEC-01/02/03 classes in < 10k estimated tokens', () => {
+  it('SEC-03: rejects Object.prototype CLI flags (toString, constructor) cleanly with CONFIG_ERROR exit 2', () => {
+    for (const badFlag of ['--toString', '--constructor']) {
+      const res = runAuditCli(['scan', '--workspace', REPO_ROOT, badFlag, 'foo']);
+      assert.equal(res.status, 2, `Expected exit 2 for ${badFlag}`);
+      assert.match(res.stderr, /CONFIG_ERROR/);
+    }
+  });
+
+  it('Self-benchmark: repository facts verify remediated SEC-01/02/03 state in < 10k estimated tokens', () => {
     const res = runAuditCli(['facts', '--workspace', REPO_ROOT, '--json']);
     assert.equal(res.status, 0, res.stderr);
     const facts = JSON.parse(res.stdout);
@@ -611,14 +619,20 @@ describe('Security Audit Facts Pipeline — Extractors, Bundler, Verdict Validat
     assert.ok(facts.estimatedTokens > 0 && facts.estimatedTokens < 10000, `Unexpected facts token count: ${facts.estimatedTokens}`);
     assert.equal(facts.cache.enabled, false);
 
-    // SEC-01 class: all three gate engines perform stat/read/metadata ops without lstat/symlink_metadata
+    // SEC-01 remediated: all Protocol v1 gate files use symlink-aware ops (lstatSync / symlink_metadata)
     const fsByFile = Object.fromEntries(facts.fsOps.map((f) => [f.file, f]));
-    for (const gateFile of ['skills/proofstack/scripts/gate.mjs', 'engines/ts/gate.ts', 'engines/rust/src/main.rs']) {
+    for (const gateFile of [
+      'skills/proofstack/scripts/gate.mjs',
+      'engines/ts/gate.ts',
+      'engines/rust/src/main.rs',
+      'engines/rust/src/protocol.rs'
+    ]) {
       assert.ok(fsByFile[gateFile], `Expected fsOps entry for ${gateFile}`);
-      assert.equal(fsByFile[gateFile].hasUncheckedStatOrRead, true);
+      assert.ok(fsByFile[gateFile].symlinkOps.length > 0, `Expected symlinkOps in ${gateFile}`);
+      assert.equal(fsByFile[gateFile].hasUncheckedStatOrRead, false);
     }
 
-    // SEC-02 class: auto-clustered parity matrix shows gate.ts missing scanMode, scan-mode, and target
+    // SEC-02 remediated: parity matrix shows zero scanMode / scan-mode / target drift on engines/ts/gate.ts
     assert.ok(facts.parityMatrix.length >= 1);
     const gateGroup = facts.parityMatrix.find(
       (g) => g.files.includes('engines/ts/gate.ts') && g.files.includes('skills/proofstack/scripts/gate.mjs')
@@ -627,14 +641,20 @@ describe('Security Audit Facts Pipeline — Extractors, Bundler, Verdict Validat
     const missingInTs = gateGroup.divergences
       .filter((d) => d.missingIn.includes('engines/ts/gate.ts'))
       .map((d) => d.field);
-    assert.ok(missingInTs.includes('scanMode'));
-    assert.ok(missingInTs.includes('scan-mode'));
-    assert.ok(missingInTs.includes('target'));
+    assert.equal(missingInTs.includes('scanMode'), false);
+    assert.equal(missingInTs.includes('scan-mode'), false);
+    assert.equal(missingInTs.includes('target'), false);
 
-    // SEC-03 class: unguarded dictionary lookups detected in installer, gate, and telemetry
+    // SEC-03 remediated: no unguarded dictionary lookups remain in CLI tools
     const dictFiles = new Set(facts.dictLookups.map((d) => d.file));
-    assert.ok(dictFiles.has('adapters/install.mjs'));
-    assert.ok(dictFiles.has('skills/proofstack/scripts/gate.mjs'));
-    assert.ok(dictFiles.has('skills/telemetry/scripts/telemetry.mjs'));
+    for (const targetFile of [
+      'adapters/install.mjs',
+      'skills/proofstack/scripts/gate.mjs',
+      'engines/ts/gate.ts',
+      'skills/telemetry/scripts/telemetry.mjs',
+      'packaging/homebrew/render-formula.mjs'
+    ]) {
+      assert.equal(dictFiles.has(targetFile), false, `Unexpected unguarded dictLookups in ${targetFile}`);
+    }
   });
 });

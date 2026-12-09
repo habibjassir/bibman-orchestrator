@@ -299,7 +299,7 @@ export function extractFsOps(relPath, content) {
   /** @type {Set<string>} */
   const canonicalizeOps = new Set();
   /** @type {Record<string, number[]>} */
-  const linesByOp = {};
+  const linesByOp = Object.create(null);
 
   /**
    * @param {string} op
@@ -451,7 +451,7 @@ export function extractValidatedFields(relPath, content) {
   if (fieldLines.size === 0) return null;
   const fields = Array.from(fieldLines.keys()).sort();
   /** @type {Record<string, number>} */
-  const linesObj = {};
+  const linesObj = Object.create(null);
   for (const f of fields) {
     linesObj[f] = /** @type {number} */ (fieldLines.get(f));
   }
@@ -574,7 +574,8 @@ export function extractDictLookups(relPath, content) {
 
   /** @type {Set<string>} */
   const nullProtoVars = new Set();
-  const nullProtoDeclRe = /\b(?:const|let|var)\s+([a-zA-Z_$][a-zA-Z0-9_$]*)\s*=\s*Object\.create\(\s*null\s*\)/g;
+  const nullProtoDeclRe =
+    /\b(?:const|let|var)\s+([a-zA-Z_$][a-zA-Z0-9_$]*)(?:\s*:[^=\n]+)?\s*=\s*(?:Object\.assign\(\s*)?Object\.create\(\s*null\s*\)/g;
   let nm;
   while ((nm = nullProtoDeclRe.exec(content)) !== null) {
     nullProtoVars.add(nm[1]);
@@ -740,7 +741,7 @@ export function extractWorkspaceFacts(workspaceDir, opts = {}) {
   /** @type {any[]} */
   const dictLookups = [];
   /** @type {Record<string, { sha256: string, fsOps: any, fields: any, dictLookups: any }>} */
-  const nextCacheEntries = { ...cacheEntries };
+  const nextCacheEntries = Object.assign(Object.create(null), cacheEntries);
 
   for (const relFile of candidateFiles) {
     if (!matchesPathPrefixes(relFile, opts.pathPrefixes)) continue;
@@ -764,13 +765,10 @@ export function extractWorkspaceFacts(workspaceDir, opts = {}) {
 
     filesAnalyzed += 1;
     let fileFacts;
-    if (
-      cacheEnabled &&
-      Object.hasOwn(cacheEntries, relFile) &&
-      cacheEntries[relFile].sha256 === fileSha
-    ) {
+    const cachedEntry = cacheEnabled && Object.hasOwn(cacheEntries, relFile) ? cacheEntries[relFile] : null;
+    if (cachedEntry && cachedEntry.sha256 === fileSha) {
       cacheHits += 1;
-      fileFacts = cacheEntries[relFile];
+      fileFacts = cachedEntry;
     } else {
       cacheMisses += 1;
       fileFacts = {

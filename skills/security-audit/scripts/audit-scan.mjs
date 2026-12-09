@@ -523,19 +523,26 @@ export function summarizeScan(result, opts = {}) {
   /** @type {Map<string, { path: string, pointers: number, fixturePointers: number, bySeverity: Record<string, number>, byCategory: Record<string, number> }>} */
   const slices = new Map();
   /** @type {Record<string, number>} */
-  const bySeverity = { Critical: 0, High: 0, Medium: 0, Low: 0 };
+  const bySeverity = Object.assign(Object.create(null), { Critical: 0, High: 0, Medium: 0, Low: 0 });
   let fixturePointers = 0;
   for (const p of result.pointers) {
     const key = sliceKeyFor(p.file, depth);
     let s = slices.get(key);
     if (!s) {
-      s = { path: key, pointers: 0, fixturePointers: 0, bySeverity: { Critical: 0, High: 0, Medium: 0, Low: 0 }, byCategory: {} };
+      s = {
+        path: key,
+        pointers: 0,
+        fixturePointers: 0,
+        bySeverity: Object.assign(Object.create(null), { Critical: 0, High: 0, Medium: 0, Low: 0 }),
+        byCategory: Object.create(null)
+      };
       slices.set(key, s);
     }
     s.pointers += 1;
-    s.bySeverity[p.severityHint] += 1;
-    s.byCategory[p.category] = (s.byCategory[p.category] || 0) + 1;
-    bySeverity[p.severityHint] += 1;
+    if (Object.hasOwn(s.bySeverity, p.severityHint)) s.bySeverity[p.severityHint] += 1;
+    const prevCat = Object.hasOwn(s.byCategory, p.category) ? s.byCategory[p.category] : 0;
+    s.byCategory[p.category] = prevCat + 1;
+    if (Object.hasOwn(bySeverity, p.severityHint)) bySeverity[p.severityHint] += 1;
     if (p.likelyFixture) {
       s.fixturePointers += 1;
       fixturePointers += 1;
@@ -572,9 +579,10 @@ export function capPointers(result, maxPointers) {
   if (result.pointers.length <= maxPointers) {
     return { ...result, truncated: false, omittedPointers: 0 };
   }
+  const rankOf = (sev) => (Object.hasOwn(SEVERITY_ORDER, sev) ? SEVERITY_ORDER[sev] : 99);
   const ranked = [...result.pointers].sort(
     (a, b) =>
-      SEVERITY_ORDER[a.severityHint] - SEVERITY_ORDER[b.severityHint] ||
+      rankOf(a.severityHint) - rankOf(b.severityHint) ||
       Number(Boolean(a.likelyFixture)) - Number(Boolean(b.likelyFixture)) ||
       a.file.localeCompare(b.file) ||
       a.line - b.line
@@ -687,13 +695,14 @@ export function scanWorkspace(workspaceDir, opts = {}) {
   }
 
   /** @type {Record<string, number>} */
-  const byCategory = {
+  const byCategory = Object.assign(Object.create(null), {
     'secrets-privacy': 0,
     'ci-workflows': 0,
     'code-sinks': 0
-  };
+  });
   for (const p of pointers) {
-    byCategory[p.category] = (byCategory[p.category] || 0) + 1;
+    const prev = Object.hasOwn(byCategory, p.category) ? byCategory[p.category] : 0;
+    byCategory[p.category] = prev + 1;
   }
 
   return {
@@ -794,9 +803,9 @@ export function buildProofstackBugfixBlueprint(opts) {
  */
 function parseArgs(args, booleanFlags, repeatableFlags = new Set()) {
   /** @type {Record<string, string>} */
-  const flags = {};
+  const flags = Object.create(null);
   /** @type {Record<string, string[]>} */
-  const lists = {};
+  const lists = Object.create(null);
 
   for (let i = 0; i < args.length; i++) {
     const token = args[i];
@@ -1016,7 +1025,7 @@ export function main(argv) {
 
       /** @param {string} name */
       const positiveIntFlag = (name) => {
-        if (flags[name] === undefined) return undefined;
+        if (!Object.hasOwn(flags, name) || flags[name] === undefined) return undefined;
         const n = Number(flags[name]);
         if (!Number.isInteger(n) || n < 1) {
           throw new ConfigError(`--${name} must be a positive integer.`);

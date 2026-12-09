@@ -153,7 +153,10 @@ describe('Proofstack Protocol v1 — CLI Conformance', () => {
     const data = JSON.parse(res.stdout);
     assert.equal(data.schemaVersion, '1.0');
     for (const name of ['generic', 'typescript', 'javascript', 'python', 'rust', 'go', 'java']) {
-      assert.ok(Array.isArray(data.profiles[name]), `Missing profile ${name}`);
+      assert.ok(
+        Object.hasOwn(data.profiles, name) && Array.isArray(data.profiles[name]),
+        `Missing profile ${name}`
+      );
       assert.ok(data.profiles[name].length > 0, `Empty profile ${name}`);
     }
   });
@@ -743,6 +746,346 @@ describe('Proofstack Protocol v1 — CLI Conformance', () => {
     assert.equal(failData.shields.lawsIntegrity.status, 'TAMPERED');
     assert.equal(failData.shields.ownership.status, 'VIOLATION');
   });
+
+  it('SEC-01: rejects git mode 120000 symlinks and OS symlinks in lawFiles and ownedFiles', () => {
+    const repo = createTempGitRepo({
+      'src/app.ts': 'export const a = 1;\n'
+    });
+    const { lawsPath, initOut } = freezeSpec(repo, {
+      taskId: 'sym-git-01',
+      profiles: ['generic', 'typescript'],
+      lawFiles: [],
+      ownedFiles: ['src/app.ts'],
+      maxDiffLines: 10,
+      verifyCommands: []
+    });
+
+    // Write 15-line payload with anti-cheat markers inside .proofstack/ (excluded from Shield 2)
+    const payload = Array.from({ length: 15 }, (_, i) => `export const v${i} = (1 as any); // @ts-ignore`).join('\n') + '\n';
+    writeRepoFiles(repo, { '.proofstack/payload.ts': payload });
+
+    // Replace owned src/app.ts with committed git mode 120000 symlink -> ../.proofstack/payload.ts
+    const hashRes = spawnSync('git', ['hash-object', '-w', '--stdin'], {
+      cwd: repo,
+      input: '../.proofstack/payload.ts',
+      encoding: 'utf8'
+    });
+    assert.equal(hashRes.status, 0, hashRes.stderr);
+    const blobSha = hashRes.stdout.trim();
+    git(repo, ['update-index', '--replace', '--cacheinfo', `120000,${blobSha},src/app.ts`]);
+    git(repo, ['commit', '-m', 'chore: commit symlink bypass attempt']);
+
+    const verifyRes = runEngine(
+      ['verify', '--laws', lawsPath, '--expected-laws-sha256', initOut.lawsManifestSha256, '--json'],
+      repo
+    );
+    assert.equal(verifyRes.status, 1);
+    const verifyData = JSON.parse(verifyRes.stdout);
+    assert.equal(verifyData.verdict, 'GATE_FAILED');
+    assert.equal(verifyData.shields.ownership.status, 'VIOLATION');
+    assert.ok(verifyData.shields.ownership.symlinkViolations.includes('src/app.ts'));
+    assert.ok(verifyData.shields.ownership.unauthorizedFiles.includes('src/app.ts'));
+    assert.equal(verifyData.shields.antiCheat.status, 'VIOLATION');
+    assert.ok(verifyData.shields.antiCheat.findings.some((f) => f.ruleId === 'gate-symlink'));
+
+    // Also test real OS symlinks when the host OS allows unprivileged symlinkSync
+    const symProbeRepo = createTempGitRepo({
+      'laws/real.law.mjs': 'export const LAW = true;\n',
+      'src/app.ts': 'export const a = 1;\n'
+    });
+    const probeLink = path.join(symProbeRepo, 'laws', 'link.law.mjs');
+    let canCreateSymlinks = false;
+    try {
+      fs.symlinkSync('real.law.mjs', probeLink, 'file');
+      canCreateSymlinks = true;
+    } catch {
+      canCreateSymlinks = false;
+    }
+
+    if (canCreateSymlinks) {
+      // 1. init-laws refuses symlinked lawFile with ConfigError (exit 2)
+      const badLawSpec = path.join(symProbeRepo, '.proofstack', 'sym-law.json');
+      fs.mkdirSync(path.dirname(badLawSpec), { recursive: true });
+      fs.writeFileSync(
+        badLawSpec,
+        JSON.stringify({
+          taskId: 'sym-law-01',
+          profiles: ['generic'],
+          lawFiles: ['laws/link.law.mjs'],
+          ownedFiles: ['src/app.ts']
+        }),
+        'utf8'
+      );
+      assert.equal(runEngine(['init-laws', '--from-spec', '.proofstack/sym-law.json'], symProbeRepo).status, 2);
+
+      // 2. Replacing frozen lawFile with symlink -> TAMPERED (symlink_violation)
+      fs.rmSync(probeLink);
+      const osFrozen = freezeSpec(symProbeRepo, {
+        taskId: 'sym-os-01',
+        profiles: ['generic', 'typescript'],
+        lawFiles: ['laws/real.law.mjs'],
+        ownedFiles: ['src/app.ts'],
+        verifyCommands: []
+      });
+      fs.rmSync(path.join(symProbeRepo, 'laws/real.law.mjs'));
+      fs.symlinkSync('../src/app.ts', path.join(symProbeRepo, 'laws/real.law.mjs'), 'file');
+      const tamperRes = runEngine(['verify', '--laws', osFrozen.lawsPath, '--json'], symProbeRepo);
+      assert.equal(tamperRes.status, 1);
+      const tamperProof = JSON.parse(tamperRes.stdout);
+      assert.equal(tamperProof.shields.lawsIntegrity.status, 'TAMPERED');
+      assert.equal(tamperProof.shields.lawsIntegrity.violations[0].reason, 'symlink_violation');
+
+      // Restore lawFile, replace ownedFile with symlink -> .proofstack/payload.ts & add external untracked symlink
+      fs.rmSync(path.join(symProbeRepo, 'laws/real.law.mjs'));
+      writeRepoFiles(symProbeRepo, {
+        'laws/real.law.mjs': 'export const LAW = true;\n',
+        '.proofstack/payload.ts': 'export const p = (1 as any);\n'
+      });
+      const extSecret = path.join(os.tmpdir(), `proofstack-ext-${process.pid}-${Date.now()}.txt`);
+      fs.writeFileSync(extSecret, 'SECRET_OUTSIDE_WORKSPACE\n', 'utf8');
+      try {
+        fs.rmSync(path.join(symProbeRepo, 'src/app.ts'));
+        fs.symlinkSync('../.proofstack/payload.ts', path.join(symProbeRepo, 'src/app.ts'), 'file');
+        fs.symlinkSync(extSecret, path.join(symProbeRepo, 'src/escape.txt'), 'file');
+        const symVerify = runEngine(['verify', '--laws', osFrozen.lawsPath, '--json'], symProbeRepo);
+        assert.equal(symVerify.status, 1);
+        const symData = JSON.parse(symVerify.stdout);
+        assert.equal(symData.shields.ownership.status, 'VIOLATION');
+        assert.ok(symData.shields.ownership.symlinkViolations.includes('src/app.ts'));
+        assert.ok(symData.shields.ownership.symlinkViolations.includes('src/escape.txt'));
+        assert.equal(symData.shields.antiCheat.status, 'VIOLATION');
+        assert.ok(symData.shields.antiCheat.findings.some((f) => f.ruleId === 'gate-symlink'));
+        assert.ok(!symVerify.stdout.includes('SECRET_OUTSIDE_WORKSPACE'));
+      } finally {
+        fs.rmSync(extSecret, { force: true });
+      }
+    }
+  });
+
+  it('LAW-07: CLI init-laws & verify with scanMode=code-aware across TS, Rust, Python, Go and rule targets', () => {
+    const repo = createTempGitRepo({
+      'src/app.ts': '/*\n * existing doc\n */\nexport const v = 1;\n',
+      'src/lib.rs': 'pub fn base() -> i32 { 1 }\n',
+      'src/app.py': 'def base():\n    return 1\n',
+      'src/main.go': 'package main\nfunc base() {}\n'
+    });
+
+    const { lawsPath } = freezeSpec(repo, {
+      taskId: 'code-aware-01',
+      playbook: 'feature',
+      scanMode: 'code-aware',
+      profiles: ['generic', 'typescript', 'rust', 'python', 'go'],
+      extraAntiCheatRules: [
+        {
+          id: 'custom-code-eol',
+          pattern: 'dangerousCall\\([^)]*\\);\\s*$',
+          description: 'Banned dangerousCall statement even before trailing comment',
+          target: 'code'
+        },
+        {
+          id: 'custom-comment-only',
+          pattern: 'BYPASS_AUDIT',
+          description: 'Audit bypass tag in comment',
+          target: 'comment'
+        }
+      ],
+      lawFiles: [],
+      ownedFiles: ['src/app.ts', 'src/lib.rs', 'src/app.py', 'src/main.go'],
+      verifyCommands: []
+    });
+
+    const manifest = JSON.parse(fs.readFileSync(path.join(repo, lawsPath), 'utf8'));
+    assert.equal(manifest.scanMode, 'code-aware');
+
+    // False-positive traps across all 4 languages, including line added inside an existing multi-line block comment
+    writeRepoFiles(repo, {
+      'src/app.ts': [
+        '/*',
+        ' * as any and it.skip() inside existing block comment',
+        ' */',
+        'export const v = 1;',
+        'const msg = "as any @ts-ignore it.skip() TODO BYPASS_AUDIT dangerousCall(x);";',
+        'const tpl = `hello ${1 + 1} world`;'
+      ].join('\n') + '\n',
+      'src/lib.rs': [
+        'pub fn base() -> i32 { 1 }',
+        "pub fn ok<'a>(s: &'a str) -> &'a str {",
+        '    let doc = r#"unsafe { todo!(); }"#;',
+        '    /* /* nested unsafe { */ still comment */',
+        '    s',
+        '}'
+      ].join('\n') + '\n',
+      'src/app.py': [
+        'def base():',
+        '    return 1',
+        '"""',
+        'raise NotImplementedError',
+        '# type: ignore',
+        '@pytest.mark.skip',
+        '"""',
+        'x = "# noqa raise NotImplementedError"'
+      ].join('\n') + '\n',
+      'src/main.go': [
+        'package main',
+        'func base() {}',
+        'const doc = `// nolint',
+        't.Skip()`'
+      ].join('\n') + '\n'
+    });
+
+    const lineRes = runEngine(['verify', '--laws', lawsPath, '--scan-mode', 'line', '--json'], repo);
+    assert.equal(lineRes.status, 1);
+    const lineProof = JSON.parse(lineRes.stdout);
+    assert.equal(lineProof.verdict, 'GATE_FAILED');
+    assert.equal(lineProof.shields.antiCheat.scanMode, 'line');
+    assert.ok(lineProof.shields.antiCheat.findings.length > 0);
+
+    const awareRes = runEngine(['verify', '--laws', lawsPath, '--json'], repo);
+    assert.equal(awareRes.status, 0, `${awareRes.stderr}\n${awareRes.stdout}`);
+    const awareProof = JSON.parse(awareRes.stdout);
+    assert.equal(awareProof.verdict, 'ALL_LAWS_HOLD');
+    assert.equal(awareProof.shields.antiCheat.scanMode, 'code-aware');
+    assert.equal(awareProof.shields.antiCheat.findings.length, 0);
+
+    // Genuine violations across all 4 languages + SEC-02 end-anchored code rule despite trailing comment
+    writeRepoFiles(repo, {
+      'src/app.ts': [
+        'export const v = 1;',
+        '// @ts-ignore BYPASS_AUDIT',
+        'dangerousCall(x); // trailing comment should not evade EOL code rule',
+        'const z = `${x as any}`;'
+      ].join('\n') + '\n',
+      'src/lib.rs': 'pub fn base() -> i32 { 1 }\npub fn f() -> i32 { unsafe { 1 } }\n',
+      'src/app.py': 'def base():\n    return 1\ndef g():\n    raise NotImplementedError()\n',
+      'src/main.go': 'package main\nfunc base() {}\nfunc f() { _ = 1 // nolint\n}\n'
+    });
+
+    const failRes = runEngine(['verify', '--laws', lawsPath, '--json'], repo);
+    assert.equal(failRes.status, 1);
+    const failProof = JSON.parse(failRes.stdout);
+    assert.equal(failProof.verdict, 'GATE_FAILED');
+    assert.equal(failProof.shields.antiCheat.scanMode, 'code-aware');
+    const foundIds = new Set(failProof.shields.antiCheat.findings.map((f) => f.ruleId));
+    for (const expected of [
+      'ts-ignore',
+      'ts-as-any',
+      'rs-unsafe',
+      'py-not-implemented',
+      'go-nolint',
+      'custom-code-eol',
+      'custom-comment-only'
+    ]) {
+      assert.ok(foundIds.has(expected), `Missing genuine finding: ${expected}`);
+    }
+  });
+
+  it('LAW-08: CLI config error handling & --scan-mode override on init-laws', () => {
+    const repo = createTempGitRepo({
+      'src/impl.ts': 'export const ok = true;\n'
+    });
+
+    const specAbs = path.join(repo, '.proofstack', 'spec.json');
+    fs.mkdirSync(path.dirname(specAbs), { recursive: true });
+    fs.writeFileSync(
+      specAbs,
+      JSON.stringify(
+        {
+          taskId: 'scan-override-01',
+          profiles: ['generic', 'typescript'],
+          lawFiles: [],
+          ownedFiles: ['src/impl.ts'],
+          verifyCommands: []
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+
+    const overrideRes = runEngine(
+      ['init-laws', '--from-spec', '.proofstack/spec.json', '--scan-mode', 'code-aware', '--json'],
+      repo
+    );
+    assert.equal(overrideRes.status, 0, `${overrideRes.stderr}\n${overrideRes.stdout}`);
+    const overrideOut = JSON.parse(overrideRes.stdout);
+    const manifest = JSON.parse(fs.readFileSync(path.join(repo, overrideOut.lawsPath), 'utf8'));
+    assert.equal(manifest.scanMode, 'code-aware');
+
+    const badInitRes = runEngine(
+      ['init-laws', '--from-spec', '.proofstack/spec.json', '--scan-mode', 'invalid'],
+      repo
+    );
+    assert.equal(badInitRes.status, 2);
+
+    const badVerifyRes = runEngine(
+      ['verify', '--laws', overrideOut.lawsPath, '--scan-mode', 'invalid'],
+      repo
+    );
+    assert.equal(badVerifyRes.status, 2);
+
+    const bogusSpecAbs = path.join(repo, '.proofstack', 'bogus-target.json');
+    fs.writeFileSync(
+      bogusSpecAbs,
+      JSON.stringify(
+        {
+          taskId: 'bogus-target-01',
+          profiles: ['generic'],
+          lawFiles: [],
+          ownedFiles: ['src/impl.ts'],
+          extraAntiCheatRules: [{ id: 'bad', pattern: 'foo', target: 'bogus' }]
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+    const bogusRes = runEngine(['init-laws', '--from-spec', '.proofstack/bogus-target.json'], repo);
+    assert.equal(bogusRes.status, 2);
+
+    // Also verify malformed extraAntiCheatRules[].target is rejected eagerly when loading .laws.json
+    const malformedLawsAbs = path.join(repo, '.proofstack', 'malformed-target.laws.json');
+    const malformedManifest = JSON.parse(fs.readFileSync(path.join(repo, overrideOut.lawsPath), 'utf8'));
+    malformedManifest.extraAntiCheatRules = [{ id: 'bad', pattern: 'foo', target: 'bogus' }];
+    fs.writeFileSync(malformedLawsAbs, JSON.stringify(malformedManifest, null, 2), 'utf8');
+    const malformedVerifyRes = runEngine(['verify', '--laws', '.proofstack/malformed-target.laws.json'], repo);
+    assert.equal(malformedVerifyRes.status, 2);
+    const malformedCheckRes = runEngine(
+      ['check-receipt', '--laws', '.proofstack/malformed-target.laws.json', '--proof', overrideOut.lawsPath],
+      repo
+    );
+    assert.equal(malformedCheckRes.status, 2);
+  });
+
+  it('SEC-03: rejects Object.prototype profile keys (toString, constructor) with CONFIG_ERROR exit 2', () => {
+    const repo = createTempGitRepo({
+      'src/impl.ts': 'export const ok = true;\n'
+    });
+    for (const badProfile of ['toString', 'constructor']) {
+      const cliRes = runEngine(
+        ['init-laws', '--task', 'proto-01', '--owned', 'src/impl.ts', '--profile', badProfile],
+        repo
+      );
+      assert.equal(cliRes.status, 2);
+      assert.match(cliRes.stderr, /CONFIG_ERROR/);
+
+      const specRel = `.proofstack/proto-${badProfile}.json`;
+      const specAbs = path.join(repo, specRel);
+      fs.mkdirSync(path.dirname(specAbs), { recursive: true });
+      fs.writeFileSync(
+        specAbs,
+        JSON.stringify({
+          taskId: `proto-${badProfile}`,
+          profiles: [badProfile],
+          lawFiles: [],
+          ownedFiles: ['src/impl.ts']
+        }),
+        'utf8'
+      );
+      const specRes = runEngine(['init-laws', '--from-spec', specRel], repo);
+      assert.equal(specRes.status, 2);
+      assert.match(specRes.stderr, /CONFIG_ERROR/);
+    }
+  });
 });
 
 if (!CUSTOM_ENGINE_CMD) {
@@ -803,6 +1146,20 @@ if (!CUSTOM_ENGINE_CMD) {
         { status: '??', path: 'src/with spaces.ts', origPath: null },
         { status: 'R ', path: 'src/new.ts', origPath: 'src/old.ts' }
       ]);
+    });
+
+    it('parseGitLsFilesSymlinks extracts mode 120000 paths and excludes .proofstack/', () => {
+      const sample = [
+        '100644 deadbeef 0\tsrc/regular.ts',
+        '120000 cafe1234 0\tsrc/link.ts',
+        '120000 cafe5678 0\t.proofstack/ignored.lnk',
+        '120000 cafe9999 0\t"src/with spaces.lnk"'
+      ].join('\n');
+      const symlinks = gate.parseGitLsFilesSymlinks(sample);
+      assert.equal(symlinks.has('src/link.ts'), true);
+      assert.equal(symlinks.has('src/with spaces.lnk'), true);
+      assert.equal(symlinks.has('src/regular.ts'), false);
+      assert.equal(symlinks.has('.proofstack/ignored.lnk'), false);
     });
   });
 
@@ -1111,178 +1468,6 @@ if (!CUSTOM_ENGINE_CMD) {
         assert.equal(f.snippet.length, 160);
         assert.ok(f.snippet.startsWith('const x = (1 as any); // @ts-ignore'));
       }
-    });
-
-    it('LAW-07: CLI init-laws & verify with scanMode=code-aware across TS, Rust, Python, Go and multi-line diff context', () => {
-      const repo = createTempGitRepo({
-        'src/app.ts': '/*\n * existing doc\n */\nexport const v = 1;\n',
-        'src/lib.rs': 'pub fn base() -> i32 { 1 }\n',
-        'src/app.py': 'def base():\n    return 1\n',
-        'src/main.go': 'package main\nfunc base() {}\n'
-      });
-
-      const { lawsPath } = freezeSpec(repo, {
-        taskId: 'code-aware-01',
-        playbook: 'feature',
-        scanMode: 'code-aware',
-        profiles: ['generic', 'typescript', 'rust', 'python', 'go'],
-        lawFiles: [],
-        ownedFiles: ['src/app.ts', 'src/lib.rs', 'src/app.py', 'src/main.go'],
-        verifyCommands: []
-      });
-
-      const manifest = JSON.parse(fs.readFileSync(path.join(repo, lawsPath), 'utf8'));
-      assert.equal(manifest.scanMode, 'code-aware');
-
-      // False-positive traps across all 4 languages, including line added inside an existing multi-line block comment
-      writeRepoFiles(repo, {
-        'src/app.ts': [
-          '/*',
-          ' * as any and it.skip() inside existing block comment',
-          ' */',
-          'export const v = 1;',
-          'const msg = "as any @ts-ignore it.skip() TODO";',
-          'const tpl = `hello ${1 + 1} world`;'
-        ].join('\n') + '\n',
-        'src/lib.rs': [
-          'pub fn base() -> i32 { 1 }',
-          "pub fn ok<'a>(s: &'a str) -> &'a str {",
-          '    let doc = r#"unsafe { todo!(); }"#;',
-          '    /* /* nested unsafe { */ still comment */',
-          '    s',
-          '}'
-        ].join('\n') + '\n',
-        'src/app.py': [
-          'def base():',
-          '    return 1',
-          '"""',
-          'raise NotImplementedError',
-          '# type: ignore',
-          '@pytest.mark.skip',
-          '"""',
-          'x = "# noqa raise NotImplementedError"'
-        ].join('\n') + '\n',
-        'src/main.go': [
-          'package main',
-          'func base() {}',
-          'const doc = `// nolint',
-          't.Skip()`'
-        ].join('\n') + '\n'
-      });
-
-      const lineRes = runEngine(['verify', '--laws', lawsPath, '--scan-mode', 'line', '--json'], repo);
-      assert.equal(lineRes.status, 1);
-      const lineProof = JSON.parse(lineRes.stdout);
-      assert.equal(lineProof.verdict, 'GATE_FAILED');
-      assert.equal(lineProof.shields.antiCheat.scanMode, 'line');
-      assert.ok(lineProof.shields.antiCheat.findings.length > 0);
-
-      const awareRes = runEngine(['verify', '--laws', lawsPath, '--json'], repo);
-      assert.equal(awareRes.status, 0, `${awareRes.stderr}\n${awareRes.stdout}`);
-      const awareProof = JSON.parse(awareRes.stdout);
-      assert.equal(awareProof.verdict, 'ALL_LAWS_HOLD');
-      assert.equal(awareProof.shields.antiCheat.scanMode, 'code-aware');
-      assert.equal(awareProof.shields.antiCheat.findings.length, 0);
-
-      // Genuine violations across all 4 languages
-      writeRepoFiles(repo, {
-        'src/app.ts': [
-          'export const v = 1;',
-          '// @ts-ignore',
-          'const x = 1;',
-          'const z = `${x as any}`;'
-        ].join('\n') + '\n',
-        'src/lib.rs': 'pub fn base() -> i32 { 1 }\npub fn f() -> i32 { unsafe { 1 } }\n',
-        'src/app.py': 'def base():\n    return 1\ndef g():\n    raise NotImplementedError()\n',
-        'src/main.go': 'package main\nfunc base() {}\nfunc f() { _ = 1 // nolint\n}\n'
-      });
-
-      const failRes = runEngine(['verify', '--laws', lawsPath, '--json'], repo);
-      assert.equal(failRes.status, 1);
-      const failProof = JSON.parse(failRes.stdout);
-      assert.equal(failProof.verdict, 'GATE_FAILED');
-      assert.equal(failProof.shields.antiCheat.scanMode, 'code-aware');
-      const foundIds = new Set(failProof.shields.antiCheat.findings.map((f) => f.ruleId));
-      for (const expected of ['ts-ignore', 'ts-as-any', 'rs-unsafe', 'py-not-implemented', 'go-nolint']) {
-        assert.ok(foundIds.has(expected), `Missing genuine finding: ${expected}`);
-      }
-    });
-
-    it('LAW-08: CLI config error handling & --scan-mode override on init-laws', () => {
-      const repo = createTempGitRepo({
-        'src/impl.ts': 'export const ok = true;\n'
-      });
-
-      const specAbs = path.join(repo, '.proofstack', 'spec.json');
-      fs.mkdirSync(path.dirname(specAbs), { recursive: true });
-      fs.writeFileSync(
-        specAbs,
-        JSON.stringify(
-          {
-            taskId: 'scan-override-01',
-            profiles: ['generic', 'typescript'],
-            lawFiles: [],
-            ownedFiles: ['src/impl.ts'],
-            verifyCommands: []
-          },
-          null,
-          2
-        ),
-        'utf8'
-      );
-
-      const overrideRes = runEngine(
-        ['init-laws', '--from-spec', '.proofstack/spec.json', '--scan-mode', 'code-aware', '--json'],
-        repo
-      );
-      assert.equal(overrideRes.status, 0, `${overrideRes.stderr}\n${overrideRes.stdout}`);
-      const overrideOut = JSON.parse(overrideRes.stdout);
-      const manifest = JSON.parse(fs.readFileSync(path.join(repo, overrideOut.lawsPath), 'utf8'));
-      assert.equal(manifest.scanMode, 'code-aware');
-
-      const badInitRes = runEngine(
-        ['init-laws', '--from-spec', '.proofstack/spec.json', '--scan-mode', 'invalid'],
-        repo
-      );
-      assert.equal(badInitRes.status, 2);
-
-      const badVerifyRes = runEngine(
-        ['verify', '--laws', overrideOut.lawsPath, '--scan-mode', 'invalid'],
-        repo
-      );
-      assert.equal(badVerifyRes.status, 2);
-
-      const bogusSpecAbs = path.join(repo, '.proofstack', 'bogus-target.json');
-      fs.writeFileSync(
-        bogusSpecAbs,
-        JSON.stringify(
-          {
-            taskId: 'bogus-target-01',
-            profiles: ['generic'],
-            lawFiles: [],
-            ownedFiles: ['src/impl.ts'],
-            extraAntiCheatRules: [{ id: 'bad', pattern: 'foo', target: 'bogus' }]
-          },
-          null,
-          2
-        ),
-        'utf8'
-      );
-      const bogusRes = runEngine(['init-laws', '--from-spec', '.proofstack/bogus-target.json'], repo);
-      assert.equal(bogusRes.status, 2);
-
-      // Also verify malformed extraAntiCheatRules[].target is rejected eagerly when loading .laws.json
-      const malformedLawsAbs = path.join(repo, '.proofstack', 'malformed-target.laws.json');
-      const malformedManifest = JSON.parse(fs.readFileSync(path.join(repo, overrideOut.lawsPath), 'utf8'));
-      malformedManifest.extraAntiCheatRules = [{ id: 'bad', pattern: 'foo', target: 'bogus' }];
-      fs.writeFileSync(malformedLawsAbs, JSON.stringify(malformedManifest, null, 2), 'utf8');
-      const malformedVerifyRes = runEngine(['verify', '--laws', '.proofstack/malformed-target.laws.json'], repo);
-      assert.equal(malformedVerifyRes.status, 2);
-      const malformedCheckRes = runEngine(
-        ['check-receipt', '--laws', '.proofstack/malformed-target.laws.json', '--proof', overrideOut.lawsPath],
-        repo
-      );
-      assert.equal(malformedCheckRes.status, 2);
     });
   });
 }

@@ -673,4 +673,17 @@ describe('Telemetry Skill Packaging & Script Path Rewriting', () => {
     assert.ok(fs.existsSync(path.join(destClaude, '.claude/skills/security-audit/scripts/audit-scan.mjs')));
     assert.equal(fs.existsSync(path.join(destClaude, '.claude/agents/worker-lite.md')), false);
   });
+
+  it('SEC-03: rejects Object.prototype preset keys (toString, constructor, __proto__) cleanly with exit 2', () => {
+    const catalog = installer.loadPresets();
+    for (const badPreset of ['toString', 'constructor', '__proto__']) {
+      assert.throws(() => installer.resolveModelTiers(catalog, badPreset), /Unknown preset/);
+
+      const dest = makeTempDest();
+      const res = runInstaller(['install', '--dest', dest, '--target', 'open-skills', '--preset', badPreset]);
+      assert.equal(res.status, 2, `Expected exit 2 for preset ${badPreset}`);
+      assert.match(res.stderr, /Unknown preset/);
+      assert.equal(fs.existsSync(path.join(dest, '.agents')), false);
+    }
+  });
 });

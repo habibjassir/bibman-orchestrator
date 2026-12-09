@@ -79,7 +79,7 @@ export function loadPresets(presetsPath = DEFAULT_PRESETS_PATH) {
  * @returns {TierModels}
  */
 export function resolveModelTiers(catalog, presetName, overrides = {}) {
-  const base = catalog.presets[presetName];
+  const base = Object.hasOwn(catalog.presets, presetName) ? catalog.presets[presetName] : undefined;
   if (!base) {
     const available = Object.keys(catalog.presets).join(', ');
     throw new ConfigError(`Unknown preset "${presetName}". Available: ${available}`);
@@ -283,14 +283,15 @@ export function ensureGitignoreEntry(existingContent, entry = '.proofstack/') {
 export function buildRolesManifest(opts) {
   const skillSet = new Set(opts.skills);
   /** @type {Record<string, object>} */
-  const roles = {};
+  const roles = Object.create(null);
 
   for (const [roleName, spec] of Object.entries(opts.catalog.roles)) {
     if (!skillSet.has(spec.skill)) continue;
+    const model = Object.hasOwn(opts.tiers, spec.tier) ? opts.tiers[spec.tier] : 'inherit';
     roles[roleName] = {
       skill: spec.skill,
       tier: spec.tier,
-      model: opts.tiers[spec.tier],
+      model,
       access: spec.access,
       skillEntry: `.agents/skills/${spec.skill}/SKILL.md`,
       ...(spec.budget ? { budget: spec.budget } : {})
@@ -351,7 +352,7 @@ export function validatePluginManifest(manifest) {
   }
 
   for (const field of ['displayName', 'license']) {
-    if (m[field] !== undefined && !isNonEmptyString(m[field])) {
+    if (Object.hasOwn(m, field) && m[field] !== undefined && !isNonEmptyString(m[field])) {
       errors.push(`Manifest "${field}" must be a non-empty string when provided.`);
     }
   }
@@ -383,7 +384,7 @@ export function validatePluginManifest(manifest) {
     }
   }
   for (const field of ['homepage', 'repository']) {
-    if (m[field] !== undefined && !isValidHttpUrl(m[field])) {
+    if (Object.hasOwn(m, field) && m[field] !== undefined && !isValidHttpUrl(m[field])) {
       errors.push(`Manifest "${field}" must be a valid http or https URL.`);
     }
   }
@@ -408,7 +409,7 @@ export function validatePluginManifest(manifest) {
  */
 function parseArgs(args, booleanFlags) {
   /** @type {Record<string, string>} */
-  const flags = {};
+  const flags = Object.create(null);
   for (let i = 0; i < args.length; i++) {
     const token = args[i];
     if (!token.startsWith('--')) {
@@ -584,7 +585,8 @@ function installAgentsInto({
     const srcAgent = path.join(REPO_ROOT, 'agents', `${roleName}.md`);
     const dstAgent = path.join(dstAgentsRoot, `${roleName}.md`);
     const rawAgent = fs.readFileSync(srcAgent, 'utf8');
-    let rewritten = rewriteAgentFrontmatterModel(rawAgent, tiers[spec.tier]);
+    const tierModel = Object.hasOwn(tiers, spec.tier) ? tiers[spec.tier] : 'inherit';
+    let rewritten = rewriteAgentFrontmatterModel(rawAgent, tierModel);
     if (agentFormat === 'antigravity') {
       rewritten = rewriteAgentFrontmatterForAntigravity(rewritten, spec.access);
     }

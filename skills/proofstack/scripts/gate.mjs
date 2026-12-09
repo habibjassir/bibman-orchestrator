@@ -548,6 +548,57 @@ export function normalizeRelPath(rawPath) {
 }
 
 /**
+ * Inspect each relative segment below cwd without following symbolic links.
+ * @param {string} cwd
+ * @param {string} relPath
+ * @returns {
+ *   | { kind: 'missing' }
+ *   | { kind: 'file', absPath: string }
+ *   | { kind: 'dir', absPath: string }
+ *   | { kind: 'other', absPath: string }
+ *   | { kind: 'symlink', symlinkSegment: string, target: string }
+ * }
+ */
+export function inspectWorkspacePath(cwd, relPath) {
+  const norm = normalizeRelPath(relPath);
+  const segments = norm.split('/');
+  let cur = cwd;
+  let curRel = '';
+  /** @type {fs.Stats | null} */
+  let lastStat = null;
+
+  for (let i = 0; i < segments.length; i++) {
+    cur = path.join(cur, segments[i]);
+    curRel = curRel ? `${curRel}/${segments[i]}` : segments[i];
+    /** @type {fs.Stats} */
+    let lstat;
+    try {
+      lstat = fs.lstatSync(cur);
+    } catch {
+      return { kind: 'missing' };
+    }
+    if (lstat.isSymbolicLink()) {
+      let target = '<unreadable>';
+      try {
+        target = fs.readlinkSync(cur);
+      } catch {
+        target = '<unreadable>';
+      }
+      return { kind: 'symlink', symlinkSegment: curRel, target };
+    }
+    if (i < segments.length - 1 && !lstat.isDirectory()) {
+      return { kind: 'missing' };
+    }
+    lastStat = lstat;
+  }
+
+  if (!lastStat) return { kind: 'missing' };
+  if (lastStat.isFile()) return { kind: 'file', absPath: cur };
+  if (lastStat.isDirectory()) return { kind: 'dir', absPath: cur };
+  return { kind: 'other', absPath: cur };
+}
+
+/**
  * @param {Buffer | string} data
  * @returns {string}
  */
@@ -605,7 +656,7 @@ export function getAntiCheatRules(profileNames, extraRules = []) {
   const seenIds = new Set();
 
   for (const profile of profileNames) {
-    const defs = BUILTIN_PROFILES[profile];
+    const defs = Object.hasOwn(BUILTIN_PROFILES, profile) ? BUILTIN_PROFILES[profile] : undefined;
     if (!defs) {
       throw new ConfigError(
         `Unknown anti-cheat profile "${profile}". Available: ${Object.keys(BUILTIN_PROFILES).join(', ')}`
@@ -619,7 +670,7 @@ export function getAntiCheatRules(profileNames, extraRules = []) {
         regex: new RegExp(def.pattern),
         description: def.description,
         profile,
-        target: BUILTIN_RULE_TARGETS[def.id] || 'any'
+        target: Object.hasOwn(BUILTIN_RULE_TARGETS, def.id) ? BUILTIN_RULE_TARGETS[def.id] : 'any'
       });
     }
   }
@@ -887,6 +938,27 @@ export function parseGitDiffNameStatus(stdout) {
 }
 
 /**
+ * Parse `git ls-files --stage` output for tracked/staged symlink entries (mode 120000).
+ * @param {string} stdout
+ * @returns {Set<string>}
+ */
+export function parseGitLsFilesSymlinks(stdout) {
+  /** @type {Set<string>} */
+  const symlinks = new Set();
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    if (!rawLine || !rawLine.startsWith('120000 ')) continue;
+    const tabIdx = rawLine.indexOf('\t');
+    if (tabIdx === -1) continue;
+    const rawPath = rawLine.slice(tabIdx + 1);
+    if (!rawPath) continue;
+    const norm = normalizeRelPath(unquoteGitPath(rawPath));
+    if (isProofstackArtifactPath(norm)) continue;
+    symlinks.add(norm);
+  }
+  return symlinks;
+}
+
+/**
  * Compute deterministic SHA-256 fingerprint over laws manifest hash, optional HEAD commit, and changed workspace files.
  * @param {string} cwd
  * @param {string} lawsManifestSha256
@@ -901,15 +973,14 @@ export function computeWorkspaceFingerprint(cwd, lawsManifestSha256, changedFile
     parts.push(`HEAD\0${headCommit}\n`);
   }
   for (const relPath of unique) {
-    const absPath = path.resolve(cwd, relPath);
+    const info = inspectWorkspacePath(cwd, relPath);
     let fileState = 'DELETED';
-    if (fs.existsSync(absPath)) {
-      const stat = fs.statSync(absPath);
-      if (stat.isFile()) {
-        fileState = sha256File(absPath);
-      } else if (stat.isDirectory()) {
-        fileState = 'DIR';
-      }
+    if (info.kind === 'file') {
+      fileState = sha256File(info.absPath);
+    } else if (info.kind === 'dir') {
+      fileState = 'DIR';
+    } else if (info.kind === 'symlink') {
+      fileState = `SYMLINK\0${info.symlinkSegment}\0${info.target}`;
     }
     parts.push(`${relPath}\0${fileState}\n`);
   }
@@ -1049,12 +1120,30 @@ function resolveBaseline(cwd, manifest) {
 }
 
 /**
+ * @param {string} cwd
+ * @returns {Set<string>}
+ */
+function getGitSymlinkPaths(cwd) {
+  if (!isGitRepo(cwd)) return new Set();
+  const res = runGit(cwd, ['ls-files', '--stage']);
+  if (res.status !== 0) return new Set();
+  return parseGitLsFilesSymlinks(res.stdout);
+}
+
+/**
  * @param {string} absPath
  * @returns {any}
  */
 function readJsonFile(absPath) {
-  if (!fs.existsSync(absPath)) {
+  /** @type {fs.Stats} */
+  let lstat;
+  try {
+    lstat = fs.lstatSync(absPath);
+  } catch {
     throw new ConfigError(`JSON file not found: ${absPath}`);
+  }
+  if (lstat.isSymbolicLink()) {
+    throw new ConfigError(`Refusing to read symlinked JSON file: ${absPath}`);
   }
   try {
     return JSON.parse(fs.readFileSync(absPath, 'utf8'));
@@ -1108,15 +1197,25 @@ function isAllowlisted(relPath, patterns) {
  * Verify Shield 1: Laws immutability.
  * @param {string} cwd
  * @param {FrozenLawFile[]} lawFiles
+ * @param {Set<string>} [gitSymlinkPaths]
  * @returns {{ status: 'INTACT' | 'TAMPERED', violations: Array<{ path: string, reason: string, expectedSha256: string, actualSha256: string | null }> }}
  */
-function checkLawsIntegrity(cwd, lawFiles) {
+function checkLawsIntegrity(cwd, lawFiles, gitSymlinkPaths = new Set()) {
   /** @type {Array<{ path: string, reason: string, expectedSha256: string, actualSha256: string | null }>} */
   const violations = [];
   for (const lf of lawFiles) {
     const norm = normalizeRelPath(lf.path);
-    const abs = path.resolve(cwd, norm);
-    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+    const info = inspectWorkspacePath(cwd, norm);
+    if (info.kind === 'symlink' || gitSymlinkPaths.has(norm)) {
+      violations.push({
+        path: norm,
+        reason: 'symlink_violation',
+        expectedSha256: lf.sha256,
+        actualSha256: null
+      });
+      continue;
+    }
+    if (info.kind !== 'file') {
       violations.push({
         path: norm,
         reason: 'missing',
@@ -1125,7 +1224,7 @@ function checkLawsIntegrity(cwd, lawFiles) {
       });
       continue;
     }
-    const actual = sha256File(abs);
+    const actual = sha256File(info.absPath);
     if (actual !== lf.sha256) {
       violations.push({
         path: norm,
@@ -1148,18 +1247,20 @@ function checkLawsIntegrity(cwd, lawFiles) {
  * @param {string[]} lawFilePaths
  * @param {string[]} intactLawPaths
  * @param {BaselineState} baseline
+ * @param {Set<string>} [gitSymlinkPaths]
  * @returns {{
  *   entries: GitStatusEntry[],
  *   diffPaths: Set<string>,
  *   changedFiles: string[],
  *   unauthorizedFiles: string[],
+ *   symlinkViolations: string[],
  *   baselineMode: 'baseCommit' | 'legacy-HEAD',
  *   historyStatus: 'OK' | 'DIVERGED',
  *   historyReason: string | null,
  *   status: 'CLEAN' | 'VIOLATION'
  * }}
  */
-function checkOwnership(cwd, ownedFiles, lawFilePaths, intactLawPaths, baseline) {
+function checkOwnership(cwd, ownedFiles, lawFilePaths, intactLawPaths, baseline, gitSymlinkPaths = new Set()) {
   const gitRes = runGit(cwd, ['status', '--porcelain', '-uall']);
   if (gitRes.status !== 0) {
     throw new ConfigError(`git status failed: ${gitRes.stderr.trim()}`);
@@ -1193,8 +1294,20 @@ function checkOwnership(cwd, ownedFiles, lawFilePaths, intactLawPaths, baseline)
   }
 
   /** @type {Set<string>} */
-  const unauthorizedSet = new Set();
+  const symlinkViolationsSet = new Set();
+  for (const relPath of new Set([...changedSet, ...ownedSet])) {
+    if (gitSymlinkPaths.has(relPath) || inspectWorkspacePath(cwd, relPath).kind === 'symlink') {
+      symlinkViolationsSet.add(relPath);
+      changedSet.add(relPath);
+    }
+  }
+
+  /** @type {Set<string>} */
+  const unauthorizedSet = new Set(symlinkViolationsSet);
   for (const relPath of changedSet) {
+    if (symlinkViolationsSet.has(relPath)) {
+      continue;
+    }
     if (intactLawSet.has(relPath)) {
       continue;
     }
@@ -1205,6 +1318,7 @@ function checkOwnership(cwd, ownedFiles, lawFilePaths, intactLawPaths, baseline)
 
   const changedFiles = Array.from(changedSet).sort(lexCompare);
   const unauthorizedFiles = Array.from(unauthorizedSet).sort(lexCompare);
+  const symlinkViolations = Array.from(symlinkViolationsSet).sort(lexCompare);
   const historyStatus = baseline.historyValid ? 'OK' : 'DIVERGED';
 
   return {
@@ -1212,6 +1326,7 @@ function checkOwnership(cwd, ownedFiles, lawFilePaths, intactLawPaths, baseline)
     diffPaths,
     changedFiles,
     unauthorizedFiles,
+    symlinkViolations,
     baselineMode: baseline.baselineMode,
     historyStatus,
     historyReason: baseline.historyReason,
@@ -1223,7 +1338,7 @@ function checkOwnership(cwd, ownedFiles, lawFilePaths, intactLawPaths, baseline)
  * Run Shield 3: anti-cheat & diff-size guard across modified/untracked owned files.
  * @param {string} cwd
  * @param {LawsManifest} manifest
- * @param {{ entries: GitStatusEntry[], diffPaths: Set<string> }} ownership
+ * @param {{ entries: GitStatusEntry[], diffPaths: Set<string>, symlinkViolations: string[] }} ownership
  * @param {BaselineState} baseline
  * @param {ScanMode} [scanMode]
  * @returns {{ status: 'CLEAN' | 'VIOLATION', scanMode: ScanMode, diffLines: number, maxDiffLines: number | null, findings: AntiCheatFinding[] }}
@@ -1244,6 +1359,7 @@ function checkAntiCheat(cwd, manifest, ownership, baseline, scanMode = 'line') {
   const ownedSet = new Set(manifest.ownedFiles.map((p) => normalizeRelPath(p)));
   const lawSet = new Set((manifest.lawFiles || []).map((lf) => normalizeRelPath(lf.path)));
   const allowlist = (manifest.allowlistPaths || []).map((p) => normalizeRelPath(p));
+  const symlinkViolationSet = new Set(ownership.symlinkViolations || []);
 
   /** @type {AntiCheatFinding[]} */
   const findings = [];
@@ -1259,14 +1375,27 @@ function checkAntiCheat(cwd, manifest, ownership, baseline, scanMode = 'line') {
     if (lawSet.has(relPath)) continue;
     const entry = entryByPath.get(relPath);
     const inDiff = ownership.diffPaths.has(relPath);
+    const pathInfo = inspectWorkspacePath(cwd, relPath);
+    if (pathInfo.kind === 'symlink' || symlinkViolationSet.has(relPath)) {
+      findings.push({
+        file: relPath,
+        line: 1,
+        ruleId: 'gate-symlink',
+        description: 'Symbolic link is forbidden in ownedFiles (bypasses diff/anti-cheat inspection)',
+        snippet:
+          pathInfo.kind === 'symlink'
+            ? `symlink ${pathInfo.symlinkSegment} -> ${pathInfo.target}`
+            : 'git mode 120000 symlink'
+      });
+      continue;
+    }
     if (!entry && !inDiff) continue;
 
     const skipScan = isAllowlisted(relPath, allowlist);
-    const absPath = path.resolve(cwd, relPath);
 
     if ((entry && entry.status === '??') || !baseline.diffRef || !baseline.headCommit) {
-      if (!fs.existsSync(absPath) || !fs.statSync(absPath).isFile()) continue;
-      const content = fs.readFileSync(absPath, 'utf8');
+      if (pathInfo.kind !== 'file') continue;
+      const content = fs.readFileSync(pathInfo.absPath, 'utf8');
       const rawLines = content.split(/\r?\n/);
       if (rawLines.length > 0 && rawLines[rawLines.length - 1] === '') {
         rawLines.pop();
@@ -1292,8 +1421,8 @@ function checkAntiCheat(cwd, manifest, ownership, baseline, scanMode = 'line') {
     const parsed = extractAddedLinesFromUnifiedDiff(diffRes.stdout);
     totalDiffLines += parsed.diffLines;
     if (!skipScan && parsed.addedLines.length > 0) {
-      if (scanMode === 'code-aware' && fs.existsSync(absPath) && fs.statSync(absPath).isFile()) {
-        const content = fs.readFileSync(absPath, 'utf8');
+      if (scanMode === 'code-aware' && pathInfo.kind === 'file') {
+        const content = fs.readFileSync(pathInfo.absPath, 'utf8');
         const projections = projectFileLines(content, detectLangSyntax(relPath));
         const addedNums = parsed.addedLines.map((n) => n.line);
         findings.push(...scanProjectedLinesForAntiCheat(relPath, addedNums, projections, rules));
@@ -1375,7 +1504,7 @@ function validateLawsManifest(raw) {
  */
 function parseArgs(args, booleanFlags) {
   /** @type {Record<string, string[]>} */
-  const flags = {};
+  const flags = Object.create(null);
   /** @type {string[]} */
   const positionals = [];
 
@@ -1415,7 +1544,7 @@ function parseArgs(args, booleanFlags) {
  * @returns {string | undefined}
  */
 function getOne(flags, key) {
-  const arr = flags[key];
+  const arr = Object.hasOwn(flags, key) ? flags[key] : undefined;
   return arr && arr.length > 0 ? arr[arr.length - 1] : undefined;
 }
 
@@ -1471,17 +1600,28 @@ function cmdInitLaws(args) {
   // Validate profiles & custom rules eagerly before freezing
   getAntiCheatRules(profiles, extraRules);
 
+  const gitSymlinkPaths = getGitSymlinkPaths(cwd);
+
   /** @type {FrozenLawFile[]} */
   const frozenLawFiles = [];
   for (const relPath of normLawPaths) {
-    const absPath = path.resolve(cwd, relPath);
-    if (!fs.existsSync(absPath) || !fs.statSync(absPath).isFile()) {
+    const info = inspectWorkspacePath(cwd, relPath);
+    if (info.kind === 'symlink' || gitSymlinkPaths.has(relPath)) {
+      throw new ConfigError(`Cannot freeze symlinked lawFile: ${relPath}`);
+    }
+    if (info.kind !== 'file') {
       throw new ConfigError(`Cannot freeze missing lawFile: ${relPath}`);
     }
     frozenLawFiles.push({
       path: relPath,
-      sha256: sha256File(absPath)
+      sha256: sha256File(info.absPath)
     });
+  }
+  for (const relPath of normOwnedPaths) {
+    const info = inspectWorkspacePath(cwd, relPath);
+    if (info.kind === 'symlink' || gitSymlinkPaths.has(relPath)) {
+      throw new ConfigError(`Cannot declare symlinked ownedFile: ${relPath}`);
+    }
   }
 
   /** @type {VerifyCommand[]} */
@@ -1611,7 +1751,8 @@ function cmdVerify(args) {
     relLawsPath = path.basename(lawsAbs);
   }
 
-  const lawsIntegrityRaw = checkLawsIntegrity(cwd, manifest.lawFiles);
+  const gitSymlinkPaths = getGitSymlinkPaths(cwd);
+  const lawsIntegrityRaw = checkLawsIntegrity(cwd, manifest.lawFiles, gitSymlinkPaths);
   const violatedLawSet = new Set(lawsIntegrityRaw.violations.map((v) => v.path));
   const intactLawPaths = manifest.lawFiles
     .map((lf) => normalizeRelPath(lf.path))
@@ -1638,7 +1779,8 @@ function cmdVerify(args) {
     manifest.ownedFiles,
     manifest.lawFiles.map((lf) => lf.path),
     intactLawPaths,
-    baseline
+    baseline,
+    gitSymlinkPaths
   );
   const scanModeFlag = getOne(flags, 'scan-mode');
   const scanMode = scanModeFlag !== undefined
@@ -1720,7 +1862,8 @@ function cmdVerify(args) {
         historyStatus: ownership.historyStatus,
         historyReason: ownership.historyReason,
         changedFiles: ownership.changedFiles,
-        unauthorizedFiles: ownership.unauthorizedFiles
+        unauthorizedFiles: ownership.unauthorizedFiles,
+        symlinkViolations: ownership.symlinkViolations
       },
       antiCheat,
       commands: commandsReport
@@ -1755,6 +1898,9 @@ function printVerifySummary(proof, outAbs, cwd) {
   const ownershipDetails = [];
   if (s.ownership.unauthorizedFiles.length > 0) {
     ownershipDetails.push(`unauthorized: ${s.ownership.unauthorizedFiles.join(', ')}`);
+  }
+  if (s.ownership.symlinkViolations && s.ownership.symlinkViolations.length > 0) {
+    ownershipDetails.push(`symlinks: ${s.ownership.symlinkViolations.join(', ')}`);
   }
   if (s.ownership.historyStatus === 'DIVERGED' && s.ownership.historyReason) {
     ownershipDetails.push(`history=DIVERGED: ${s.ownership.historyReason}`);
@@ -1826,7 +1972,8 @@ function cmdCheckReceipt(args) {
     reasons.push('laws manifest file modified after verification');
   }
 
-  const lawsIntegrity = checkLawsIntegrity(cwd, manifest.lawFiles);
+  const gitSymlinkPaths = getGitSymlinkPaths(cwd);
+  const lawsIntegrity = checkLawsIntegrity(cwd, manifest.lawFiles, gitSymlinkPaths);
   if (lawsIntegrity.status !== 'INTACT') {
     reasons.push(`lawFiles tampered: ${lawsIntegrity.violations.map((v) => `${v.path}:${v.reason}`).join(', ')}`);
   }
@@ -1848,10 +1995,14 @@ function cmdCheckReceipt(args) {
     manifest.ownedFiles,
     manifest.lawFiles.map((lf) => lf.path),
     intactLawPaths,
-    baseline
+    baseline,
+    gitSymlinkPaths
   );
   if (ownership.unauthorizedFiles.length > 0) {
     reasons.push(`unauthorized workspace edits: ${ownership.unauthorizedFiles.join(', ')}`);
+  }
+  if (ownership.symlinkViolations.length > 0) {
+    reasons.push(`symlink violations: ${ownership.symlinkViolations.join(', ')}`);
   }
 
   const fingerprintHead = baseline.baselineMode === 'baseCommit' ? (baseline.headCommit || 'UNBORN') : null;

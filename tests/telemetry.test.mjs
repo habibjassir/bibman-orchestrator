@@ -610,4 +610,16 @@ describe('Telemetry Budgets — OVER_BUDGET per role and coordinator', () => {
     const res = runTelemetryCli(['models', '--workspace', ws, '--json']);
     assert.equal(res.status, 2, res.stderr);
   });
+
+  it('SEC-03: rejects Object.prototype --preset keys (toString, constructor) with ConfigError exit 2', () => {
+    for (const badPreset of ['toString', 'constructor', '__proto__']) {
+      assert.throws(
+        () => telemetry.resolveDeclaredModels(REPO_ROOT, { preset: badPreset }),
+        telemetry.ConfigError
+      );
+      const res = runTelemetryCli(['models', '--workspace', REPO_ROOT, '--preset', badPreset]);
+      assert.equal(res.status, 2, `Expected exit 2 for --preset ${badPreset}`);
+      assert.match(res.stderr, /CONFIG_ERROR/);
+    }
+  });
 });

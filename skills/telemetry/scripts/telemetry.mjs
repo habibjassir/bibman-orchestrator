@@ -504,15 +504,15 @@ export function resolveDeclaredModels(workspaceDir, opts = {}) {
   const catalog = loadCatalogWithFallback(absWs);
 
   if (opts.preset) {
-    const tiers = catalog.presets[opts.preset];
+    const tiers = Object.hasOwn(catalog.presets, opts.preset) ? catalog.presets[opts.preset] : undefined;
     if (!tiers) {
       const available = Object.keys(catalog.presets).join(', ');
       throw new ConfigError(`Unknown preset "${opts.preset}". Available: ${available}`);
     }
     /** @type {Record<string, DeclaredRoleModel>} */
-    const roles = {};
+    const roles = Object.create(null);
     for (const [roleName, spec] of Object.entries(catalog.roles)) {
-      const model = tiers[spec.tier];
+      const model = Object.hasOwn(tiers, spec.tier) ? tiers[spec.tier] : 'inherit';
       roles[roleName] = {
         skill: spec.skill,
         tier: spec.tier,
@@ -542,7 +542,7 @@ export function resolveDeclaredModels(workspaceDir, opts = {}) {
     const raw = JSON.parse(fs.readFileSync(rolesJsonPath, 'utf8'));
     const highModel = (raw.tiers && raw.tiers.highTier) || 'inherit';
     /** @type {Record<string, DeclaredRoleModel>} */
-    const roles = {};
+    const roles = Object.create(null);
     for (const [roleName, entry] of Object.entries(raw.roles || {})) {
       const r = /** @type {any} */ (entry);
       const declaredModel = String(r.model || 'inherit');
@@ -577,7 +577,7 @@ export function resolveDeclaredModels(workspaceDir, opts = {}) {
   }
 
   /** @type {Record<string, DeclaredRoleModel>} */
-  const roles = {};
+  const roles = Object.create(null);
   let agentSourceDir = 'none';
   for (const relDir of ['.claude/agents', 'agents']) {
     const dir = path.join(absWs, relDir);
@@ -587,7 +587,9 @@ export function resolveDeclaredModels(workspaceDir, opts = {}) {
       if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
       const roleName = entry.name.slice(0, -3);
       const parsed = splitMarkdownFrontmatter(fs.readFileSync(path.join(dir, entry.name), 'utf8'));
-      const spec = catalog.roles[roleName] || { skill: 'custom', tier: 'highTier', access: 'unknown' };
+      const spec = Object.hasOwn(catalog.roles, roleName)
+        ? catalog.roles[roleName]
+        : { skill: 'custom', tier: 'highTier', access: 'unknown' };
       const declaredModel = parsed.fields.model || 'inherit';
       roles[roleName] = {
         skill: spec.skill,
@@ -1198,9 +1200,9 @@ export function discoverLocalTranscripts(workspaceDir, homeDir = os.homedir()) {
  */
 function parseArgs(args, booleanFlags, repeatableFlags = new Set()) {
   /** @type {Record<string, string>} */
-  const flags = {};
+  const flags = Object.create(null);
   /** @type {Record<string, string[]>} */
-  const lists = {};
+  const lists = Object.create(null);
 
   for (let i = 0; i < args.length; i++) {
     const token = args[i];
