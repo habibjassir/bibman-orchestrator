@@ -51,6 +51,7 @@ node adapters/install.mjs install --dest ~/.gemini/config/plugins/bibman-orchest
 | :--- | :--- | :--- | :--- |
 | `default` | `inherit` | `haiku` | `sonnet` |
 | `antigravity` | `inherit` | `flash` | `flash_lite` |
+| `gemini-cli` | `gemini-2.5-pro` | `gemini-2.5-flash` | `gemini-2.5-flash-lite` |
 | `tiered-strict` | `opus` | `haiku` | `sonnet` |
 | `openai` | `gpt-4.1` | `gpt-4.1-mini` | `gpt-4.1-mini` |
 | `local-oss` | `qwen2.5-coder:32b` | `qwen2.5-coder:7b` | `qwen2.5-coder:14b` |
@@ -88,6 +89,12 @@ When `--target open-skills` or `--target dual` is used, `install.mjs` writes `<d
   }
 }
 ```
+
+## Manifest Validation (`validatePluginManifest`)
+
+`adapters/install.mjs` also exports `validatePluginManifest(manifest)` (pure, side-effect-free validation returning `{ valid, errors }`), invoked automatically during `--target antigravity` packaging to verify `name`, `description`, `version` (SemVer 2.0.0), and optional `displayName`, `license`, `logo`, `author`, `homepage`, `repository`, and `suggestedPrompts` fields.
+
+---
 
 ## Verification
 

@@ -50,6 +50,12 @@
       "lowTier": "flash",
       "readOnly": "flash_lite"
     },
+    "gemini-cli": {
+      "description": "Google Gemini CLI asymmetric tiers (Gemini 2.5 Pro high, Flash low, Flash-Lite read-only)",
+      "highTier": "gemini-2.5-pro",
+      "lowTier": "gemini-2.5-flash",
+      "readOnly": "gemini-2.5-flash-lite"
+    },
     "tiered-strict": {
       "description": "Explicit strict tiers with dedicated high-reasoning model",
       "highTier": "opus",

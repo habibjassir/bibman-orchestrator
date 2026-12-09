@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Gemini CLI preset & manifest validator:** Added the `gemini-cli` model preset (`gemini-2.5-pro` / `gemini-2.5-flash` / `gemini-2.5-flash-lite`) in `adapters/presets.json` and exported pure `validatePluginManifest(manifest)` in `adapters/install.mjs` (enforced during `--target antigravity` packaging).
+
 ### Fixed
 - **Flat Antigravity plugin `.zip` root:** Packaged `bibman-orchestrator-antigravity-plugin.zip` in `.github/workflows/rust-release.yml` with `plugin.json` at the archive root so Windows/macOS archive extractors create a single-level plugin folder under `~/.gemini/config/plugins/`.
 
