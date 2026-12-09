@@ -421,3 +421,220 @@ describe('Security Audit CLI — Bounded Output for Coordinators (--summary, --p
     }
   });
 });
+
+describe('Security Audit Facts Pipeline — Extractors, Bundler, Verdict Validator & Self-Benchmark', () => {
+  it('extractFsOps detects symlink-unaware FS calls vs lstatSync / symlink_metadata in JS/TS and Rust', () => {
+    const jsUnsafe = [
+      'import fs from "node:fs";',
+      'if (fs.existsSync(p) && fs.statSync(p).isFile()) {',
+      '  return fs.readFileSync(p, "utf8");',
+      '}'
+    ].join('\n');
+    const resJs = auditScan.extractFsOps('src/gate.ts', jsUnsafe);
+    assert.ok(resJs);
+    assert.equal(resJs.hasUncheckedStatOrRead, true);
+    assert.deepEqual(resJs.symlinkOps, []);
+    assert.ok(resJs.ops.includes('statSync') && resJs.ops.includes('readFileSync'));
+
+    const jsSafe = [
+      'const st = fs.lstatSync(p);',
+      'if (st.isSymbolicLink()) throw new Error("symlink");',
+      'return fs.readFileSync(p, "utf8");'
+    ].join('\n');
+    const resJsSafe = auditScan.extractFsOps('src/safe.mjs', jsSafe);
+    assert.ok(resJsSafe);
+    assert.equal(resJsSafe.hasUncheckedStatOrRead, false);
+    assert.deepEqual(resJsSafe.symlinkOps, ['lstatSync']);
+
+    const rustUnsafe = 'if fs::metadata(&abs).map(|m| m.is_file()).unwrap_or(false) { let _ = fs::read_to_string(&abs); }\n';
+    const resRs = auditScan.extractFsOps('src/main.rs', rustUnsafe);
+    assert.ok(resRs);
+    assert.equal(resRs.hasUncheckedStatOrRead, true);
+    assert.deepEqual(resRs.symlinkOps, []);
+  });
+
+  it('extractValidatedFields + buildParityMatrix detects field and flag drift across sibling engines', () => {
+    const a = auditScan.extractValidatedFields(
+      'a.mjs',
+      'const m = validate(raw); if (raw.schemaVersion && raw.scanMode) parseScanMode(raw.scanMode); if (raw.taskId && raw.ownedFiles && raw.lawFiles && raw.profiles) {} const f = getOne(flags, "scan-mode"); const t = extra.target;'
+    );
+    const b = auditScan.extractValidatedFields(
+      'b.ts',
+      'const m = validate(raw); if (raw.schemaVersion && raw.taskId && raw.ownedFiles && raw.lawFiles && raw.profiles) {}'
+    );
+    assert.ok(a && b);
+    const matrix = auditScan.buildParityMatrix([a, b]);
+    assert.equal(matrix.length, 1);
+    const missingFromB = matrix[0].divergences.filter((d) => d.missingIn.includes('b.ts')).map((d) => d.field);
+    assert.ok(missingFromB.includes('scanMode'));
+    assert.ok(missingFromB.includes('scan-mode'));
+    assert.ok(missingFromB.includes('target'));
+  });
+
+  it('extractDictLookups flags unguarded lookups, ignores loop indices and Object.hasOwn guards', () => {
+    const code = [
+      'function run(presets, name, items, i) {',
+      '  const x = items[i];',
+      '  const y = presets[name];',
+      '  const z = Object.hasOwn(presets, name) ? presets[name] : null;',
+      '  return [x, y, z];',
+      '}'
+    ].join('\n');
+    const res = auditScan.extractDictLookups('src/presets.mjs', code);
+    assert.ok(res);
+    assert.deepEqual(
+      res.unguarded.map((u) => u.expr),
+      ['presets[name]']
+    );
+    assert.equal(res.unguarded[0].line, 3);
+    assert.equal(res.unguarded[0].occurrences, 1);
+  });
+
+  it('facts CLI writes zero files by default and reuses/invalidates --cache-dir across edits', () => {
+    const repo = makeTempRepo();
+    const cacheDir = path.join(os.tmpdir(), `bibman-facts-cache-${process.pid}-${Date.now()}`);
+    tempDirs.push(cacheDir);
+    fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'src', 'a.mjs'), 'export function f(map, k) { return map[k]; }\n', 'utf8');
+    spawnSync('git', ['add', '.'], { cwd: repo });
+    spawnSync('git', ['commit', '-m', 'chore: init'], { cwd: repo });
+
+    // Without --cache-dir -> zero cache writes inside repo
+    const noCache = runAuditCli(['facts', '--workspace', repo, '--json']);
+    assert.equal(noCache.status, 0, noCache.stderr);
+    const noCacheData = JSON.parse(noCache.stdout);
+    assert.equal(noCacheData.cache.enabled, false);
+    assert.equal(spawnSync('git', ['status', '--porcelain'], { cwd: repo, encoding: 'utf8' }).stdout.trim(), '');
+
+    // First cached run -> miss, second unchanged -> hit, after edit -> miss
+    const run1 = JSON.parse(runAuditCli(['facts', '--workspace', repo, '--cache-dir', cacheDir, '--json']).stdout);
+    assert.equal(run1.cache.enabled, true);
+    assert.equal(run1.cache.misses, 1);
+    assert.equal(run1.cache.hits, 0);
+
+    const run2 = JSON.parse(runAuditCli(['facts', '--workspace', repo, '--cache-dir', cacheDir, '--json']).stdout);
+    assert.equal(run2.cache.hits, 1);
+    assert.equal(run2.cache.misses, 0);
+
+    fs.writeFileSync(path.join(repo, 'src', 'a.mjs'), 'export function f(map, k) { return Object.hasOwn(map, k) ? map[k] : null; }\n', 'utf8');
+    const run3 = JSON.parse(runAuditCli(['facts', '--workspace', repo, '--cache-dir', cacheDir, '--json']).stdout);
+    assert.equal(run3.cache.misses, 1);
+    assert.equal(run3.dictLookups.length, 0);
+  });
+
+  it('bundle CLI packages exact redacted ranges + bundleSha256 and rejects traversal', () => {
+    const fakePat = 'ghp_' + 'Z1y2X3w4V5u6T7s8R9q0P1o2N3m4L5k6J7i8';
+    const repo = makeTempRepo();
+    fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, 'src', 'target.mjs'),
+      ['// header', `const tok = "${fakePat}";`, 'export function ok() { return 1; }'].join('\n'),
+      'utf8'
+    );
+
+    const bundleRes = runAuditCli([
+      'bundle',
+      '--workspace',
+      repo,
+      '--id',
+      'HYP-01',
+      '--claim',
+      'Inspect line 2',
+      '--range',
+      'src/target.mjs:2-3',
+      '--json'
+    ]);
+    assert.equal(bundleRes.status, 0, bundleRes.stderr);
+    const bundleData = JSON.parse(bundleRes.stdout);
+    assert.equal(bundleData.hypotheses.length, 1);
+    assert.match(bundleData.hypotheses[0].bundleSha256, /^[a-f0-9]{64}$/);
+    assert.equal(bundleData.hypotheses[0].snippets[0].lines.length, 2);
+    assert.doesNotMatch(bundleRes.stdout, new RegExp(fakePat));
+    assert.match(bundleRes.stdout, /<REDACTED_SECRET>/);
+
+    const badTraversal = runAuditCli([
+      'bundle',
+      '--workspace',
+      repo,
+      '--range',
+      '../outside.js:1-2'
+    ]);
+    assert.equal(badTraversal.status, 2);
+  });
+
+  it('validate-verdicts CLI accepts real file:line citations and rejects hallucinated lines or missing citations', () => {
+    const dir = makeTempRepo();
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'src', 'mod.js'), 'const a = 1;\nconst b = 2;\n', 'utf8');
+
+    const validPath = path.join(dir, 'verdicts-ok.json');
+    fs.writeFileSync(
+      validPath,
+      JSON.stringify({
+        verdicts: [
+          { id: 'HYP-01', status: 'CONFIRMED', severity: 'High', citations: [{ file: 'src/mod.js', line: 2 }], summary: 'Confirmed' },
+          { id: 'HYP-02', status: 'REFUTED', citations: [{ file: 'src/mod.js', line: 1 }], summary: 'Guarded' }
+        ]
+      }),
+      'utf8'
+    );
+    const okRes = runAuditCli(['validate-verdicts', '--workspace', dir, '--verdicts', validPath, '--json']);
+    assert.equal(okRes.status, 0, okRes.stderr);
+    const okData = JSON.parse(okRes.stdout);
+    assert.equal(okData.valid, true);
+    assert.equal(okData.summary.confirmed, 1);
+    assert.equal(okData.summary.refuted, 1);
+
+    const badPath = path.join(dir, 'verdicts-bad.json');
+    fs.writeFileSync(
+      badPath,
+      JSON.stringify({
+        verdicts: [
+          { id: 'HYP-01', status: 'CONFIRMED', citations: [{ file: 'src/mod.js', line: 99 }], summary: 'Line out of bounds' },
+          { id: 'HYP-02', status: 'CONFIRMED', citations: [], summary: 'Missing citations' }
+        ]
+      }),
+      'utf8'
+    );
+    const badRes = runAuditCli(['validate-verdicts', '--workspace', dir, '--verdicts', badPath, '--json']);
+    assert.equal(badRes.status, 1);
+    const badData = JSON.parse(badRes.stdout);
+    assert.equal(badData.valid, false);
+    assert.equal(badData.errors.length, 2);
+  });
+
+  it('Self-benchmark: repository facts extraction surfaces SEC-01/02/03 classes in < 10k estimated tokens', () => {
+    const res = runAuditCli(['facts', '--workspace', REPO_ROOT, '--json']);
+    assert.equal(res.status, 0, res.stderr);
+    const facts = JSON.parse(res.stdout);
+
+    assert.ok(facts.estimatedTokens > 0 && facts.estimatedTokens < 10000, `Unexpected facts token count: ${facts.estimatedTokens}`);
+    assert.equal(facts.cache.enabled, false);
+
+    // SEC-01 class: all three gate engines perform stat/read/metadata ops without lstat/symlink_metadata
+    const fsByFile = Object.fromEntries(facts.fsOps.map((f) => [f.file, f]));
+    for (const gateFile of ['skills/proofstack/scripts/gate.mjs', 'engines/ts/gate.ts', 'engines/rust/src/main.rs']) {
+      assert.ok(fsByFile[gateFile], `Expected fsOps entry for ${gateFile}`);
+      assert.equal(fsByFile[gateFile].hasUncheckedStatOrRead, true);
+    }
+
+    // SEC-02 class: auto-clustered parity matrix shows gate.ts missing scanMode, scan-mode, and target
+    assert.ok(facts.parityMatrix.length >= 1);
+    const gateGroup = facts.parityMatrix.find(
+      (g) => g.files.includes('engines/ts/gate.ts') && g.files.includes('skills/proofstack/scripts/gate.mjs')
+    );
+    assert.ok(gateGroup, 'Expected auto-detected multi-engine parity group');
+    const missingInTs = gateGroup.divergences
+      .filter((d) => d.missingIn.includes('engines/ts/gate.ts'))
+      .map((d) => d.field);
+    assert.ok(missingInTs.includes('scanMode'));
+    assert.ok(missingInTs.includes('scan-mode'));
+    assert.ok(missingInTs.includes('target'));
+
+    // SEC-03 class: unguarded dictionary lookups detected in installer, gate, and telemetry
+    const dictFiles = new Set(facts.dictLookups.map((d) => d.file));
+    assert.ok(dictFiles.has('adapters/install.mjs'));
+    assert.ok(dictFiles.has('skills/proofstack/scripts/gate.mjs'));
+    assert.ok(dictFiles.has('skills/telemetry/scripts/telemetry.mjs'));
+  });
+});
