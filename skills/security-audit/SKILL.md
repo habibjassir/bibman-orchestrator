@@ -1,13 +1,25 @@
 ---
 name: security-audit
 description: Read-only adversarial security and privacy audit workflow. Uncovers design gaps, protocol/state-machine bypasses, code vulnerabilities, injections, authz/permission flaws, secret/workstation-path leaks, and CI/GitHub Actions workflow risks using a 0-token static pre-scanner, parallel scouts, and a strict 4-proof adversarial disproof gate (zero false positives without file:line evidence), with an optional approval-gated bridge to /proofstack bugfix playbooks.
-argument-hint: "[full-repo | --diff <git-ref> | target slice/module]"
+argument-hint: "[full-repo | --diff <git-ref> | --mode facts|deep | target slice/module]"
 disable-model-invocation: false
 ---
 
 # Security Audit — Zero-Token Pre-Scan & Adversarial Disproof
 
 Audit repositories or diffs in **strictly READ-ONLY defensive mode** across architecture, protocol invariants, source code, secrets/privacy, and CI/CD workflows — filtering every candidate through an adversarial disproof pass so **zero unverified findings or `file:line`-free claims** ever enter the final report.
+
+---
+
+## Execution Modes (`--mode facts` vs `--mode deep`)
+
+- **`--mode facts` (Fast Facts Pipeline — low token budget):**
+  1. Run `node skills/security-audit/scripts/audit-scan.mjs facts --json` (add `--diff <git-ref>` for PRs, or `--cache-dir <dir>` outside git to reuse per-file SHA-256 facts). Extracts filesystem symlink-awareness, cross-module field parity divergences, and unguarded dictionary lookups (`0` LLM tokens).
+  2. Run `node skills/security-audit/scripts/audit-scan.mjs scan --summary --json` (and compact per-slice pointers when needed).
+  3. Generate candidate hypotheses from the compact tables + documented invariants (no source-reading tool loops).
+  4. Package exact line ranges via `node skills/security-audit/scripts/audit-scan.mjs bundle --request <req.json> --json` (or `--range <file:start-end>`), judge each closed evidence bundle (`<= 2` evidence rounds), and verify citations mechanically with `node skills/security-audit/scripts/audit-scan.mjs validate-verdicts --verdicts <file.json> --json`.
+- **`--mode deep` (Exploratory Scout + Auditor Waves):**
+  Runs the bounded Phases 1–4 subagent workflow below to hunt for novel vulnerability classes not yet covered by deterministic extractors; graduate newly discovered classes into `skills/security-audit/scripts/facts.mjs`.
 
 ---
 
