@@ -656,7 +656,7 @@ export function getAntiCheatRules(profileNames, extraRules = []) {
   const seenIds = new Set();
 
   for (const profile of profileNames) {
-    const defs = BUILTIN_PROFILES[profile];
+    const defs = Object.hasOwn(BUILTIN_PROFILES, profile) ? BUILTIN_PROFILES[profile] : undefined;
     if (!defs) {
       throw new ConfigError(
         `Unknown anti-cheat profile "${profile}". Available: ${Object.keys(BUILTIN_PROFILES).join(', ')}`
@@ -670,7 +670,7 @@ export function getAntiCheatRules(profileNames, extraRules = []) {
         regex: new RegExp(def.pattern),
         description: def.description,
         profile,
-        target: BUILTIN_RULE_TARGETS[def.id] || 'any'
+        target: Object.hasOwn(BUILTIN_RULE_TARGETS, def.id) ? BUILTIN_RULE_TARGETS[def.id] : 'any'
       });
     }
   }
@@ -1504,7 +1504,7 @@ function validateLawsManifest(raw) {
  */
 function parseArgs(args, booleanFlags) {
   /** @type {Record<string, string[]>} */
-  const flags = {};
+  const flags = Object.create(null);
   /** @type {string[]} */
   const positionals = [];
 
@@ -1544,7 +1544,7 @@ function parseArgs(args, booleanFlags) {
  * @returns {string | undefined}
  */
 function getOne(flags, key) {
-  const arr = flags[key];
+  const arr = Object.hasOwn(flags, key) ? flags[key] : undefined;
   return arr && arr.length > 0 ? arr[arr.length - 1] : undefined;
 }
 

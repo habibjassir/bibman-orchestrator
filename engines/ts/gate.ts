@@ -665,7 +665,7 @@ export function getAntiCheatRules(
   const seenIds = new Set<string>();
 
   for (const profile of profileNames) {
-    const defs = BUILTIN_PROFILES[profile];
+    const defs = Object.hasOwn(BUILTIN_PROFILES, profile) ? BUILTIN_PROFILES[profile] : undefined;
     if (!defs) {
       throw new ConfigError(
         `Unknown anti-cheat profile "${profile}". Available: ${Object.keys(BUILTIN_PROFILES).join(', ')}`
@@ -1403,7 +1403,7 @@ function parseArgs(
   args: string[],
   booleanFlags: Set<string>
 ): { flags: Record<string, string[]>; positionals: string[] } {
-  const flags: Record<string, string[]> = {};
+  const flags: Record<string, string[]> = Object.create(null);
   const positionals: string[] = [];
 
   for (let i = 0; i < args.length; i++) {
@@ -1437,7 +1437,7 @@ function parseArgs(
 }
 
 function getOne(flags: Record<string, string[]>, key: string): string | undefined {
-  const arr = flags[key];
+  const arr = Object.hasOwn(flags, key) ? flags[key] : undefined;
   return arr && arr.length > 0 ? arr[arr.length - 1] : undefined;
 }
 

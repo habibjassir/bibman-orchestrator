@@ -153,7 +153,10 @@ describe('Proofstack Protocol v1 — CLI Conformance', () => {
     const data = JSON.parse(res.stdout);
     assert.equal(data.schemaVersion, '1.0');
     for (const name of ['generic', 'typescript', 'javascript', 'python', 'rust', 'go', 'java']) {
-      assert.ok(Array.isArray(data.profiles[name]), `Missing profile ${name}`);
+      assert.ok(
+        Object.hasOwn(data.profiles, name) && Array.isArray(data.profiles[name]),
+        `Missing profile ${name}`
+      );
       assert.ok(data.profiles[name].length > 0, `Empty profile ${name}`);
     }
   });
@@ -1051,6 +1054,37 @@ describe('Proofstack Protocol v1 — CLI Conformance', () => {
       repo
     );
     assert.equal(malformedCheckRes.status, 2);
+  });
+
+  it('SEC-03: rejects Object.prototype profile keys (toString, constructor) with CONFIG_ERROR exit 2', () => {
+    const repo = createTempGitRepo({
+      'src/impl.ts': 'export const ok = true;\n'
+    });
+    for (const badProfile of ['toString', 'constructor']) {
+      const cliRes = runEngine(
+        ['init-laws', '--task', 'proto-01', '--owned', 'src/impl.ts', '--profile', badProfile],
+        repo
+      );
+      assert.equal(cliRes.status, 2);
+      assert.match(cliRes.stderr, /CONFIG_ERROR/);
+
+      const specRel = `.proofstack/proto-${badProfile}.json`;
+      const specAbs = path.join(repo, specRel);
+      fs.mkdirSync(path.dirname(specAbs), { recursive: true });
+      fs.writeFileSync(
+        specAbs,
+        JSON.stringify({
+          taskId: `proto-${badProfile}`,
+          profiles: [badProfile],
+          lawFiles: [],
+          ownedFiles: ['src/impl.ts']
+        }),
+        'utf8'
+      );
+      const specRes = runEngine(['init-laws', '--from-spec', specRel], repo);
+      assert.equal(specRes.status, 2);
+      assert.match(specRes.stderr, /CONFIG_ERROR/);
+    }
   });
 });
 
