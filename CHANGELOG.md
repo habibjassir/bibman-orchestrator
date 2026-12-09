@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- **Verification & zip extraction docs:** Simplified [docs/signing-and-verification.md](docs/signing-and-verification.md) for end-release verification (`SHA256SUMS.txt`, `gh attestation verify`, source builds) and updated `bibman-orchestrator-antigravity-plugin.zip` extraction target to `~/.gemini/config/plugins/` across READMEs, `docs/installation.md`, and `.github/workflows/rust-release.yml`.
+
+### Removed
+- **Unused code signing policy:** Removed `docs/code-signing-policy.md` and stale links to it.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

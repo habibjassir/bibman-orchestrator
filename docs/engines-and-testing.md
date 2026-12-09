@@ -71,8 +71,7 @@ docs/
 ├── workflows.md                 # Detailed /orchestrator and /proofstack flows
 ├── installation.md              # Provider setup & portable installer guide
 ├── engines-and-testing.md       # Gate engines, repo tree & conformance suite commands
-├── signing-and-verification.md  # Checksums, Sigstore attestations & Homebrew/Cargo setup
-├── code-signing-policy.md       # Signing governance reference
+├── signing-and-verification.md  # Checksums, Sigstore attestations & source install
 ├── privacy-policy.md            # Local-only operation & network disclosure
 └── roadmap.md                   # Completed increments & planned milestones
 

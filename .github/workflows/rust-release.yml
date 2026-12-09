@@ -142,7 +142,7 @@ jobs:
 
           All binaries and the drop-in Antigravity plugin zip include SHA-256 checksums (`SHA256SUMS.txt`) and cryptographic GitHub Artifact Attestations (Sigstore / SLSA) generated on GitHub-hosted runners.
 
-          - **Drop-in Antigravity plugin:** Extract `bibman-orchestrator-antigravity-plugin.zip` into `~/.gemini/config/plugins/bibman-orchestrator/` (no terminal installation required).
+          - **Drop-in Antigravity plugin:** Extract `bibman-orchestrator-antigravity-plugin.zip` into `~/.gemini/config/plugins/` (unpacks to `~/.gemini/config/plugins/bibman-orchestrator/plugin.json`, no terminal required).
           - **Verify downloads:** Run `gh attestation verify <asset> --repo habibjassir/bibman-orchestrator` and compare hashes against `SHA256SUMS.txt`.
           - [Signing, Checksums & Attestation Verification](https://github.com/habibjassir/bibman-orchestrator/blob/main/docs/signing-and-verification.md)
           - [Privacy Policy](https://github.com/habibjassir/bibman-orchestrator/blob/main/docs/privacy-policy.md)
