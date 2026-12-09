@@ -29,6 +29,14 @@ const PLUGIN_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SEMVER_RE =
   /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
 
+/** @type {Record<string, readonly string[]>} */
+const ANTIGRAVITY_TOOLS_BY_ACCESS = {
+  'read-only': ['read_file', 'run_command'],
+  'read-only-exec': ['read_file', 'run_command'],
+  'owned-write': ['read_file', 'write_file', 'edit_file', 'run_command'],
+  'law-write': ['read_file', 'write_file', 'edit_file', 'run_command']
+};
+
 class ConfigError extends Error {
   /** @param {string} message */
   constructor(message) {
@@ -80,6 +88,28 @@ export function resolveModelTiers(catalog, presetName, overrides = {}) {
 }
 
 /**
+ * Split an agent markdown file into YAML frontmatter lines, body lines, and EOL.
+ * @param {string} markdownContent
+ * @returns {{ eol: string, frontmatter: string[], body: string[] }}
+ */
+function splitAgentFrontmatter(markdownContent) {
+  const eol = markdownContent.includes('\r\n') ? '\r\n' : '\n';
+  const lines = markdownContent.split(/\r?\n/);
+  if (lines[0] !== '---') {
+    throw new ConfigError('Agent file does not start with YAML frontmatter (---).');
+  }
+  const endIdx = lines.indexOf('---', 1);
+  if (endIdx === -1) {
+    throw new ConfigError('Agent file has unclosed YAML frontmatter.');
+  }
+  return {
+    eol,
+    frontmatter: lines.slice(1, endIdx),
+    body: lines.slice(endIdx + 1)
+  };
+}
+
+/**
  * Rewrite only the `model:` field inside YAML frontmatter of an agent markdown file.
  * @param {string} markdownContent
  * @param {string} newModel
@@ -89,27 +119,11 @@ export function rewriteAgentFrontmatterModel(markdownContent, newModel) {
   if (!newModel || !newModel.trim()) {
     throw new ConfigError('Replacement model identifier cannot be empty.');
   }
-  const eol = markdownContent.includes('\r\n') ? '\r\n' : '\n';
-  const lines = markdownContent.split(/\r?\n/);
-  if (lines[0] !== '---') {
-    throw new ConfigError('Agent file does not start with YAML frontmatter (---).');
-  }
-
-  let endIdx = -1;
-  for (let i = 1; i < lines.length; i++) {
-    if (lines[i] === '---') {
-      endIdx = i;
-      break;
-    }
-  }
-  if (endIdx === -1) {
-    throw new ConfigError('Agent file has unclosed YAML frontmatter.');
-  }
-
+  const { eol, frontmatter, body } = splitAgentFrontmatter(markdownContent);
   let replaced = false;
-  for (let i = 1; i < endIdx; i++) {
-    if (/^model:\s*/.test(lines[i])) {
-      lines[i] = `model: ${newModel.trim()}`;
+  for (let i = 0; i < frontmatter.length; i++) {
+    if (/^model:\s*/.test(frontmatter[i])) {
+      frontmatter[i] = `model: ${newModel.trim()}`;
       replaced = true;
       break;
     }
@@ -117,7 +131,50 @@ export function rewriteAgentFrontmatterModel(markdownContent, newModel) {
   if (!replaced) {
     throw new ConfigError('Agent frontmatter is missing a "model:" field.');
   }
-  return lines.join(eol);
+  return ['---', ...frontmatter, '---', ...body].join(eol);
+}
+
+/**
+ * Rewrite agent YAML frontmatter tool lists and Claude-only keys into Antigravity's native subagent schema.
+ * @param {string} markdownContent
+ * @param {string} access
+ * @returns {string}
+ */
+export function rewriteAgentFrontmatterForAntigravity(markdownContent, access) {
+  if (!Object.prototype.hasOwnProperty.call(ANTIGRAVITY_TOOLS_BY_ACCESS, access)) {
+    throw new ConfigError(`Unknown agent access level "${access}".`);
+  }
+  const nativeTools = ANTIGRAVITY_TOOLS_BY_ACCESS[access];
+  const { eol, frontmatter, body } = splitAgentFrontmatter(markdownContent);
+
+  /** @type {string[]} */
+  const filtered = [];
+  let skipIndentedList = false;
+
+  for (const line of frontmatter) {
+    if (skipIndentedList && /^\s+/.test(line)) {
+      continue;
+    }
+    skipIndentedList = false;
+
+    if (/^(tools|disallowedTools):\s*$/.test(line)) {
+      skipIndentedList = true;
+      continue;
+    }
+    if (/^(tools|disallowedTools|maxTurns|mainAgent|subagent):/.test(line)) {
+      continue;
+    }
+    filtered.push(line);
+  }
+
+  const antigravityFields = [
+    'tools:',
+    ...nativeTools.map((tool) => `  - ${tool}`),
+    'mainAgent: false',
+    'subagent: true'
+  ];
+
+  return ['---', ...filtered, ...antigravityFields, '---', ...body].join(eol);
 }
 
 /**
@@ -443,18 +500,31 @@ function installSkillsInto({ selectedSkills, dstSkillsRoot, engine, gateCommand,
  *   dstAgentsRoot: string,
  *   tiers: TierModels,
  *   gateCommand: string,
+ *   agentFormat?: 'claude' | 'antigravity',
  *   dryRun: boolean,
  *   writtenAbsPaths: string[]
  * }} opts
  */
-function installAgentsInto({ catalog, selectedSkillSet, dstAgentsRoot, tiers, gateCommand, dryRun, writtenAbsPaths }) {
+function installAgentsInto({
+  catalog,
+  selectedSkillSet,
+  dstAgentsRoot,
+  tiers,
+  gateCommand,
+  agentFormat = 'claude',
+  dryRun,
+  writtenAbsPaths
+}) {
   for (const [roleName, spec] of Object.entries(catalog.roles)) {
     if (!selectedSkillSet.has(spec.skill)) continue;
     const srcAgent = path.join(REPO_ROOT, 'agents', `${roleName}.md`);
     const dstAgent = path.join(dstAgentsRoot, `${roleName}.md`);
     const rawAgent = fs.readFileSync(srcAgent, 'utf8');
-    const rewrittenModel = rewriteAgentFrontmatterModel(rawAgent, tiers[spec.tier]);
-    const rewritten = rewriteGateCommand(rewrittenModel, gateCommand);
+    let rewritten = rewriteAgentFrontmatterModel(rawAgent, tiers[spec.tier]);
+    if (agentFormat === 'antigravity') {
+      rewritten = rewriteAgentFrontmatterForAntigravity(rewritten, spec.access);
+    }
+    rewritten = rewriteGateCommand(rewritten, gateCommand);
     writtenAbsPaths.push(dstAgent);
     if (!dryRun) {
       fs.mkdirSync(path.dirname(dstAgent), { recursive: true });
@@ -558,6 +628,15 @@ function cmdInstall(args) {
   }
 
   if (installAntigravity) {
+    const srcManifest = path.join(REPO_ROOT, 'plugin.json');
+    const dstManifest = path.join(dest, 'plugin.json');
+    const manifestData = JSON.parse(fs.readFileSync(srcManifest, 'utf8'));
+    manifestData.logo = 'assets/logo.png';
+    const manifestCheck = validatePluginManifest(manifestData);
+    if (!manifestCheck.valid) {
+      throw new ConfigError(`Invalid plugin manifest: ${manifestCheck.errors.join('; ')}`);
+    }
+
     const agyGateCmd = resolveGateCommand(engine, 'skills');
     installSkillsInto({
       selectedSkills,
@@ -573,18 +652,11 @@ function cmdInstall(args) {
       dstAgentsRoot: path.join(dest, 'agents'),
       tiers,
       gateCommand: agyGateCmd,
+      agentFormat: 'antigravity',
       dryRun,
       writtenAbsPaths
     });
 
-    const srcManifest = path.join(REPO_ROOT, 'plugin.json');
-    const dstManifest = path.join(dest, 'plugin.json');
-    const manifestData = JSON.parse(fs.readFileSync(srcManifest, 'utf8'));
-    manifestData.logo = 'assets/logo.png';
-    const manifestCheck = validatePluginManifest(manifestData);
-    if (!manifestCheck.valid) {
-      throw new ConfigError(`Invalid plugin manifest: ${manifestCheck.errors.join('; ')}`);
-    }
     writtenAbsPaths.push(dstManifest);
     if (!dryRun) {
       fs.mkdirSync(dest, { recursive: true });

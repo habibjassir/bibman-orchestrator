@@ -130,6 +130,59 @@ describe('Multi-Provider Installer — Unit Tests', () => {
     assert.equal(claudeManifest.name, 'bibman-orchestrator');
     assert.equal(claudeManifest.license, 'MIT');
   });
+
+  it('rewriteAgentFrontmatterForAntigravity translates tool names, strips Claude-only keys, and preserves body', () => {
+    const writerSample = [
+      '---',
+      'name: lawgiver',
+      'description: Spec author',
+      'model: inherit',
+      'tools:',
+      '  - Read',
+      '  - Write',
+      '  - Edit',
+      '  - Glob',
+      '  - Grep',
+      '  - Bash',
+      'maxTurns: 25',
+      '---',
+      '',
+      'Body instructions stay verbatim.'
+    ].join('\n');
+
+    const rewrittenWriter = installer.rewriteAgentFrontmatterForAntigravity(writerSample, 'law-write');
+    assert.match(rewrittenWriter, /tools:\n  - read_file\n  - write_file\n  - edit_file\n  - run_command\nmainAgent: false\nsubagent: true/);
+    assert.doesNotMatch(rewrittenWriter, /\b(Read|Write|Edit|Glob|Grep|Bash|maxTurns|disallowedTools)\b/);
+    assert.ok(rewrittenWriter.endsWith('Body instructions stay verbatim.'));
+    assert.equal(installer.rewriteAgentFrontmatterForAntigravity(rewrittenWriter, 'law-write'), rewrittenWriter);
+
+    const roSample = [
+      '---',
+      'name: formal-auditor',
+      'description: Read-only auditor',
+      'model: inherit',
+      'tools:',
+      '  - Read',
+      '  - Grep',
+      '  - Glob',
+      '  - Bash',
+      'disallowedTools:',
+      '  - Write',
+      '  - Edit',
+      '  - NotebookEdit',
+      'maxTurns: 20',
+      '---',
+      '',
+      'Audit rules.'
+    ].join('\n');
+
+    const rewrittenRo = installer.rewriteAgentFrontmatterForAntigravity(roSample, 'read-only');
+    assert.match(rewrittenRo, /tools:\n  - read_file\n  - run_command\nmainAgent: false\nsubagent: true/);
+    assert.doesNotMatch(rewrittenRo, /\b(write_file|edit_file|disallowedTools|maxTurns|Bash)\b|^\s+-\s+(Read|Write|Edit|Glob|Grep|Bash)$/m);
+    assert.ok(rewrittenRo.endsWith('Audit rules.'));
+
+    assert.throws(() => installer.rewriteAgentFrontmatterForAntigravity(roSample, 'unknown-access'));
+  });
 });
 
 describe('Multi-Provider Installer — CLI Integration Tests', () => {
@@ -161,6 +214,8 @@ describe('Multi-Provider Installer — CLI Integration Tests', () => {
     const claudeSkillMd = fs.readFileSync(path.join(dest, '.claude/skills/proofstack/SKILL.md'), 'utf8');
     assert.match(claudeSkillMd, /node \.claude\/skills\/proofstack\/scripts\/gate\.mjs verify/);
     assert.match(lawgiverMd, /node \.claude\/skills\/proofstack\/scripts\/gate\.mjs init-laws/);
+    assert.match(lawgiverMd, /- Bash$/m);
+    assert.match(fs.readFileSync(path.join(dest, '.claude/agents/formal-auditor.md'), 'utf8'), /^disallowedTools:/m);
 
     const second = runInstaller(['install', '--dest', dest, '--target', 'claude', '--preset', 'openai', '--json']);
     assert.equal(second.status, 0, second.stderr);
@@ -263,6 +318,23 @@ describe('Multi-Provider Installer — CLI Integration Tests', () => {
     assert.match(fs.readFileSync(path.join(dest, 'agents/lawgiver.md'), 'utf8'), /^model: inherit$/m);
     assert.match(fs.readFileSync(path.join(dest, 'agents/worker-lite.md'), 'utf8'), /^model: flash$/m);
     assert.match(fs.readFileSync(path.join(dest, 'agents/verifier.md'), 'utf8'), /^model: flash_lite$/m);
+
+    for (const writerRole of ['lawgiver', 'worker-lite', 'implementer']) {
+      const md = fs.readFileSync(path.join(dest, `agents/${writerRole}.md`), 'utf8');
+      assert.match(md, /  - read_file\r?\n  - write_file\r?\n  - edit_file\r?\n  - run_command/);
+      assert.match(md, /^mainAgent: false$/m);
+      assert.match(md, /^subagent: true$/m);
+      assert.doesNotMatch(md, /^disallowedTools:|^maxTurns:|\s+-\s+(Read|Write|Edit|Glob|Grep|Bash)$/m);
+    }
+
+    for (const roRole of ['formal-auditor', 'reviewer', 'verifier', 'explorer']) {
+      const md = fs.readFileSync(path.join(dest, `agents/${roRole}.md`), 'utf8');
+      assert.match(md, /  - read_file\r?\n  - run_command/);
+      assert.doesNotMatch(md, /write_file|edit_file/);
+      assert.match(md, /^mainAgent: false$/m);
+      assert.match(md, /^subagent: true$/m);
+      assert.doesNotMatch(md, /^disallowedTools:|^maxTurns:|\s+-\s+(Read|Write|Edit|Glob|Grep|Bash)$/m);
+    }
   });
 
   it('--dry-run makes zero filesystem writes while reporting planned files', () => {
