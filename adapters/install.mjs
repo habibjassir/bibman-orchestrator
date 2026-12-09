@@ -25,6 +25,9 @@ const DEFAULT_PRESETS_PATH = path.join(__dirname, 'presets.json');
 const VALID_TARGETS = new Set(['claude', 'open-skills', 'dual', 'antigravity']);
 const VALID_SKILLS = new Set(['all', 'proofstack', 'orchestrator']);
 const VALID_ENGINES = new Set(['node', 'ts', 'rust']);
+const PLUGIN_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const SEMVER_RE =
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
 
 class ConfigError extends Error {
   /** @param {string} message */
@@ -201,6 +204,95 @@ export function buildRolesManifest(opts) {
     },
     roles
   };
+}
+
+/** @param {unknown} value @returns {boolean} */
+function isNonEmptyString(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+/** @param {unknown} value @returns {boolean} */
+function isValidHttpUrl(value) {
+  if (typeof value !== 'string' || value.trim() !== value || value.length === 0) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validate a plugin manifest object without mutating it or performing I/O.
+ * @param {unknown} manifest
+ * @returns {{ valid: boolean, errors: string[] }}
+ */
+export function validatePluginManifest(manifest) {
+  if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    return { valid: false, errors: ['Manifest must be a non-null JSON object.'] };
+  }
+  const m = /** @type {Record<string, unknown>} */ (manifest);
+  /** @type {string[]} */
+  const errors = [];
+
+  if (typeof m.name !== 'string' || !PLUGIN_NAME_RE.test(m.name)) {
+    errors.push('Manifest "name" must be a non-empty lowercase kebab-case string.');
+  }
+  if (!isNonEmptyString(m.description)) {
+    errors.push('Manifest "description" must be a non-empty string.');
+  }
+  if (typeof m.version !== 'string' || !SEMVER_RE.test(m.version)) {
+    errors.push('Manifest "version" must be a valid SemVer 2.0.0 string.');
+  }
+
+  for (const field of ['displayName', 'license']) {
+    if (m[field] !== undefined && !isNonEmptyString(m[field])) {
+      errors.push(`Manifest "${field}" must be a non-empty string when provided.`);
+    }
+  }
+  if (m.logo !== undefined) {
+    const logo = m.logo;
+    const validLogo =
+      typeof logo === 'string' &&
+      logo.trim() === logo &&
+      logo.length > 0 &&
+      !logo.startsWith('/') &&
+      !logo.includes('\\') &&
+      !/^[a-zA-Z]:/.test(logo) &&
+      !logo.split('/').includes('..');
+    if (!validLogo) {
+      errors.push('Manifest "logo" must be a safe relative path without traversal or leading/trailing whitespace.');
+    }
+  }
+  if (m.author !== undefined) {
+    if (m.author === null || typeof m.author !== 'object' || Array.isArray(m.author)) {
+      errors.push('Manifest "author" must be an object.');
+    } else {
+      const author = /** @type {Record<string, unknown>} */ (m.author);
+      if (!isNonEmptyString(author.name)) {
+        errors.push('Manifest "author.name" must be a non-empty string.');
+      }
+      if (author.url !== undefined && !isValidHttpUrl(author.url)) {
+        errors.push('Manifest "author.url" must be a valid http or https URL.');
+      }
+    }
+  }
+  for (const field of ['homepage', 'repository']) {
+    if (m[field] !== undefined && !isValidHttpUrl(m[field])) {
+      errors.push(`Manifest "${field}" must be a valid http or https URL.`);
+    }
+  }
+  if (m.suggestedPrompts !== undefined) {
+    if (
+      !Array.isArray(m.suggestedPrompts) ||
+      m.suggestedPrompts.length === 0 ||
+      !m.suggestedPrompts.every(isNonEmptyString)
+    ) {
+      errors.push('Manifest "suggestedPrompts" must be a non-empty array of non-empty strings.');
+    }
+  }
+
+  return { valid: errors.length === 0, errors };
 }
 
 /**
@@ -489,6 +581,10 @@ function cmdInstall(args) {
     const dstManifest = path.join(dest, 'plugin.json');
     const manifestData = JSON.parse(fs.readFileSync(srcManifest, 'utf8'));
     manifestData.logo = 'assets/logo.png';
+    const manifestCheck = validatePluginManifest(manifestData);
+    if (!manifestCheck.valid) {
+      throw new ConfigError(`Invalid plugin manifest: ${manifestCheck.errors.join('; ')}`);
+    }
     writtenAbsPaths.push(dstManifest);
     if (!dryRun) {
       fs.mkdirSync(dest, { recursive: true });
