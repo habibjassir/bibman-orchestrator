@@ -743,6 +743,121 @@ describe('Proofstack Protocol v1 — CLI Conformance', () => {
     assert.equal(failData.shields.lawsIntegrity.status, 'TAMPERED');
     assert.equal(failData.shields.ownership.status, 'VIOLATION');
   });
+
+  it('SEC-01: rejects git mode 120000 symlinks and OS symlinks in lawFiles and ownedFiles', () => {
+    const repo = createTempGitRepo({
+      'src/app.ts': 'export const a = 1;\n'
+    });
+    const { lawsPath, initOut } = freezeSpec(repo, {
+      taskId: 'sym-git-01',
+      profiles: ['generic', 'typescript'],
+      lawFiles: [],
+      ownedFiles: ['src/app.ts'],
+      maxDiffLines: 10,
+      verifyCommands: []
+    });
+
+    // Write 15-line payload with anti-cheat markers inside .proofstack/ (excluded from Shield 2)
+    const payload = Array.from({ length: 15 }, (_, i) => `export const v${i} = (1 as any); // @ts-ignore`).join('\n') + '\n';
+    writeRepoFiles(repo, { '.proofstack/payload.ts': payload });
+
+    // Replace owned src/app.ts with committed git mode 120000 symlink -> ../.proofstack/payload.ts
+    const hashRes = spawnSync('git', ['hash-object', '-w', '--stdin'], {
+      cwd: repo,
+      input: '../.proofstack/payload.ts',
+      encoding: 'utf8'
+    });
+    assert.equal(hashRes.status, 0, hashRes.stderr);
+    const blobSha = hashRes.stdout.trim();
+    git(repo, ['update-index', '--replace', '--cacheinfo', `120000,${blobSha},src/app.ts`]);
+    git(repo, ['commit', '-m', 'chore: commit symlink bypass attempt']);
+
+    const verifyRes = runEngine(
+      ['verify', '--laws', lawsPath, '--expected-laws-sha256', initOut.lawsManifestSha256, '--json'],
+      repo
+    );
+    assert.equal(verifyRes.status, 1);
+    const verifyData = JSON.parse(verifyRes.stdout);
+    assert.equal(verifyData.verdict, 'GATE_FAILED');
+    assert.equal(verifyData.shields.ownership.status, 'VIOLATION');
+    assert.ok(verifyData.shields.ownership.symlinkViolations.includes('src/app.ts'));
+    assert.ok(verifyData.shields.ownership.unauthorizedFiles.includes('src/app.ts'));
+    assert.equal(verifyData.shields.antiCheat.status, 'VIOLATION');
+    assert.ok(verifyData.shields.antiCheat.findings.some((f) => f.ruleId === 'gate-symlink'));
+
+    // Also test real OS symlinks when the host OS allows unprivileged symlinkSync
+    const symProbeRepo = createTempGitRepo({
+      'laws/real.law.mjs': 'export const LAW = true;\n',
+      'src/app.ts': 'export const a = 1;\n'
+    });
+    const probeLink = path.join(symProbeRepo, 'laws', 'link.law.mjs');
+    let canCreateSymlinks = false;
+    try {
+      fs.symlinkSync('real.law.mjs', probeLink, 'file');
+      canCreateSymlinks = true;
+    } catch {
+      canCreateSymlinks = false;
+    }
+
+    if (canCreateSymlinks) {
+      // 1. init-laws refuses symlinked lawFile with ConfigError (exit 2)
+      const badLawSpec = path.join(symProbeRepo, '.proofstack', 'sym-law.json');
+      fs.mkdirSync(path.dirname(badLawSpec), { recursive: true });
+      fs.writeFileSync(
+        badLawSpec,
+        JSON.stringify({
+          taskId: 'sym-law-01',
+          profiles: ['generic'],
+          lawFiles: ['laws/link.law.mjs'],
+          ownedFiles: ['src/app.ts']
+        }),
+        'utf8'
+      );
+      assert.equal(runEngine(['init-laws', '--from-spec', '.proofstack/sym-law.json'], symProbeRepo).status, 2);
+
+      // 2. Replacing frozen lawFile with symlink -> TAMPERED (symlink_violation)
+      fs.rmSync(probeLink);
+      const osFrozen = freezeSpec(symProbeRepo, {
+        taskId: 'sym-os-01',
+        profiles: ['generic', 'typescript'],
+        lawFiles: ['laws/real.law.mjs'],
+        ownedFiles: ['src/app.ts'],
+        verifyCommands: []
+      });
+      fs.rmSync(path.join(symProbeRepo, 'laws/real.law.mjs'));
+      fs.symlinkSync('../src/app.ts', path.join(symProbeRepo, 'laws/real.law.mjs'), 'file');
+      const tamperRes = runEngine(['verify', '--laws', osFrozen.lawsPath, '--json'], symProbeRepo);
+      assert.equal(tamperRes.status, 1);
+      const tamperProof = JSON.parse(tamperRes.stdout);
+      assert.equal(tamperProof.shields.lawsIntegrity.status, 'TAMPERED');
+      assert.equal(tamperProof.shields.lawsIntegrity.violations[0].reason, 'symlink_violation');
+
+      // Restore lawFile, replace ownedFile with symlink -> .proofstack/payload.ts & add external untracked symlink
+      fs.rmSync(path.join(symProbeRepo, 'laws/real.law.mjs'));
+      writeRepoFiles(symProbeRepo, {
+        'laws/real.law.mjs': 'export const LAW = true;\n',
+        '.proofstack/payload.ts': 'export const p = (1 as any);\n'
+      });
+      const extSecret = path.join(os.tmpdir(), `proofstack-ext-${process.pid}-${Date.now()}.txt`);
+      fs.writeFileSync(extSecret, 'SECRET_OUTSIDE_WORKSPACE\n', 'utf8');
+      try {
+        fs.rmSync(path.join(symProbeRepo, 'src/app.ts'));
+        fs.symlinkSync('../.proofstack/payload.ts', path.join(symProbeRepo, 'src/app.ts'), 'file');
+        fs.symlinkSync(extSecret, path.join(symProbeRepo, 'src/escape.txt'), 'file');
+        const symVerify = runEngine(['verify', '--laws', osFrozen.lawsPath, '--json'], symProbeRepo);
+        assert.equal(symVerify.status, 1);
+        const symData = JSON.parse(symVerify.stdout);
+        assert.equal(symData.shields.ownership.status, 'VIOLATION');
+        assert.ok(symData.shields.ownership.symlinkViolations.includes('src/app.ts'));
+        assert.ok(symData.shields.ownership.symlinkViolations.includes('src/escape.txt'));
+        assert.equal(symData.shields.antiCheat.status, 'VIOLATION');
+        assert.ok(symData.shields.antiCheat.findings.some((f) => f.ruleId === 'gate-symlink'));
+        assert.ok(!symVerify.stdout.includes('SECRET_OUTSIDE_WORKSPACE'));
+      } finally {
+        fs.rmSync(extSecret, { force: true });
+      }
+    }
+  });
 });
 
 if (!CUSTOM_ENGINE_CMD) {
@@ -803,6 +918,20 @@ if (!CUSTOM_ENGINE_CMD) {
         { status: '??', path: 'src/with spaces.ts', origPath: null },
         { status: 'R ', path: 'src/new.ts', origPath: 'src/old.ts' }
       ]);
+    });
+
+    it('parseGitLsFilesSymlinks extracts mode 120000 paths and excludes .proofstack/', () => {
+      const sample = [
+        '100644 deadbeef 0\tsrc/regular.ts',
+        '120000 cafe1234 0\tsrc/link.ts',
+        '120000 cafe5678 0\t.proofstack/ignored.lnk',
+        '120000 cafe9999 0\t"src/with spaces.lnk"'
+      ].join('\n');
+      const symlinks = gate.parseGitLsFilesSymlinks(sample);
+      assert.equal(symlinks.has('src/link.ts'), true);
+      assert.equal(symlinks.has('src/with spaces.lnk'), true);
+      assert.equal(symlinks.has('src/regular.ts'), false);
+      assert.equal(symlinks.has('.proofstack/ignored.lnk'), false);
     });
   });
 

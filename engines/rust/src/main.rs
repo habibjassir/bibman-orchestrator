@@ -17,11 +17,12 @@ use json::{parse_json, JsonValue};
 use lexer::{project_file_lines, LangSyntax};
 use protocol::{
     builtin_profiles, compute_workspace_fingerprint, extract_added_lines_from_unified_diff,
-    get_anti_cheat_rules, is_allowlisted, iso8601_utc_now, normalize_rel_path,
-    parse_git_diff_name_status, parse_git_status_porcelain, scan_lines_for_anti_cheat,
-    scan_projected_lines_for_anti_cheat, validate_disjoint_paths, AntiCheatFinding,
-    AntiCheatRuleSpec, ConfigError, FrozenLawFile, GitStatusEntry, LawClaim, LawsManifest,
-    NumberedLine, RuleTarget, ScanMode, VerifyCommand, SCHEMA_VERSION,
+    get_anti_cheat_rules, inspect_workspace_path, is_allowlisted, iso8601_utc_now,
+    normalize_rel_path, parse_git_diff_name_status, parse_git_ls_files_symlinks,
+    parse_git_status_porcelain, scan_lines_for_anti_cheat, scan_projected_lines_for_anti_cheat,
+    validate_disjoint_paths, AntiCheatFinding, AntiCheatRuleSpec, ConfigError, FrozenLawFile,
+    GitStatusEntry, LawClaim, LawsManifest, NumberedLine, RuleTarget, ScanMode, VerifyCommand,
+    WorkspacePathKind, SCHEMA_VERSION,
 };
 use sha256::sha256_file;
 
@@ -143,6 +144,14 @@ fn relative_posix(base: &Path, target: &Path) -> Result<String, ConfigError> {
 }
 
 fn read_json_file(abs_path: &Path) -> Result<JsonValue, ConfigError> {
+    let meta = fs::symlink_metadata(abs_path)
+        .map_err(|_| ConfigError(format!("JSON file not found: {}", abs_path.display())))?;
+    if meta.file_type().is_symlink() {
+        return Err(ConfigError(format!(
+            "Refusing to read symlinked JSON file: {}",
+            abs_path.display()
+        )));
+    }
     let content = fs::read_to_string(abs_path)
         .map_err(|_| ConfigError(format!("JSON file not found: {}", abs_path.display())))?;
     parse_json(&content)
@@ -178,6 +187,17 @@ fn is_git_repo(cwd: &Path) -> bool {
     run_git(cwd, &["rev-parse", "--is-inside-work-tree"])
         .map(|(s, out, _)| s == 0 && out.trim() == "true")
         .unwrap_or(false)
+}
+
+fn get_git_symlink_paths(cwd: &Path) -> Result<HashSet<String>, ConfigError> {
+    if !is_git_repo(cwd) {
+        return Ok(HashSet::new());
+    }
+    let (status, stdout, _) = run_git(cwd, &["ls-files", "--stage"])?;
+    if status != 0 {
+        return Ok(HashSet::new());
+    }
+    parse_git_ls_files_symlinks(&stdout)
 }
 
 fn assert_git_repo(cwd: &Path) -> Result<(), ConfigError> {
@@ -759,13 +779,22 @@ fn manifest_to_json(m: &LawsManifest) -> JsonValue {
 fn check_laws_integrity(
     cwd: &Path,
     law_files: &[FrozenLawFile],
+    git_symlink_paths: &HashSet<String>,
 ) -> Result<(&'static str, Vec<LawIntegrityViolation>), ConfigError> {
     let mut violations = Vec::new();
     for lf in law_files {
         let norm = normalize_rel_path(&lf.path)?;
-        let abs = cwd.join(&norm);
-        let is_file = fs::metadata(&abs).map(|m| m.is_file()).unwrap_or(false);
-        if !is_file {
+        let info = inspect_workspace_path(cwd, &norm)?;
+        if matches!(info, WorkspacePathKind::Symlink { .. }) || git_symlink_paths.contains(&norm) {
+            violations.push(LawIntegrityViolation {
+                path: norm,
+                reason: "symlink_violation",
+                expected_sha256: lf.sha256.clone(),
+                actual_sha256: None,
+            });
+            continue;
+        }
+        if info != WorkspacePathKind::File {
             violations.push(LawIntegrityViolation {
                 path: norm,
                 reason: "missing",
@@ -774,6 +803,7 @@ fn check_laws_integrity(
             });
             continue;
         }
+        let abs = cwd.join(&norm);
         let actual = sha256_file(&abs)
             .map_err(|e| ConfigError(format!("Failed to hash {}: {}", norm, e)))?;
         if actual != lf.sha256 {
@@ -794,6 +824,7 @@ struct OwnershipReport {
     diff_paths: HashSet<String>,
     changed_files: Vec<String>,
     unauthorized_files: Vec<String>,
+    symlink_violations: Vec<String>,
     baseline_mode: &'static str,
     history_status: &'static str,
     history_reason: Option<String>,
@@ -806,6 +837,7 @@ fn check_ownership(
     law_file_paths: &[String],
     intact_law_paths: &[String],
     baseline: &BaselineState,
+    git_symlink_paths: &HashSet<String>,
 ) -> Result<OwnershipReport, ConfigError> {
     let (status_code, stdout, stderr) = run_git(cwd, &["status", "--porcelain", "-uall"])?;
     if status_code != 0 {
@@ -853,8 +885,32 @@ fn check_ownership(
         }
     }
 
-    let mut unauthorized_set = BTreeSet::new();
+    let mut candidates = BTreeSet::new();
+    for p in &changed_set {
+        candidates.insert(p.clone());
+    }
+    for p in &owned_set {
+        candidates.insert(p.clone());
+    }
+
+    let mut symlink_violations_set = BTreeSet::new();
+    for rel_path in candidates {
+        let is_sym = git_symlink_paths.contains(&rel_path)
+            || matches!(
+                inspect_workspace_path(cwd, &rel_path)?,
+                WorkspacePathKind::Symlink { .. }
+            );
+        if is_sym {
+            symlink_violations_set.insert(rel_path.clone());
+            changed_set.insert(rel_path);
+        }
+    }
+
+    let mut unauthorized_set: BTreeSet<String> = symlink_violations_set.iter().cloned().collect();
     for rel_path in &changed_set {
+        if symlink_violations_set.contains(rel_path) {
+            continue;
+        }
         if intact_law_set.contains(rel_path) {
             continue;
         }
@@ -865,6 +921,7 @@ fn check_ownership(
 
     let changed_files: Vec<String> = changed_set.into_iter().collect();
     let unauthorized_files: Vec<String> = unauthorized_set.into_iter().collect();
+    let symlink_violations: Vec<String> = symlink_violations_set.into_iter().collect();
     let history_status = if baseline.history_valid { "OK" } else { "DIVERGED" };
     let status = if baseline.history_valid && unauthorized_files.is_empty() {
         "CLEAN"
@@ -877,6 +934,7 @@ fn check_ownership(
         diff_paths,
         changed_files,
         unauthorized_files,
+        symlink_violations,
         baseline_mode: baseline.baseline_mode,
         history_status,
         history_reason: baseline.history_reason.clone(),
@@ -923,6 +981,11 @@ fn check_anti_cheat(
     for entry in &ownership.entries {
         entry_by_path.insert(entry.path.as_str(), entry);
     }
+    let symlink_violation_set: HashSet<&str> = ownership
+        .symlink_violations
+        .iter()
+        .map(|s| s.as_str())
+        .collect();
 
     let mut findings = Vec::new();
     let mut total_diff_lines = 0usize;
@@ -933,6 +996,26 @@ fn check_anti_cheat(
         }
         let entry = entry_by_path.get(rel_path.as_str()).copied();
         let in_diff = ownership.diff_paths.contains(&rel_path);
+        let path_info = inspect_workspace_path(cwd, &rel_path)?;
+        if matches!(path_info, WorkspacePathKind::Symlink { .. })
+            || symlink_violation_set.contains(rel_path.as_str())
+        {
+            let snippet = match &path_info {
+                WorkspacePathKind::Symlink { segment, target } => {
+                    format!("symlink {} -> {}", segment, target)
+                }
+                _ => "git mode 120000 symlink".to_string(),
+            };
+            findings.push(AntiCheatFinding {
+                file: rel_path.clone(),
+                line: 1,
+                rule_id: "gate-symlink".to_string(),
+                description: "Symbolic link is forbidden in ownedFiles (bypasses diff/anti-cheat inspection)"
+                    .to_string(),
+                snippet,
+            });
+            continue;
+        }
         if entry.is_none() && !in_diff {
             continue;
         }
@@ -941,8 +1024,7 @@ fn check_anti_cheat(
 
         let is_untracked = entry.map(|e| e.status == "??").unwrap_or(false);
         if is_untracked || baseline.diff_ref.is_none() || baseline.head_commit.is_none() {
-            let is_file = fs::metadata(&abs_path).map(|m| m.is_file()).unwrap_or(false);
-            if !is_file {
+            if path_info != WorkspacePathKind::File {
                 continue;
             }
             let content = fs::read_to_string(&abs_path)
@@ -992,9 +1074,7 @@ fn check_anti_cheat(
         let parsed = extract_added_lines_from_unified_diff(&diff_stdout);
         total_diff_lines += parsed.diff_lines;
         if !skip_scan && !parsed.added_lines.is_empty() {
-            if scan_mode == ScanMode::CodeAware
-                && fs::metadata(&abs_path).map(|m| m.is_file()).unwrap_or(false)
-            {
+            if scan_mode == ScanMode::CodeAware && path_info == WorkspacePathKind::File {
                 let content = fs::read_to_string(&abs_path)
                     .map_err(|e| ConfigError(format!("Failed to read {}: {}", rel_path, e)))?;
                 let projections = project_file_lines(&content, LangSyntax::from_path(&rel_path));
@@ -1132,19 +1212,35 @@ fn cmd_init_laws(args: &[String]) -> Result<i32, ConfigError> {
     let extra_rules = parse_extra_rules(spec.get("extraAntiCheatRules"))?;
     get_anti_cheat_rules(&profiles, &extra_rules)?;
 
+    let git_symlink_paths = get_git_symlink_paths(&cwd)?;
     let mut frozen_law_files = Vec::with_capacity(norm_law_paths.len());
     for rel_path in &norm_law_paths {
-        let abs = cwd.join(rel_path);
-        let is_file = fs::metadata(&abs).map(|m| m.is_file()).unwrap_or(false);
-        if !is_file {
+        let info = inspect_workspace_path(&cwd, rel_path)?;
+        if matches!(info, WorkspacePathKind::Symlink { .. }) || git_symlink_paths.contains(rel_path) {
+            return Err(ConfigError(format!(
+                "Cannot freeze symlinked lawFile: {}",
+                rel_path
+            )));
+        }
+        if info != WorkspacePathKind::File {
             return Err(ConfigError(format!("Cannot freeze missing lawFile: {}", rel_path)));
         }
+        let abs = cwd.join(rel_path);
         let digest = sha256_file(&abs)
             .map_err(|e| ConfigError(format!("Failed to hash {}: {}", rel_path, e)))?;
         frozen_law_files.push(FrozenLawFile {
             path: rel_path.clone(),
             sha256: digest,
         });
+    }
+    for rel_path in &norm_owned_paths {
+        let info = inspect_workspace_path(&cwd, rel_path)?;
+        if matches!(info, WorkspacePathKind::Symlink { .. }) || git_symlink_paths.contains(rel_path) {
+            return Err(ConfigError(format!(
+                "Cannot declare symlinked ownedFile: {}",
+                rel_path
+            )));
+        }
     }
 
     let verify_commands = if let Some(cmds) = parsed.flags.get("cmd") {
@@ -1337,7 +1433,9 @@ fn cmd_verify(args: &[String]) -> Result<i32, ConfigError> {
             .unwrap_or_else(|| laws_arg.to_string())
     });
 
-    let (mut laws_status, mut laws_violations) = check_laws_integrity(&cwd, &manifest.law_files)?;
+    let git_symlink_paths = get_git_symlink_paths(&cwd)?;
+    let (mut laws_status, mut laws_violations) =
+        check_laws_integrity(&cwd, &manifest.law_files, &git_symlink_paths)?;
     let violated_set: HashSet<String> = laws_violations.iter().map(|v| v.path.clone()).collect();
     let intact_law_paths: Vec<String> = manifest
         .law_files
@@ -1366,6 +1464,7 @@ fn cmd_verify(args: &[String]) -> Result<i32, ConfigError> {
         &law_paths,
         &intact_law_paths,
         &baseline,
+        &git_symlink_paths,
     )?;
     let scan_mode = match get_one(&parsed.flags, "scan-mode") {
         Some(raw) => ScanMode::parse(raw)?,
@@ -1517,6 +1616,17 @@ fn cmd_verify(args: &[String]) -> Result<i32, ConfigError> {
                                     .collect(),
                             ),
                         ),
+                        (
+                            "symlinkViolations".to_string(),
+                            JsonValue::Array(
+                                ownership
+                                    .symlink_violations
+                                    .iter()
+                                    .cloned()
+                                    .map(JsonValue::Str)
+                                    .collect(),
+                            ),
+                        ),
                     ]),
                 ),
                 (
@@ -1623,6 +1733,12 @@ fn cmd_verify(args: &[String]) -> Result<i32, ConfigError> {
             ownership_details.push(format!(
                 "unauthorized: {}",
                 ownership.unauthorized_files.join(", ")
+            ));
+        }
+        if !ownership.symlink_violations.is_empty() {
+            ownership_details.push(format!(
+                "symlinks: {}",
+                ownership.symlink_violations.join(", ")
             ));
         }
         if ownership.history_status == "DIVERGED" {
@@ -1732,7 +1848,9 @@ fn cmd_check_receipt(args: &[String]) -> Result<i32, ConfigError> {
         reasons.push("laws manifest file modified after verification".to_string());
     }
 
-    let (laws_status, laws_violations) = check_laws_integrity(&cwd, &manifest.law_files)?;
+    let git_symlink_paths = get_git_symlink_paths(&cwd)?;
+    let (laws_status, laws_violations) =
+        check_laws_integrity(&cwd, &manifest.law_files, &git_symlink_paths)?;
     if laws_status != "INTACT" {
         let desc: Vec<String> = laws_violations
             .iter()
@@ -1770,11 +1888,18 @@ fn cmd_check_receipt(args: &[String]) -> Result<i32, ConfigError> {
         &law_paths,
         &intact_law_paths,
         &baseline,
+        &git_symlink_paths,
     )?;
     if !ownership.unauthorized_files.is_empty() {
         reasons.push(format!(
             "unauthorized workspace edits: {}",
             ownership.unauthorized_files.join(", ")
+        ));
+    }
+    if !ownership.symlink_violations.is_empty() {
+        reasons.push(format!(
+            "symlink violations: {}",
+            ownership.symlink_violations.join(", ")
         ));
     }
 
@@ -2353,6 +2478,84 @@ mod cli_tests {
                 .and_then(|o| o.get("historyStatus"))
                 .and_then(|v| v.as_str()),
             Some("DIVERGED")
+        );
+    }
+
+    #[test]
+    fn cli_rejects_git_mode_120000_symlink_in_owned_files() {
+        use std::io::Write;
+        let repo = TempRepo::new(&[("src/app.ts", "export const a = 1;\n")]);
+        repo.write(
+            ".proofstack/sym.spec.json",
+            r#"{
+  "taskId": "rust-sym-01",
+  "profiles": ["generic", "typescript"],
+  "lawFiles": [],
+  "ownedFiles": ["src/app.ts"],
+  "maxDiffLines": 10,
+  "verifyCommands": []
+}"#,
+        );
+        assert_eq!(
+            repo.run(&["init-laws", "--from-spec", ".proofstack/sym.spec.json"])
+                .unwrap(),
+            0
+        );
+        let laws_sha = sha256_file(&repo.dir.join(".proofstack/rust-sym-01.laws.json")).unwrap();
+
+        let mut payload = String::new();
+        for i in 0..15 {
+            payload.push_str(&format!("export const x{} = (1 as any); // @ts-ignore\n", i));
+        }
+        repo.write(".proofstack/payload.ts", &payload);
+
+        let mut child = Command::new("git")
+            .args(["hash-object", "-w", "--stdin"])
+            .current_dir(&repo.dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("spawn git hash-object");
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(b"../.proofstack/payload.ts")
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        let blob_sha = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let cacheinfo = format!("120000,{},src/app.ts", blob_sha);
+        repo.git(&["update-index", "--replace", "--cacheinfo", &cacheinfo]);
+        repo.git(&["commit", "-m", "sneaky symlink"]);
+
+        assert_eq!(
+            repo.run(&[
+                "verify",
+                "--laws",
+                ".proofstack/rust-sym-01.laws.json",
+                "--expected-laws-sha256",
+                &laws_sha
+            ])
+            .unwrap(),
+            1
+        );
+        let proof = repo.read_json(".proofstack/rust-sym-01.proof.json");
+        assert_eq!(
+            proof
+                .get("shields")
+                .and_then(|s| s.get("ownership"))
+                .and_then(|o| o.get("status"))
+                .and_then(|v| v.as_str()),
+            Some("VIOLATION")
+        );
+        assert_eq!(
+            proof
+                .get("shields")
+                .and_then(|s| s.get("antiCheat"))
+                .and_then(|a| a.get("status"))
+                .and_then(|v| v.as_str()),
+            Some("VIOLATION")
         );
     }
 }

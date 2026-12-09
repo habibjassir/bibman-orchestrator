@@ -110,5 +110,30 @@ describe('TypeScript Gate Engine — Unit & Cross-Engine Parity', () => {
       tsGate.computeWorkspaceFingerprint(dir, manifestHash, changed, 'abc1234'),
       tsGate.computeWorkspaceFingerprint(dir, manifestHash, changed, 'def5678')
     );
+
+    // Dangling symlinks must hash their symlink target cleanly instead of collapsing to "DELETED"
+    const danglePath = path.join(dir, 'src/dangle.ts');
+    let canCreateSymlinks = false;
+    try {
+      fs.symlinkSync('../target-one', danglePath, 'file');
+      canCreateSymlinks = true;
+    } catch {
+      canCreateSymlinks = false;
+    }
+    if (canCreateSymlinks) {
+      const fpDangle1Ts = tsGate.computeWorkspaceFingerprint(dir, manifestHash, ['src/dangle.ts']);
+      const fpDangle1Node = nodeGate.computeWorkspaceFingerprint(dir, manifestHash, ['src/dangle.ts']);
+      assert.equal(fpDangle1Ts, fpDangle1Node);
+
+      fs.rmSync(danglePath);
+      const fpDeletedTs = tsGate.computeWorkspaceFingerprint(dir, manifestHash, ['src/dangle.ts']);
+      assert.notEqual(fpDangle1Ts, fpDeletedTs);
+
+      fs.symlinkSync('../target-two', danglePath, 'file');
+      const fpDangle2Ts = tsGate.computeWorkspaceFingerprint(dir, manifestHash, ['src/dangle.ts']);
+      const fpDangle2Node = nodeGate.computeWorkspaceFingerprint(dir, manifestHash, ['src/dangle.ts']);
+      assert.equal(fpDangle2Ts, fpDangle2Node);
+      assert.notEqual(fpDangle1Ts, fpDangle2Ts);
+    }
   });
 });
