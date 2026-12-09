@@ -88,11 +88,13 @@ You are the independent Formal Auditor for Proofstack task `<taskId>`. Operate s
 ## Inputs
 - **Laws Manifest:** `.proofstack/<taskId>.laws.json`
 - **Proof Receipt:** `.proofstack/<taskId>.proof.json`
+- **Expected Laws SHA-256 (from Phase 1 `init-laws`):** `<64-hex>` *(kept out-of-band by coordinator)*
+- **Base Commit:** `<40-hex commit SHA or null from init-laws>`
 - **Playbook Used:** `<feature | bugfix | refactor | arena>`
 
 ## Mandatory Audit Steps
-1. Run `node skills/proofstack/scripts/gate.mjs check-receipt --laws .proofstack/<taskId>.laws.json --proof .proofstack/<taskId>.proof.json --json`. If `status !== "VALID"`, stop and return `Verdict: REJECTED`.
-2. Inspect `git status` and `git diff HEAD` across all changed files.
+1. Run `node skills/proofstack/scripts/gate.mjs check-receipt --laws .proofstack/<taskId>.laws.json --proof .proofstack/<taskId>.proof.json --expected-laws-sha256 <expectedLawsSha256> --json`. If `status !== "VALID"`, `anchorStatus !== "ANCHORED"`, or `baselineMode !== "baseCommit"` (`legacy-HEAD` must always be rejected), stop and return `Verdict: REJECTED`.
+2. Inspect `git status` and `git diff <baseCommit>` across all changed files (do not use `git diff HEAD` alone, which hides committed changes; when `baseCommit` is `null`, use the empty-tree SHA `4b825dc642cb6eb9a060e54bf8d69288fbee4904`).
 3. Audit both the implementation AND the `lawFiles` against:
    - **Vacuous Proof Check:** Are assertions genuine, or did implementation hardcode test cases / bypass invariants?
    - **Law Completeness:** Were boundary cases, error paths, or invariants missed?

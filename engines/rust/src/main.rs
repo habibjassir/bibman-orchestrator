@@ -18,10 +18,10 @@ use lexer::{project_file_lines, LangSyntax};
 use protocol::{
     builtin_profiles, compute_workspace_fingerprint, extract_added_lines_from_unified_diff,
     get_anti_cheat_rules, is_allowlisted, iso8601_utc_now, normalize_rel_path,
-    parse_git_status_porcelain, scan_lines_for_anti_cheat, scan_projected_lines_for_anti_cheat,
-    validate_disjoint_paths, AntiCheatFinding, AntiCheatRuleSpec, ConfigError, FrozenLawFile,
-    GitStatusEntry, LawClaim, LawsManifest, NumberedLine, RuleTarget, ScanMode, VerifyCommand,
-    SCHEMA_VERSION,
+    parse_git_diff_name_status, parse_git_status_porcelain, scan_lines_for_anti_cheat,
+    scan_projected_lines_for_anti_cheat, validate_disjoint_paths, AntiCheatFinding,
+    AntiCheatRuleSpec, ConfigError, FrozenLawFile, GitStatusEntry, LawClaim, LawsManifest,
+    NumberedLine, RuleTarget, ScanMode, VerifyCommand, SCHEMA_VERSION,
 };
 use sha256::sha256_file;
 
@@ -29,6 +29,15 @@ const ENGINE_NAME: &str = "rust-gate";
 const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 const DEFAULT_CMD_TIMEOUT_MS: u64 = 120_000;
 const OUTPUT_TAIL_CHARS: usize = 4000;
+const EMPTY_TREE_SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+struct BaselineState {
+    baseline_mode: &'static str,
+    diff_ref: Option<String>,
+    head_commit: Option<String>,
+    history_valid: bool,
+    history_reason: Option<String>,
+}
 
 struct ParsedArgs {
     flags: HashMap<String, Vec<String>>,
@@ -162,6 +171,15 @@ fn run_git(cwd: &Path, args: &[&str]) -> Result<(i32, String, String), ConfigErr
     ))
 }
 
+fn is_git_repo(cwd: &Path) -> bool {
+    if !cwd.exists() {
+        return false;
+    }
+    run_git(cwd, &["rev-parse", "--is-inside-work-tree"])
+        .map(|(s, out, _)| s == 0 && out.trim() == "true")
+        .unwrap_or(false)
+}
+
 fn assert_git_repo(cwd: &Path) -> Result<(), ConfigError> {
     if !cwd.exists() {
         return Err(ConfigError(format!("Working directory does not exist: {}", cwd.display())));
@@ -173,10 +191,92 @@ fn assert_git_repo(cwd: &Path) -> Result<(), ConfigError> {
     Ok(())
 }
 
-fn has_git_head(cwd: &Path) -> bool {
-    run_git(cwd, &["rev-parse", "--verify", "HEAD"])
+fn get_git_head(cwd: &Path) -> Option<String> {
+    let Ok((status, stdout, _)) = run_git(cwd, &["rev-parse", "--verify", "HEAD"]) else {
+        return None;
+    };
+    if status != 0 {
+        return None;
+    }
+    let sha = stdout.trim().to_ascii_lowercase();
+    if sha.is_empty() {
+        None
+    } else {
+        Some(sha)
+    }
+}
+
+fn is_git_ancestor(cwd: &Path, base_commit: &str) -> bool {
+    run_git(cwd, &["merge-base", "--is-ancestor", base_commit, "HEAD"])
         .map(|(s, _, _)| s == 0)
         .unwrap_or(false)
+}
+
+fn parse_expected_sha256(raw: Option<&str>) -> Result<Option<String>, ConfigError> {
+    let Some(s) = raw else {
+        return Ok(None);
+    };
+    let trimmed = s.trim().to_ascii_lowercase();
+    if trimmed.len() != 64 || !trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(ConfigError(format!(
+            "Invalid --expected-laws-sha256 \"{}\". Expected 64 lowercase/uppercase hex characters.",
+            s
+        )));
+    }
+    Ok(Some(trimmed))
+}
+
+fn resolve_baseline(cwd: &Path, manifest: &LawsManifest) -> BaselineState {
+    let head_commit = get_git_head(cwd);
+    let Some(ref base_opt) = manifest.base_commit else {
+        return BaselineState {
+            baseline_mode: "legacy-HEAD",
+            diff_ref: head_commit.as_ref().map(|_| "HEAD".to_string()),
+            head_commit,
+            history_valid: true,
+            history_reason: None,
+        };
+    };
+    let Some(ref base_sha) = base_opt else {
+        return BaselineState {
+            baseline_mode: "baseCommit",
+            diff_ref: Some(EMPTY_TREE_SHA.to_string()),
+            head_commit,
+            history_valid: true,
+            history_reason: None,
+        };
+    };
+    let Some(ref head_sha) = head_commit else {
+        return BaselineState {
+            baseline_mode: "baseCommit",
+            diff_ref: None,
+            head_commit: None,
+            history_valid: false,
+            history_reason: Some(format!(
+                "HEAD is unborn while manifest requires baseCommit {}",
+                base_sha
+            )),
+        };
+    };
+    if !is_git_ancestor(cwd, base_sha) {
+        return BaselineState {
+            baseline_mode: "baseCommit",
+            diff_ref: None,
+            head_commit: Some(head_sha.clone()),
+            history_valid: false,
+            history_reason: Some(format!(
+                "baseCommit {} is not an ancestor of HEAD (history rewritten or reset)",
+                base_sha
+            )),
+        };
+    }
+    BaselineState {
+        baseline_mode: "baseCommit",
+        diff_ref: Some(base_sha.clone()),
+        head_commit: Some(head_sha.clone()),
+        history_valid: true,
+        history_reason: None,
+    }
 }
 
 fn tail_chars(text: &str, max_chars: usize) -> String {
@@ -481,6 +581,24 @@ fn validate_laws_manifest(raw: &JsonValue) -> Result<LawsManifest, ConfigError> 
         }
     };
 
+    let base_commit = match raw.get("baseCommit") {
+        None => None,
+        Some(JsonValue::Null) => Some(None),
+        Some(JsonValue::Str(s)) => {
+            if s.len() < 7 || s.len() > 64 || !s.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err(ConfigError(
+                    "Laws manifest \"baseCommit\" must be a hex commit SHA or null.".to_string(),
+                ));
+            }
+            Some(Some(s.to_ascii_lowercase()))
+        }
+        Some(_) => {
+            return Err(ConfigError(
+                "Laws manifest \"baseCommit\" must be a hex commit SHA or null.".to_string(),
+            ))
+        }
+    };
+
     let allowlist_paths = parse_string_array(raw.get("allowlistPaths"), "allowlistPaths")?;
     let extra_anti_cheat_rules = parse_extra_rules(raw.get("extraAntiCheatRules"))?;
     let laws = parse_laws_claims(raw.get("laws"))?;
@@ -506,6 +624,7 @@ fn validate_laws_manifest(raw: &JsonValue) -> Result<LawsManifest, ConfigError> 
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string(),
+        base_commit,
         profiles,
         scan_mode,
         law_files,
@@ -519,11 +638,22 @@ fn validate_laws_manifest(raw: &JsonValue) -> Result<LawsManifest, ConfigError> 
 }
 
 fn manifest_to_json(m: &LawsManifest) -> JsonValue {
-    JsonValue::Object(vec![
+    let mut fields = vec![
         ("schemaVersion".to_string(), JsonValue::Str(m.schema_version.clone())),
         ("taskId".to_string(), JsonValue::Str(m.task_id.clone())),
         ("playbook".to_string(), JsonValue::Str(m.playbook.clone())),
         ("createdAt".to_string(), JsonValue::Str(m.created_at.clone())),
+    ];
+    if let Some(ref base_opt) = m.base_commit {
+        fields.push((
+            "baseCommit".to_string(),
+            match base_opt {
+                Some(s) => JsonValue::Str(s.clone()),
+                None => JsonValue::Null,
+            },
+        ));
+    }
+    fields.extend(vec![
         (
             "profiles".to_string(),
             JsonValue::Array(m.profiles.iter().cloned().map(JsonValue::Str).collect()),
@@ -622,7 +752,8 @@ fn manifest_to_json(m: &LawsManifest) -> JsonValue {
                 None => JsonValue::Null,
             },
         ),
-    ])
+    ]);
+    JsonValue::Object(fields)
 }
 
 fn check_laws_integrity(
@@ -660,8 +791,12 @@ fn check_laws_integrity(
 
 struct OwnershipReport {
     entries: Vec<GitStatusEntry>,
+    diff_paths: HashSet<String>,
     changed_files: Vec<String>,
     unauthorized_files: Vec<String>,
+    baseline_mode: &'static str,
+    history_status: &'static str,
+    history_reason: Option<String>,
     status: &'static str,
 }
 
@@ -669,6 +804,8 @@ fn check_ownership(
     cwd: &Path,
     owned_files: &[String],
     law_file_paths: &[String],
+    intact_law_paths: &[String],
+    baseline: &BaselineState,
 ) -> Result<OwnershipReport, ConfigError> {
     let (status_code, stdout, stderr) = run_git(cwd, &["status", "--porcelain", "-uall"])?;
     if status_code != 0 {
@@ -683,31 +820,66 @@ fn check_ownership(
     for p in law_file_paths {
         law_set.insert(normalize_rel_path(p)?);
     }
+    let mut intact_law_set = HashSet::new();
+    for p in intact_law_paths {
+        intact_law_set.insert(normalize_rel_path(p)?);
+    }
 
     let mut changed_set = BTreeSet::new();
-    let mut unauthorized_set = BTreeSet::new();
+    let mut diff_paths = HashSet::new();
 
     for entry in &entries {
         changed_set.insert(entry.path.clone());
-        if !owned_set.contains(&entry.path) || law_set.contains(&entry.path) {
-            unauthorized_set.insert(entry.path.clone());
-        }
         if let Some(ref orig) = entry.orig_path {
             changed_set.insert(orig.clone());
-            if !owned_set.contains(orig) || law_set.contains(orig) {
-                unauthorized_set.insert(orig.clone());
+        }
+    }
+
+    if baseline.baseline_mode == "baseCommit" && baseline.history_valid {
+        if let Some(ref diff_ref) = baseline.diff_ref {
+            let (diff_status, diff_stdout, diff_stderr) =
+                run_git(cwd, &["diff", "--name-status", "--no-renames", diff_ref, "--"])?;
+            if diff_status != 0 {
+                return Err(ConfigError(format!(
+                    "git diff failed against {}: {}",
+                    diff_ref,
+                    diff_stderr.trim()
+                )));
             }
+            for rel_path in parse_git_diff_name_status(&diff_stdout)? {
+                diff_paths.insert(rel_path.clone());
+                changed_set.insert(rel_path);
+            }
+        }
+    }
+
+    let mut unauthorized_set = BTreeSet::new();
+    for rel_path in &changed_set {
+        if intact_law_set.contains(rel_path) {
+            continue;
+        }
+        if !owned_set.contains(rel_path) || law_set.contains(rel_path) {
+            unauthorized_set.insert(rel_path.clone());
         }
     }
 
     let changed_files: Vec<String> = changed_set.into_iter().collect();
     let unauthorized_files: Vec<String> = unauthorized_set.into_iter().collect();
-    let status = if unauthorized_files.is_empty() { "CLEAN" } else { "VIOLATION" };
+    let history_status = if baseline.history_valid { "OK" } else { "DIVERGED" };
+    let status = if baseline.history_valid && unauthorized_files.is_empty() {
+        "CLEAN"
+    } else {
+        "VIOLATION"
+    };
 
     Ok(OwnershipReport {
         entries,
+        diff_paths,
         changed_files,
         unauthorized_files,
+        baseline_mode: baseline.baseline_mode,
+        history_status,
+        history_reason: baseline.history_reason.clone(),
         status,
     })
 }
@@ -723,9 +895,20 @@ struct AntiCheatReport {
 fn check_anti_cheat(
     cwd: &Path,
     manifest: &LawsManifest,
-    status_entries: &[GitStatusEntry],
+    ownership: &OwnershipReport,
+    baseline: &BaselineState,
     scan_mode: ScanMode,
 ) -> Result<AntiCheatReport, ConfigError> {
+    if !baseline.history_valid {
+        return Ok(AntiCheatReport {
+            status: "CLEAN",
+            scan_mode,
+            diff_lines: 0,
+            max_diff_lines: manifest.max_diff_lines,
+            findings: Vec::new(),
+        });
+    }
+
     let rules = get_anti_cheat_rules(&manifest.profiles, &manifest.extra_anti_cheat_rules)?;
     let mut owned_sorted = BTreeSet::new();
     for p in &manifest.owned_files {
@@ -736,9 +919,8 @@ fn check_anti_cheat(
         law_set.insert(normalize_rel_path(&lf.path)?);
     }
 
-    let head_exists = has_git_head(cwd);
     let mut entry_by_path: HashMap<&str, &GitStatusEntry> = HashMap::new();
-    for entry in status_entries {
+    for entry in &ownership.entries {
         entry_by_path.insert(entry.path.as_str(), entry);
     }
 
@@ -749,13 +931,16 @@ fn check_anti_cheat(
         if law_set.contains(&rel_path) {
             continue;
         }
-        let Some(entry) = entry_by_path.get(rel_path.as_str()) else {
+        let entry = entry_by_path.get(rel_path.as_str()).copied();
+        let in_diff = ownership.diff_paths.contains(&rel_path);
+        if entry.is_none() && !in_diff {
             continue;
-        };
+        }
         let skip_scan = is_allowlisted(&rel_path, &manifest.allowlist_paths)?;
         let abs_path = cwd.join(&rel_path);
 
-        if entry.status == "??" || !head_exists {
+        let is_untracked = entry.map(|e| e.status == "??").unwrap_or(false);
+        if is_untracked || baseline.diff_ref.is_none() || baseline.head_commit.is_none() {
             let is_file = fs::metadata(&abs_path).map(|m| m.is_file()).unwrap_or(false);
             if !is_file {
                 continue;
@@ -792,9 +977,10 @@ fn check_anti_cheat(
             continue;
         }
 
+        let diff_ref = baseline.diff_ref.as_deref().unwrap_or("HEAD");
         let (diff_status, diff_stdout, diff_stderr) = run_git(
             cwd,
-            &["diff", "HEAD", "--unified=0", "--no-color", "--", &rel_path],
+            &["diff", diff_ref, "--unified=0", "--no-color", "--", &rel_path],
         )?;
         if diff_status != 0 {
             return Err(ConfigError(format!(
@@ -1042,11 +1228,18 @@ fn cmd_init_laws(args: &[String]) -> Result<i32, ConfigError> {
         }
     };
 
+    let base_commit_opt = if is_git_repo(&cwd) {
+        get_git_head(&cwd)
+    } else {
+        None
+    };
+
     let manifest = LawsManifest {
         schema_version: SCHEMA_VERSION.to_string(),
         task_id: task_id.clone(),
         playbook,
         created_at: iso8601_utc_now(),
+        base_commit: Some(base_commit_opt.clone()),
         profiles,
         scan_mode,
         law_files: frozen_law_files,
@@ -1074,6 +1267,13 @@ fn cmd_init_laws(args: &[String]) -> Result<i32, ConfigError> {
         ("taskId".to_string(), JsonValue::Str(task_id.clone())),
         ("lawsPath".to_string(), JsonValue::Str(laws_path_rel.clone())),
         ("lawsManifestSha256".to_string(), JsonValue::Str(manifest_sha.clone())),
+        (
+            "baseCommit".to_string(),
+            match base_commit_opt {
+                Some(s) => JsonValue::Str(s),
+                None => JsonValue::Null,
+            },
+        ),
         (
             "frozenLawFilesCount".to_string(),
             JsonValue::Int(manifest.law_files.len() as i64),
@@ -1114,6 +1314,12 @@ fn cmd_verify(args: &[String]) -> Result<i32, ConfigError> {
     let cwd = resolve_cwd(&parsed.flags)?;
     let laws_arg = get_one(&parsed.flags, "laws")
         .ok_or_else(|| ConfigError("verify requires --laws <path>.".to_string()))?;
+    let expected_laws_sha = parse_expected_sha256(get_one(&parsed.flags, "expected-laws-sha256"))?;
+    let anchor_status = if expected_laws_sha.is_some() {
+        "ANCHORED"
+    } else {
+        "UNANCHORED"
+    };
     let json_out = has_flag(&parsed.flags, "json");
     let run_commands_always = has_flag(&parsed.flags, "run-commands-always");
 
@@ -1124,15 +1330,48 @@ fn cmd_verify(args: &[String]) -> Result<i32, ConfigError> {
     let manifest = validate_laws_manifest(&raw_manifest)?;
     let laws_manifest_sha256 = sha256_file(&laws_abs)
         .map_err(|e| ConfigError(format!("Failed to hash laws manifest: {}", e)))?;
+    let rel_laws_path = relative_posix(&cwd, &laws_abs).unwrap_or_else(|_| {
+        laws_abs
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| laws_arg.to_string())
+    });
 
-    let (laws_status, laws_violations) = check_laws_integrity(&cwd, &manifest.law_files)?;
+    let (mut laws_status, mut laws_violations) = check_laws_integrity(&cwd, &manifest.law_files)?;
+    let violated_set: HashSet<String> = laws_violations.iter().map(|v| v.path.clone()).collect();
+    let intact_law_paths: Vec<String> = manifest
+        .law_files
+        .iter()
+        .map(|lf| lf.path.clone())
+        .filter(|p| !violated_set.contains(p))
+        .collect();
+
+    if let Some(ref expected_sha) = expected_laws_sha {
+        if &laws_manifest_sha256 != expected_sha {
+            laws_status = "TAMPERED";
+            laws_violations.push(LawIntegrityViolation {
+                path: rel_laws_path.clone(),
+                reason: "manifest_hash_mismatch",
+                expected_sha256: expected_sha.clone(),
+                actual_sha256: Some(laws_manifest_sha256.clone()),
+            });
+        }
+    }
+
+    let baseline = resolve_baseline(&cwd, &manifest);
     let law_paths: Vec<String> = manifest.law_files.iter().map(|lf| lf.path.clone()).collect();
-    let ownership = check_ownership(&cwd, &manifest.owned_files, &law_paths)?;
+    let ownership = check_ownership(
+        &cwd,
+        &manifest.owned_files,
+        &law_paths,
+        &intact_law_paths,
+        &baseline,
+    )?;
     let scan_mode = match get_one(&parsed.flags, "scan-mode") {
         Some(raw) => ScanMode::parse(raw)?,
         None => manifest.scan_mode,
     };
-    let anti_cheat = check_anti_cheat(&cwd, &manifest, &ownership.entries, scan_mode)?;
+    let anti_cheat = check_anti_cheat(&cwd, &manifest, &ownership, &baseline, scan_mode)?;
 
     let static_passed =
         laws_status == "INTACT" && ownership.status == "CLEAN" && anti_cheat.status == "CLEAN";
@@ -1159,14 +1398,29 @@ fn cmd_verify(args: &[String]) -> Result<i32, ConfigError> {
     } else {
         "GATE_FAILED"
     };
-    let workspace_fingerprint =
-        compute_workspace_fingerprint(&cwd, &laws_manifest_sha256, &ownership.changed_files)?;
-    let rel_laws_path = relative_posix(&cwd, &laws_abs).unwrap_or_else(|_| {
-        laws_abs
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| laws_arg.to_string())
-    });
+    let fingerprint_head = if baseline.baseline_mode == "baseCommit" {
+        Some(baseline.head_commit.as_deref().unwrap_or("UNBORN"))
+    } else {
+        None
+    };
+    let workspace_fingerprint = compute_workspace_fingerprint(
+        &cwd,
+        &laws_manifest_sha256,
+        &ownership.changed_files,
+        fingerprint_head,
+    )?;
+    let base_commit_json = if baseline.baseline_mode == "baseCommit" {
+        match &manifest.base_commit {
+            Some(Some(s)) => JsonValue::Str(s.clone()),
+            _ => JsonValue::Null,
+        }
+    } else {
+        JsonValue::Null
+    };
+    let head_commit_json = match &baseline.head_commit {
+        Some(s) => JsonValue::Str(s.clone()),
+        None => JsonValue::Null,
+    };
 
     let proof_obj = JsonValue::Object(vec![
         ("schemaVersion".to_string(), JsonValue::Str(SCHEMA_VERSION.to_string())),
@@ -1182,6 +1436,10 @@ fn cmd_verify(args: &[String]) -> Result<i32, ConfigError> {
         ("verifiedAt".to_string(), JsonValue::Str(iso8601_utc_now())),
         ("lawsPath".to_string(), JsonValue::Str(rel_laws_path)),
         ("lawsManifestSha256".to_string(), JsonValue::Str(laws_manifest_sha256)),
+        ("anchorStatus".to_string(), JsonValue::Str(anchor_status.to_string())),
+        ("baselineMode".to_string(), JsonValue::Str(baseline.baseline_mode.to_string())),
+        ("baseCommit".to_string(), base_commit_json),
+        ("headCommit".to_string(), head_commit_json),
         ("verdict".to_string(), JsonValue::Str(verdict.to_string())),
         ("workspaceFingerprint".to_string(), JsonValue::Str(workspace_fingerprint)),
         (
@@ -1222,6 +1480,21 @@ fn cmd_verify(args: &[String]) -> Result<i32, ConfigError> {
                     "ownership".to_string(),
                     JsonValue::Object(vec![
                         ("status".to_string(), JsonValue::Str(ownership.status.to_string())),
+                        (
+                            "baselineMode".to_string(),
+                            JsonValue::Str(ownership.baseline_mode.to_string()),
+                        ),
+                        (
+                            "historyStatus".to_string(),
+                            JsonValue::Str(ownership.history_status.to_string()),
+                        ),
+                        (
+                            "historyReason".to_string(),
+                            match &ownership.history_reason {
+                                Some(r) => JsonValue::Str(r.clone()),
+                                None => JsonValue::Null,
+                            },
+                        ),
                         (
                             "changedFiles".to_string(),
                             JsonValue::Array(
@@ -1345,13 +1618,25 @@ fn cmd_verify(args: &[String]) -> Result<i32, ConfigError> {
                 .collect();
             println!("  1. lawsIntegrity : {} ({})", laws_status, desc.join(", "));
         }
-        if ownership.unauthorized_files.is_empty() {
+        let mut ownership_details = Vec::new();
+        if !ownership.unauthorized_files.is_empty() {
+            ownership_details.push(format!(
+                "unauthorized: {}",
+                ownership.unauthorized_files.join(", ")
+            ));
+        }
+        if ownership.history_status == "DIVERGED" {
+            if let Some(ref reason) = ownership.history_reason {
+                ownership_details.push(format!("history=DIVERGED: {}", reason));
+            }
+        }
+        if ownership_details.is_empty() {
             println!("  2. ownership     : {}", ownership.status);
         } else {
             println!(
-                "  2. ownership     : {} (unauthorized: {})",
+                "  2. ownership     : {} ({})",
                 ownership.status,
-                ownership.unauthorized_files.join(", ")
+                ownership_details.join("; ")
             );
         }
         let budget = match anti_cheat.max_diff_lines {
@@ -1368,6 +1653,11 @@ fn cmd_verify(args: &[String]) -> Result<i32, ConfigError> {
         match skipped_reason {
             Some(r) => println!("  4. commands      : {} ({})", cmd_status, r),
             None => println!("  4. commands      : {}", cmd_status),
+        }
+        if anchor_status == "UNANCHORED" {
+            println!(
+                "[proofstack] WARNING: UNANCHORED run — pass --expected-laws-sha256 <hash> to guard against .laws.json tampering"
+            );
         }
         for f in &anti_cheat.findings {
             println!("     - [{}] {}:{} — {}", f.rule_id, f.file, f.line, f.description);
@@ -1387,6 +1677,12 @@ fn cmd_check_receipt(args: &[String]) -> Result<i32, ConfigError> {
         .ok_or_else(|| ConfigError("check-receipt requires --laws <path> and --proof <path>.".to_string()))?;
     let proof_arg = get_one(&parsed.flags, "proof")
         .ok_or_else(|| ConfigError("check-receipt requires --laws <path> and --proof <path>.".to_string()))?;
+    let expected_laws_sha = parse_expected_sha256(get_one(&parsed.flags, "expected-laws-sha256"))?;
+    let anchor_status = if expected_laws_sha.is_some() {
+        "ANCHORED"
+    } else {
+        "UNANCHORED"
+    };
     let json_out = has_flag(&parsed.flags, "json");
 
     assert_git_repo(&cwd)?;
@@ -1423,6 +1719,11 @@ fn cmd_check_receipt(args: &[String]) -> Result<i32, ConfigError> {
 
     let current_laws_sha = sha256_file(&laws_abs)
         .map_err(|e| ConfigError(format!("Failed to hash laws manifest: {}", e)))?;
+    if let Some(ref expected_sha) = expected_laws_sha {
+        if &current_laws_sha != expected_sha {
+            reasons.push("laws manifest SHA-256 does not match --expected-laws-sha256".to_string());
+        }
+    }
     let proof_laws_sha = proof
         .get("lawsManifestSha256")
         .and_then(|v| v.as_str())
@@ -1439,18 +1740,55 @@ fn cmd_check_receipt(args: &[String]) -> Result<i32, ConfigError> {
             .collect();
         reasons.push(format!("lawFiles tampered: {}", desc.join(", ")));
     }
+    let violated_set: HashSet<String> = laws_violations.iter().map(|v| v.path.clone()).collect();
+    let intact_law_paths: Vec<String> = manifest
+        .law_files
+        .iter()
+        .map(|lf| lf.path.clone())
+        .filter(|p| !violated_set.contains(p))
+        .collect();
+
+    let baseline = resolve_baseline(&cwd, &manifest);
+    if !baseline.history_valid {
+        if let Some(ref reason) = baseline.history_reason {
+            reasons.push(reason.clone());
+        }
+    }
+    if let Some(proof_bm) = proof.get("baselineMode").and_then(|v| v.as_str()) {
+        if proof_bm != baseline.baseline_mode {
+            reasons.push(format!(
+                "baselineMode mismatch: proof=\"{}\", current=\"{}\"",
+                proof_bm, baseline.baseline_mode
+            ));
+        }
+    }
 
     let law_paths: Vec<String> = manifest.law_files.iter().map(|lf| lf.path.clone()).collect();
-    let ownership = check_ownership(&cwd, &manifest.owned_files, &law_paths)?;
-    if ownership.status != "CLEAN" {
+    let ownership = check_ownership(
+        &cwd,
+        &manifest.owned_files,
+        &law_paths,
+        &intact_law_paths,
+        &baseline,
+    )?;
+    if !ownership.unauthorized_files.is_empty() {
         reasons.push(format!(
             "unauthorized workspace edits: {}",
             ownership.unauthorized_files.join(", ")
         ));
     }
 
-    let current_fp =
-        compute_workspace_fingerprint(&cwd, &current_laws_sha, &ownership.changed_files)?;
+    let fingerprint_head = if baseline.baseline_mode == "baseCommit" {
+        Some(baseline.head_commit.as_deref().unwrap_or("UNBORN"))
+    } else {
+        None
+    };
+    let current_fp = compute_workspace_fingerprint(
+        &cwd,
+        &current_laws_sha,
+        &ownership.changed_files,
+        fingerprint_head,
+    )?;
     let proof_fp = proof
         .get("workspaceFingerprint")
         .and_then(|v| v.as_str())
@@ -1471,6 +1809,8 @@ fn cmd_check_receipt(args: &[String]) -> Result<i32, ConfigError> {
         ("schemaVersion".to_string(), JsonValue::Str(SCHEMA_VERSION.to_string())),
         ("status".to_string(), JsonValue::Str(status.to_string())),
         ("taskId".to_string(), JsonValue::Str(manifest.task_id.clone())),
+        ("baselineMode".to_string(), JsonValue::Str(baseline.baseline_mode.to_string())),
+        ("anchorStatus".to_string(), JsonValue::Str(anchor_status.to_string())),
         (
             "reasons".to_string(),
             JsonValue::Array(reasons.iter().cloned().map(JsonValue::Str).collect()),
@@ -1479,15 +1819,22 @@ fn cmd_check_receipt(args: &[String]) -> Result<i32, ConfigError> {
 
     if json_out {
         print!("{}", result.to_pretty_document());
-    } else if reasons.is_empty() {
-        println!("[proofstack] RECEIPT={} task={}", status, manifest.task_id);
     } else {
-        println!(
-            "[proofstack] RECEIPT={} task={} reasons=[{}]",
-            status,
-            manifest.task_id,
-            reasons.join("; ")
-        );
+        if reasons.is_empty() {
+            println!("[proofstack] RECEIPT={} task={}", status, manifest.task_id);
+        } else {
+            println!(
+                "[proofstack] RECEIPT={} task={} reasons=[{}]",
+                status,
+                manifest.task_id,
+                reasons.join("; ")
+            );
+        }
+        if anchor_status == "UNANCHORED" {
+            println!(
+                "[proofstack] WARNING: UNANCHORED run — pass --expected-laws-sha256 <hash> to guard against .laws.json tampering"
+            );
+        }
     }
 
     Ok(if status == "VALID" { 0 } else { 1 })
@@ -1534,8 +1881,8 @@ fn print_usage() {
     println!("proofstack deterministic gate engine — Rust (Protocol v1)\n");
     println!("Usage:");
     println!("  proofstack-gate init-laws --from-spec <spec.json> [--scan-mode line|code-aware] [--out <laws.json>] [--cwd <dir>] [--json]");
-    println!("  proofstack-gate verify --laws <laws.json> [--scan-mode line|code-aware] [--out <proof.json>] [--cwd <dir>] [--run-commands-always] [--json]");
-    println!("  proofstack-gate check-receipt --laws <laws.json> --proof <proof.json> [--cwd <dir>] [--json]");
+    println!("  proofstack-gate verify --laws <laws.json> [--expected-laws-sha256 <sha256>] [--scan-mode line|code-aware] [--out <proof.json>] [--cwd <dir>] [--run-commands-always] [--json]");
+    println!("  proofstack-gate check-receipt --laws <laws.json> --proof <proof.json> [--expected-laws-sha256 <sha256>] [--cwd <dir>] [--json]");
     println!("  proofstack-gate profiles [--json]");
 }
 
@@ -1909,5 +2256,103 @@ mod cli_tests {
             .collect();
         assert!(ids.contains(&"ts-ignore"), "Expected ts-ignore, got {:?}", ids);
         assert!(ids.contains(&"rs-unsafe"), "Expected rs-unsafe, got {:?}", ids);
+    }
+
+    #[test]
+    fn cli_base_commit_catches_committed_bypass_history_rewrite_and_tampered_manifest() {
+        let repo = TempRepo::new(&[
+            ("src/a.ts", "export const a = 1;\n"),
+            ("src/b.ts", "export const b = 1;\n"),
+        ]);
+        repo.write(
+            ".proofstack/base.spec.json",
+            r#"{
+  "taskId": "rust-base-01",
+  "profiles": ["generic", "typescript"],
+  "lawFiles": [],
+  "ownedFiles": ["src/a.ts"],
+  "verifyCommands": []
+}"#,
+        );
+        assert_eq!(
+            repo.run(&["init-laws", "--from-spec", ".proofstack/base.spec.json"])
+                .unwrap(),
+            0
+        );
+        let laws_sha = sha256_file(&repo.dir.join(".proofstack/rust-base-01.laws.json")).unwrap();
+
+        // Commit unowned edit + as any -> verify still fails with VIOLATION on both shields
+        repo.write("src/a.ts", "export const a = (1 as any);\n");
+        repo.write("src/b.ts", "export const b = 2;\n");
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-m", "committed bypass"]);
+        assert_eq!(
+            repo.run(&[
+                "verify",
+                "--laws",
+                ".proofstack/rust-base-01.laws.json",
+                "--expected-laws-sha256",
+                &laws_sha
+            ])
+            .unwrap(),
+            1
+        );
+        let bypass_proof = repo.read_json(".proofstack/rust-base-01.proof.json");
+        assert_eq!(
+            bypass_proof
+                .get("shields")
+                .and_then(|s| s.get("ownership"))
+                .and_then(|o| o.get("status"))
+                .and_then(|v| v.as_str()),
+            Some("VIOLATION")
+        );
+        assert_eq!(
+            bypass_proof
+                .get("shields")
+                .and_then(|s| s.get("antiCheat"))
+                .and_then(|a| a.get("status"))
+                .and_then(|v| v.as_str()),
+            Some("VIOLATION")
+        );
+
+        // Wrong expected manifest hash -> TAMPERED
+        assert_eq!(
+            repo.run(&[
+                "verify",
+                "--laws",
+                ".proofstack/rust-base-01.laws.json",
+                "--expected-laws-sha256",
+                "0000000000000000000000000000000000000000000000000000000000000000"
+            ])
+            .unwrap(),
+            1
+        );
+        let tamper_proof = repo.read_json(".proofstack/rust-base-01.proof.json");
+        assert_eq!(
+            tamper_proof
+                .get("shields")
+                .and_then(|s| s.get("lawsIntegrity"))
+                .and_then(|l| l.get("status"))
+                .and_then(|v| v.as_str()),
+            Some("TAMPERED")
+        );
+
+        // History rewrite -> historyStatus == DIVERGED
+        repo.git(&["reset", "--hard", "HEAD~1"]);
+        repo.git(&["commit", "--amend", "--allow-empty", "-m", "rewritten base"]);
+        assert_eq!(
+            repo.run(&["verify", "--laws", ".proofstack/rust-base-01.laws.json"])
+                .unwrap(),
+            1
+        );
+        let diverged_proof = repo.read_json(".proofstack/rust-base-01.proof.json");
+        assert_eq!(
+            diverged_proof
+                .get("shields")
+                .and_then(|s| s.get("ownership"))
+                .and_then(|o| o.get("historyStatus"))
+                .and_then(|v| v.as_str()),
+            Some("DIVERGED")
+        );
     }
 }
