@@ -288,3 +288,206 @@ describe('Multi-Provider Installer — CLI Integration Tests', () => {
     }
   });
 });
+
+describe('Proofstack Laws — gemini-cli preset & validatePluginManifest', () => {
+  it('LAW-01: gemini-cli preset exists in catalog and resolves tiers with optional overrides', () => {
+    const catalog = installer.loadPresets();
+    const preset = catalog.presets['gemini-cli'];
+    assert.ok(preset, 'Missing gemini-cli preset');
+    assert.equal(typeof preset.description, 'string');
+    assert.ok(preset.description.trim().length > 0, 'gemini-cli description must be non-empty');
+    assert.equal(preset.highTier, 'gemini-2.5-pro');
+    assert.equal(preset.lowTier, 'gemini-2.5-flash');
+    assert.equal(preset.readOnly, 'gemini-2.5-flash-lite');
+
+    assert.deepEqual(installer.resolveModelTiers(catalog, 'gemini-cli'), {
+      highTier: 'gemini-2.5-pro',
+      lowTier: 'gemini-2.5-flash',
+      readOnly: 'gemini-2.5-flash-lite'
+    });
+
+    assert.deepEqual(installer.resolveModelTiers(catalog, 'gemini-cli', { lowTier: 'custom-flash' }), {
+      highTier: 'gemini-2.5-pro',
+      lowTier: 'custom-flash',
+      readOnly: 'gemini-2.5-flash-lite'
+    });
+  });
+
+  it('LAW-02: CLI list-presets and open-skills install support gemini-cli preset', () => {
+    const listRes = runInstaller(['list-presets', '--json']);
+    assert.equal(listRes.status, 0, listRes.stderr);
+    const listed = JSON.parse(listRes.stdout).presets['gemini-cli'];
+    assert.ok(listed, 'list-presets --json must include gemini-cli');
+    assert.equal(typeof listed.description, 'string');
+    assert.ok(listed.description.trim().length > 0, 'listed gemini-cli description must be non-empty');
+    assert.equal(listed.highTier, 'gemini-2.5-pro');
+    assert.equal(listed.lowTier, 'gemini-2.5-flash');
+    assert.equal(listed.readOnly, 'gemini-2.5-flash-lite');
+
+    const dest = makeTempDest();
+    const installRes = runInstaller([
+      'install',
+      '--dest',
+      dest,
+      '--target',
+      'open-skills',
+      '--preset',
+      'gemini-cli',
+      '--json'
+    ]);
+    assert.equal(installRes.status, 0, installRes.stderr);
+
+    const roles = JSON.parse(fs.readFileSync(path.join(dest, '.agents/roles.json'), 'utf8'));
+    assert.equal(roles.preset, 'gemini-cli');
+    assert.equal(roles.roles.lawgiver.model, 'gemini-2.5-pro');
+    assert.equal(roles.roles['worker-lite'].model, 'gemini-2.5-flash');
+    assert.equal(roles.roles.explorer.model, 'gemini-2.5-flash-lite');
+  });
+
+  it('LAW-03: validatePluginManifest accepts repo manifests, minimal manifest, and full SemVer manifest', () => {
+    assert.equal(typeof installer.validatePluginManifest, 'function');
+
+    const rootManifest = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, '..', 'plugin.json'), 'utf8')
+    );
+    const claudeManifest = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, '..', '.claude-plugin', 'plugin.json'), 'utf8')
+    );
+    const minimalManifest = {
+      name: 'my-plugin',
+      description: 'Minimal plugin',
+      version: '1.0.0'
+    };
+    const fullManifest = {
+      name: 'my-plugin-2',
+      description: 'Full plugin',
+      version: '1.2.3-beta.1+build.42',
+      displayName: 'My Plugin',
+      logo: 'assets/icon.png',
+      license: 'Apache-2.0',
+      author: { name: 'Core Team', url: 'https://example.org' },
+      homepage: 'https://example.org',
+      repository: 'https://example.org/repo',
+      suggestedPrompts: ['Run check']
+    };
+
+    for (const manifest of [rootManifest, claudeManifest, minimalManifest, fullManifest]) {
+      assert.deepEqual(installer.validatePluginManifest(manifest), { valid: true, errors: [] });
+    }
+  });
+
+  it('LAW-04: validatePluginManifest rejects non-objects and accumulates missing required fields without throwing', () => {
+    for (const input of [null, undefined, 'text', 42, true, []]) {
+      const res = installer.validatePluginManifest(input);
+      assert.equal(res.valid, false);
+      assert.ok(Array.isArray(res.errors));
+      assert.ok(res.errors.length >= 1);
+      for (const err of res.errors) {
+        assert.equal(typeof err, 'string');
+        assert.ok(err.trim().length > 0);
+      }
+    }
+
+    const emptyRes = installer.validatePluginManifest({});
+    assert.equal(emptyRes.valid, false);
+    assert.ok(Array.isArray(emptyRes.errors));
+    assert.ok(emptyRes.errors.length >= 3, `Expected >= 3 accumulated errors, got ${emptyRes.errors.length}`);
+    for (const err of emptyRes.errors) {
+      assert.equal(typeof err, 'string');
+      assert.ok(err.trim().length > 0);
+    }
+    assert.ok(emptyRes.errors.some((e) => /\bname\b/i.test(e)), 'Expected error referencing name');
+    assert.ok(emptyRes.errors.some((e) => /\bdescription\b/i.test(e)), 'Expected error referencing description');
+    assert.ok(emptyRes.errors.some((e) => /\bversion\b/i.test(e)), 'Expected error referencing version');
+  });
+
+  it('LAW-05: validatePluginManifest enforces field format and path/URL security invariants', () => {
+    const base = {
+      name: 'valid-plugin',
+      description: 'Valid plugin',
+      version: '1.0.0'
+    };
+
+    const invalidCases = [
+      ...['', '   ', 'UpperCase', 'has space', '-leading', 'trailing-', 'bad--double', '../escape', 123].map(
+        (name) => ({ ...base, name })
+      ),
+      ...['', '   ', 42].map((description) => ({ ...base, description })),
+      ...['', '1.0', 'v1.0.0', '01.0.0', 'abc', 100].map((version) => ({ ...base, version })),
+      ...[
+        '',
+        '/abs/logo.png',
+        '../secret.png',
+        'assets/../secret.png',
+        'assets\\logo.png',
+        'C:/logo.png',
+        ' assets/logo.png ',
+        42
+      ].map((logo) => ({ ...base, logo })),
+      ...[
+        null,
+        'alice',
+        [],
+        {},
+        { name: '   ' },
+        { name: 'Team', url: 'ftp://example.org' },
+        { name: 'Team', url: 'not-a-url' },
+        { name: 'Team', url: '' }
+      ].map((author) => ({ ...base, author })),
+      ...['prompt', [], ['ok', ''], ['ok', '   '], [123]].map((suggestedPrompts) => ({
+        ...base,
+        suggestedPrompts
+      })),
+      { ...base, displayName: '' },
+      { ...base, license: '   ' },
+      { ...base, homepage: 'not-a-url' },
+      { ...base, repository: 'javascript:alert(1)' }
+    ];
+
+    for (const candidate of invalidCases) {
+      const res = installer.validatePluginManifest(candidate);
+      assert.equal(res.valid, false, `Expected invalid for ${JSON.stringify(candidate)}`);
+      assert.ok(Array.isArray(res.errors) && res.errors.length >= 1);
+    }
+  });
+
+  it('LAW-06: validatePluginManifest is pure, handles deeply frozen inputs, and is deterministic', () => {
+    function deepFreeze(value) {
+      if (value && typeof value === 'object') {
+        Object.freeze(value);
+        for (const prop of Object.values(value)) {
+          deepFreeze(prop);
+        }
+      }
+      return value;
+    }
+
+    const frozenValid = deepFreeze({
+      name: 'frozen-plugin',
+      description: 'Immutable valid manifest',
+      version: '1.0.0',
+      author: { name: 'Core Team', url: 'https://example.org' },
+      suggestedPrompts: ['Verify laws']
+    });
+
+    const res1 = installer.validatePluginManifest(frozenValid);
+    const res2 = installer.validatePluginManifest(frozenValid);
+    assert.deepEqual(res1, { valid: true, errors: [] });
+    assert.deepEqual(res1, res2);
+
+    const invalidInput = { name: 'Bad Name', description: '', version: 'bad' };
+    const bad1 = installer.validatePluginManifest(invalidInput);
+    const bad2 = installer.validatePluginManifest(invalidInput);
+    assert.equal(bad1.valid, false);
+    assert.deepEqual(bad1, bad2);
+  });
+
+  it('LAW-07: installer antigravity bundle produces a valid plugin.json manifest', () => {
+    const dest = makeTempDest();
+    const res = runInstaller(['install', '--dest', dest, '--target', 'antigravity', '--json']);
+    assert.equal(res.status, 0, res.stderr);
+
+    const bundleManifest = JSON.parse(fs.readFileSync(path.join(dest, 'plugin.json'), 'utf8'));
+    assert.deepEqual(installer.validatePluginManifest(bundleManifest), { valid: true, errors: [] });
+  });
+});
