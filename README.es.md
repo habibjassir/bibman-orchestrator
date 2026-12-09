@@ -54,7 +54,7 @@ Instálalo en cualquier harness compatible con `agentskills.io`:
 npx skills add habibjassir/bibman-orchestrator
 ```
 
-- **Antigravity (drop-in sin usar consola):** Descarga `bibman-orchestrator-antigravity-plugin.zip` desde [GitHub Releases](https://github.com/habibjassir/bibman-orchestrator/releases) y descomprímelo dentro de `~/.gemini/config/plugins/` (creará `~/.gemini/config/plugins/bibman-orchestrator/plugin.json`).
+- **Antigravity (drop-in sin usar consola):** Descarga `bibman-orchestrator-antigravity-plugin.zip` desde [GitHub Releases](https://github.com/habibjassir/bibman-orchestrator/releases) y descomprímelo dentro de `~/.gemini/config/plugins/` (la raíz del `.zip` ya contiene `plugin.json`, quedando a un nivel en `plugins/<carpeta>/plugin.json`).
 - **Más proveedores y tiers personalizados:** Consulta [docs/installation.md](docs/installation.md) para Claude Code, `--target antigravity|claude|open-skills|dual`, presets y selección de motor (`node`, `ts`, `rust`).
 
 ---
