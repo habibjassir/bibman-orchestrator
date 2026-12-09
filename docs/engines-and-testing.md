@@ -44,6 +44,13 @@ skills/                          # Canonical Agent Skills source (agentskills.io
     │   └── harness-adapters.md      # Mapping tiers across runners & single-thread fallback
     └── scripts/
         └── gate.mjs             # Default Node.js 18+ gate engine (0 external deps)
+├── security-audit/
+│   ├── SKILL.md                 # Read-only 4-proof adversarial security audit workflow
+│   ├── references/
+│   │   ├── threat-vectors-and-disproof.md # 7 threat domains & 4-proof disproof rubric
+│   │   └── report-and-proofstack-bridge.md # Briefs, audit report & Proofstack bugfix bridge
+│   └── scripts/
+│       └── audit-scan.mjs       # Zero-dependency 0-token static pre-scanner & blueprint CLI
 └── telemetry/
     ├── SKILL.md                 # Model visibility & progressive token consumption workflow
     ├── references/
@@ -58,7 +65,9 @@ agents/                          # Role definitions mapped to high/low/read-only
 ├── verifier.md                  # Read-only check & test runner
 ├── lawgiver.md                  # High-Tier formal spec & Low-Inference Work Packet author
 ├── worker-lite.md               # Low-Tier bounded worker under deterministic gate
-└── formal-auditor.md            # High-Tier read-only receipt & anti-slop auditor
+├── formal-auditor.md            # High-Tier read-only receipt & anti-slop auditor
+├── security-scout.md            # Read-only security surface & threat-vector scout
+└── security-auditor.md          # High-Tier read-only adversarial disproof auditor
 
 adapters/
 ├── README.md                    # Portable packaging & preset usage
@@ -108,6 +117,7 @@ packaging/
     └── render-formula.test.mjs  # Renderer unit & CLI tests
 
 tests/
+├── security-audit.test.mjs      # Pre-scanner rules, masking, --diff & Proofstack blueprint tests
 └── telemetry.test.mjs           # Model reconciliation, token estimation & privacy redaction tests
 
 .github/
@@ -137,6 +147,9 @@ node --test adapters/install.test.mjs
 
 # Multi-harness model visibility & token telemetry tests
 node --test tests/telemetry.test.mjs
+
+# Security audit 0-token pre-scanner & Proofstack bugfix blueprint tests
+node --test tests/security-audit.test.mjs
 
 # Homebrew formula renderer unit & CLI tests
 node --test packaging/homebrew/render-formula.test.mjs

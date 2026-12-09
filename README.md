@@ -41,6 +41,7 @@ Bibman Orchestrator is a harness-agnostic skills and verification pack (`skills/
 | :--- | :--- | :--- | :--- |
 | **`/orchestrator`** | Multi-file wave orchestration | Parallel explore → plan + approval gate → disjoint waves → verify & review | `explorer`, `implementer`, `reviewer`, `verifier` |
 | **`/proofstack`** | Immutable `LAWS` & zero-token gates | SHA-256 law freeze → bounded edits (`max 3` gate retries) → `check-receipt` audit | `lawgiver`, `worker-lite`, `formal-auditor` |
+| **`/security-audit`** | Read-only adversarial security audit | 0-token pre-scan → parallel scouts → 4-proof disproof gate → optional `bugfix` bridge | `security-scout`, `security-auditor` |
 | **`/telemetry`** | Model visibility & token telemetry | Declared vs. observed transcript models + progressive offline overhead (`L0`–`L4`) vs. real tokens | Zero-token CLI (`telemetry.mjs`) |
 
 Both skills compose cleanly via **Law-Guided Waves** (`lawgiver` freezes wave contracts while `worker-lite` iterates locally against the deterministic gate). See [docs/workflows.md](docs/workflows.md) for diagrams, playbooks, and role definitions.
@@ -68,6 +69,10 @@ npx skills add habibjassir/bibman-orchestrator
 
 ```text
 /orchestrator Implement multi-tenant rate limiting using Proofstack Law-Guided Waves
+```
+
+```text
+/security-audit --diff develop
 ```
 
 ```text
