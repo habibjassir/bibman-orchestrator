@@ -16,7 +16,10 @@ npx skills add habibjassir/bibman-orchestrator
 
 ## 2. Antigravity (Drop-In Plugin, No Terminal Needed)
 
-1. Download `bibman-orchestrator-antigravity-plugin.zip` from [GitHub Releases](https://github.com/habibjassir/bibman-orchestrator/releases).
+1. Choose your release channel:
+   - **Stable (`v0.2.0`, recommended):** [Release `v0.2.0`](https://github.com/habibjassir/bibman-orchestrator/releases/tag/v0.2.0) · [Download `bibman-orchestrator-antigravity-plugin.zip`](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.2.0/bibman-orchestrator-antigravity-plugin.zip)
+   - **Preview / Pre-release (`v0.3.0-rc.1`):** [Release `v0.3.0-rc.1`](https://github.com/habibjassir/bibman-orchestrator/releases/tag/v0.3.0-rc.1) · [Download `bibman-orchestrator-antigravity-plugin.zip`](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.3.0-rc.1/bibman-orchestrator-antigravity-plugin.zip)
+   - Or browse all assets on [GitHub Releases](https://github.com/habibjassir/bibman-orchestrator/releases).
 2. Extract it inside `~/.gemini/config/plugins/` (`plugin.json` sits directly at the archive root, so standard Windows "Extract All..." or macOS Finder creates `plugins/bibman-orchestrator-antigravity-plugin/plugin.json` cleanly in one level).
 3. Open **Customizations → Installed** in Antigravity to verify it is enabled. The bundled zero-dependency Node.js gate engine (`skills/proofstack/scripts/gate.mjs`) runs immediately without extra dependencies.
 

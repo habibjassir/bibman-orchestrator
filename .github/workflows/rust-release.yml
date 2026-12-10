@@ -151,5 +151,9 @@ jobs:
           if gh release view "$TAG_NAME" --repo "$GH_REPO" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" artifacts/* --repo "$GH_REPO" --clobber
           else
-            gh release create "$TAG_NAME" artifacts/* --repo "$GH_REPO" --title "$TAG_NAME" --notes "$RELEASE_HEADER" --generate-notes
+            RELEASE_ARGS=(--repo "$GH_REPO" --title "$TAG_NAME" --notes "$RELEASE_HEADER" --generate-notes)
+            if [[ "$TAG_NAME" == *-* ]]; then
+              RELEASE_ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG_NAME" artifacts/* "${RELEASE_ARGS[@]}"
           fi

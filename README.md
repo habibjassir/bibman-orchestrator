@@ -56,7 +56,16 @@ Install into any `agentskills.io`-compatible harness:
 npx skills add habibjassir/bibman-orchestrator
 ```
 
-- **Antigravity (drop-in, no terminal):** Download `bibman-orchestrator-antigravity-plugin.zip` from [GitHub Releases](https://github.com/habibjassir/bibman-orchestrator/releases) and extract it inside `~/.gemini/config/plugins/` (so `plugin.json` sits one level inside `plugins/<folder>/plugin.json`).
+### Available Releases
+
+| Channel | Version | Status | Release Notes | Antigravity Plugin (`.zip`) |
+| :--- | :--- | :--- | :--- | :--- |
+| **Stable (Recommended)** | `v0.2.0` | Verified & tested | [v0.2.0](https://github.com/habibjassir/bibman-orchestrator/releases/tag/v0.2.0) | [Download v0.2.0 `.zip`](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.2.0/bibman-orchestrator-antigravity-plugin.zip) |
+| **Preview / Pre-release** | `v0.3.0-rc.1` | Release candidate | [v0.3.0-rc.1](https://github.com/habibjassir/bibman-orchestrator/releases/tag/v0.3.0-rc.1) | [Download v0.3.0-rc.1 `.zip`](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.3.0-rc.1/bibman-orchestrator-antigravity-plugin.zip) |
+
+> **Note:** GitHub `releases/latest` remains pinned to the verified **Stable** release while hyphenated tags (`v0.3.0-rc.1`) are published as Pre-releases. Note that `npx skills add` installs the latest commit on `main`.
+
+- **Antigravity (drop-in, no terminal):** Download the `.zip` from the channel you want above (or browse [GitHub Releases](https://github.com/habibjassir/bibman-orchestrator/releases)) and extract it inside `~/.gemini/config/plugins/` (so `plugin.json` sits one level inside `plugins/<folder>/plugin.json`).
 - **More providers & custom tiers:** See [docs/installation.md](docs/installation.md) for Claude Code, `--target antigravity|claude|open-skills|dual`, presets, and engine selection (`node`, `ts`, `rust`).
 
 ---

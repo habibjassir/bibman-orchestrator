@@ -56,7 +56,16 @@ Instálalo en cualquier harness compatible con `agentskills.io`:
 npx skills add habibjassir/bibman-orchestrator
 ```
 
-- **Antigravity (drop-in sin usar consola):** Descarga `bibman-orchestrator-antigravity-plugin.zip` desde [GitHub Releases](https://github.com/habibjassir/bibman-orchestrator/releases) y descomprímelo dentro de `~/.gemini/config/plugins/` (la raíz del `.zip` ya contiene `plugin.json`, quedando a un nivel en `plugins/<carpeta>/plugin.json`).
+### Versiones disponibles
+
+| Canal | Versión | Estado | Notas del release | Plugin Antigravity (`.zip`) |
+| :--- | :--- | :--- | :--- | :--- |
+| **Estable (Recomendada)** | `v0.2.0` | Verificada y probada | [v0.2.0](https://github.com/habibjassir/bibman-orchestrator/releases/tag/v0.2.0) | [Descargar v0.2.0 `.zip`](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.2.0/bibman-orchestrator-antigravity-plugin.zip) |
+| **Preview / Pre-release** | `v0.3.0-rc.1` | Candidata a release | [v0.3.0-rc.1](https://github.com/habibjassir/bibman-orchestrator/releases/tag/v0.3.0-rc.1) | [Descargar v0.3.0-rc.1 `.zip`](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.3.0-rc.1/bibman-orchestrator-antigravity-plugin.zip) |
+
+> **Nota:** `releases/latest` en GitHub sigue apuntando a la versión **Estable** verificada, mientras los tags con guion (`v0.3.0-rc.1`) se publican como *Pre-release*. Ten en cuenta que `npx skills add` instala la última revisión en `main`.
+
+- **Antigravity (drop-in sin usar consola):** Descarga el `.zip` del canal que prefieras arriba (o desde [GitHub Releases](https://github.com/habibjassir/bibman-orchestrator/releases)) y descomprímelo dentro de `~/.gemini/config/plugins/` (la raíz del `.zip` ya contiene `plugin.json`, quedando a un nivel en `plugins/<carpeta>/plugin.json`).
 - **Más proveedores y tiers personalizados:** Consulta [docs/installation.md](docs/installation.md) para Claude Code, `--target antigravity|claude|open-skills|dual`, presets y selección de motor (`node`, `ts`, `rust`).
 
 ---
