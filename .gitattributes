@@ -1,0 +1,9 @@
+# Normalize text files to LF across platforms to keep diffs and hashes deterministic
+* text=auto eol=lf
+
+# Explicitly mark binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.zip binary
