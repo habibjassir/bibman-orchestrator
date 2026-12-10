@@ -859,6 +859,71 @@ describe('Proofstack Protocol v1 — CLI Conformance', () => {
       } finally {
         fs.rmSync(extSecret, { force: true });
       }
+
+      // 3. Dangling symlink retargeting & removal must invalidate workspaceFingerprint in check-receipt
+      const dangleRepo = createTempGitRepo({
+        'src/app.ts': 'export const a = 1;\n'
+      });
+      const dangleFrozen = freezeSpec(dangleRepo, {
+        taskId: 'sym-dangle-01',
+        profiles: ['generic'],
+        lawFiles: [],
+        ownedFiles: ['src/app.ts'],
+        verifyCommands: []
+      });
+      const danglePath = path.join(dangleRepo, 'src', 'dangle.ts');
+      fs.symlinkSync('../nonexistent-target-one', danglePath, 'file');
+
+      const verifyDangle1 = runEngine(['verify', '--laws', dangleFrozen.lawsPath, '--json'], dangleRepo);
+      assert.equal(verifyDangle1.status, 1);
+      const dangleProof1 = JSON.parse(verifyDangle1.stdout);
+
+      fs.rmSync(danglePath);
+      fs.symlinkSync('../nonexistent-target-two', danglePath, 'file');
+
+      const retargetReceipt = runEngine(
+        [
+          'check-receipt',
+          '--laws',
+          dangleFrozen.lawsPath,
+          '--proof',
+          '.proofstack/sym-dangle-01.proof.json',
+          '--json'
+        ],
+        dangleRepo
+      );
+      assert.equal(retargetReceipt.status, 1);
+      const retargetData = JSON.parse(retargetReceipt.stdout);
+      assert.equal(retargetData.status, 'STALE_OR_INVALID');
+      assert.ok(
+        retargetData.reasons.some((r) => /workspaceFingerprint mismatch/i.test(r)),
+        `Expected workspaceFingerprint mismatch after retarget, got: ${JSON.stringify(retargetData.reasons)}`
+      );
+
+      const verifyDangle2 = runEngine(['verify', '--laws', dangleFrozen.lawsPath, '--json'], dangleRepo);
+      assert.equal(verifyDangle2.status, 1);
+      const dangleProof2 = JSON.parse(verifyDangle2.stdout);
+      assert.notEqual(dangleProof1.workspaceFingerprint, dangleProof2.workspaceFingerprint);
+
+      fs.rmSync(danglePath);
+      const removedReceipt = runEngine(
+        [
+          'check-receipt',
+          '--laws',
+          dangleFrozen.lawsPath,
+          '--proof',
+          '.proofstack/sym-dangle-01.proof.json',
+          '--json'
+        ],
+        dangleRepo
+      );
+      assert.equal(removedReceipt.status, 1);
+      const removedData = JSON.parse(removedReceipt.stdout);
+      assert.equal(removedData.status, 'STALE_OR_INVALID');
+      assert.ok(
+        removedData.reasons.some((r) => /workspaceFingerprint mismatch/i.test(r)),
+        `Expected workspaceFingerprint mismatch after symlink removal, got: ${JSON.stringify(removedData.reasons)}`
+      );
     }
   });
 
