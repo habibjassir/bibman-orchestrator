@@ -8,8 +8,8 @@ Every Proofstack gate engine implements the exact same CLI contract and determin
 
 | Engine | Location | Runtime / Dependencies | Highlights |
 | :--- | :--- | :--- | :--- |
-| **Node.js 18+** (default) | [`skills/proofstack/scripts/gate.mjs`](../skills/proofstack/scripts/gate.mjs) | Node.js 18+, zero npm dependencies | Drop-in default (`// @ts-check`); 7 anti-cheat profiles (`generic`, `typescript`, `javascript`, `python`, `rust`, `go`, `java`) |
-| **Native TypeScript** | [`engines/ts/gate.ts`](../engines/ts/gate.ts) | Node.js 22.6+, Bun, or Deno; zero deps | Strictly erasable TypeScript with cross-engine parity tests (`engines/ts/gate.test.ts`) |
+| **Node.js 18+** (default) | [`skills/proofstack/scripts/gate.mjs`](../skills/proofstack/scripts/gate.mjs) | Node.js 18+, zero npm dependencies | Drop-in default (`// @ts-check`); 7 anti-cheat profiles (`generic`, `typescript`, `javascript`, `python`, `rust`, `go`, `java`) and `--scan-mode code-aware` multi-language lexical projection |
+| **Native TypeScript** | [`engines/ts/gate.ts`](../engines/ts/gate.ts) | Node.js 22.6+, Bun, or Deno; zero deps | Strictly erasable TypeScript with `--scan-mode code-aware` parity and cross-engine unit/conformance tests (`engines/ts/gate.test.ts`) |
 | **Rust CLI** | [`engines/rust/`](../engines/rust/README.md) | Compiled `proofstack-gate`, `std`-only | Zero Cargo dependencies; adds `--scan-mode code-aware` multi-language lexical projection (`lexer.rs`) |
 
 See [architecture.md](architecture.md) for the four deterministic shields (`lawsIntegrity`, `ownership`, `antiCheat`, `commands`) and [signing-and-verification.md](signing-and-verification.md) for binary verification and Homebrew/Cargo installation.
@@ -44,6 +44,19 @@ skills/                          # Canonical Agent Skills source (agentskills.io
     │   └── harness-adapters.md      # Mapping tiers across runners & single-thread fallback
     └── scripts/
         └── gate.mjs             # Default Node.js 18+ gate engine (0 external deps)
+├── security-audit/
+│   ├── SKILL.md                 # Read-only 4-proof adversarial security audit workflow
+│   ├── references/
+│   │   ├── threat-vectors-and-disproof.md # 7 threat domains & 4-proof disproof rubric
+│   │   └── report-and-proofstack-bridge.md # Briefs, audit report & Proofstack bugfix bridge
+│   └── scripts/
+│       └── audit-scan.mjs       # Zero-dependency 0-token static pre-scanner & blueprint CLI
+└── telemetry/
+    ├── SKILL.md                 # Model visibility & progressive token consumption workflow
+    ├── references/
+    │   └── transcript-schemas.md # Multi-harness transcript schemas & L0..L4 layers
+    └── scripts/
+        └── telemetry.mjs        # Zero-dependency Node.js 18+ model & token telemetry CLI
 
 agents/                          # Role definitions mapped to high/low/read-only tiers
 ├── explorer.md                  # Read-only codebase investigator
@@ -52,7 +65,9 @@ agents/                          # Role definitions mapped to high/low/read-only
 ├── verifier.md                  # Read-only check & test runner
 ├── lawgiver.md                  # High-Tier formal spec & Low-Inference Work Packet author
 ├── worker-lite.md               # Low-Tier bounded worker under deterministic gate
-└── formal-auditor.md            # High-Tier read-only receipt & anti-slop auditor
+├── formal-auditor.md            # High-Tier read-only receipt & anti-slop auditor
+├── security-scout.md            # Read-only security surface & threat-vector scout
+└── security-auditor.md          # High-Tier read-only adversarial disproof auditor
 
 adapters/
 ├── README.md                    # Portable packaging & preset usage
@@ -71,8 +86,7 @@ docs/
 ├── workflows.md                 # Detailed /orchestrator and /proofstack flows
 ├── installation.md              # Provider setup & portable installer guide
 ├── engines-and-testing.md       # Gate engines, repo tree & conformance suite commands
-├── signing-and-verification.md  # Checksums, Sigstore attestations & Homebrew/Cargo setup
-├── code-signing-policy.md       # Signing governance reference
+├── signing-and-verification.md  # Checksums, Sigstore attestations & source install
 ├── privacy-policy.md            # Local-only operation & network disclosure
 └── roadmap.md                   # Completed increments & planned milestones
 
@@ -102,6 +116,10 @@ packaging/
     ├── render-formula.mjs       # Deterministic formula renderer
     └── render-formula.test.mjs  # Renderer unit & CLI tests
 
+tests/
+├── security-audit.test.mjs      # Pre-scanner rules, masking, --diff & Proofstack blueprint tests
+└── telemetry.test.mjs           # Model reconciliation, token estimation & privacy redaction tests
+
 .github/
 └── workflows/
     ├── ci.yml                   # PR & main conformance checks (path-filtered Rust job)
@@ -126,6 +144,12 @@ PROOFSTACK_ENGINE_CMD="node engines/ts/gate.ts" node --test engines/conformance/
 
 # Multi-provider installer & manifest validation tests
 node --test adapters/install.test.mjs
+
+# Multi-harness model visibility & token telemetry tests
+node --test tests/telemetry.test.mjs
+
+# Security audit 0-token pre-scanner & Proofstack bugfix blueprint tests
+node --test tests/security-audit.test.mjs
 
 # Homebrew formula renderer unit & CLI tests
 node --test packaging/homebrew/render-formula.test.mjs

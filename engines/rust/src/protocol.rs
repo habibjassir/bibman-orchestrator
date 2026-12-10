@@ -132,6 +132,7 @@ pub struct LawsManifest {
     pub task_id: String,
     pub playbook: String,
     pub created_at: String,
+    pub base_commit: Option<Option<String>>,
     pub profiles: Vec<String>,
     pub scan_mode: ScanMode,
     pub law_files: Vec<FrozenLawFile>,
@@ -346,6 +347,57 @@ pub fn normalize_rel_path(raw_path: &str) -> Result<String, ConfigError> {
     Ok(stack.join("/"))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkspacePathKind {
+    Missing,
+    File,
+    Dir,
+    Other,
+    Symlink { segment: String, target: String },
+}
+
+pub fn inspect_workspace_path(cwd: &Path, rel_path: &str) -> Result<WorkspacePathKind, ConfigError> {
+    let norm = normalize_rel_path(rel_path)?;
+    let segments: Vec<&str> = norm.split('/').collect();
+    let mut cur = cwd.to_path_buf();
+    let mut cur_rel = String::new();
+
+    for (idx, seg) in segments.iter().enumerate() {
+        cur.push(seg);
+        if !cur_rel.is_empty() {
+            cur_rel.push('/');
+        }
+        cur_rel.push_str(seg);
+
+        let meta = match fs::symlink_metadata(&cur) {
+            Ok(m) => m,
+            Err(_) => return Ok(WorkspacePathKind::Missing),
+        };
+        if meta.file_type().is_symlink() {
+            let target = fs::read_link(&cur)
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| "<unreadable>".to_string());
+            return Ok(WorkspacePathKind::Symlink {
+                segment: cur_rel,
+                target,
+            });
+        }
+        if idx + 1 < segments.len() {
+            if !meta.is_dir() {
+                return Ok(WorkspacePathKind::Missing);
+            }
+        } else if meta.is_file() {
+            return Ok(WorkspacePathKind::File);
+        } else if meta.is_dir() {
+            return Ok(WorkspacePathKind::Dir);
+        } else {
+            return Ok(WorkspacePathKind::Other);
+        }
+    }
+
+    Ok(WorkspacePathKind::Missing)
+}
+
 pub fn validate_disjoint_paths(
     law_paths: &[String],
     owned_paths: &[String],
@@ -531,6 +583,54 @@ pub fn parse_git_status_porcelain(stdout: &str) -> Result<Vec<GitStatusEntry>, C
     Ok(entries)
 }
 
+pub fn parse_git_diff_name_status(stdout: &str) -> Result<Vec<String>, ConfigError> {
+    let mut paths = Vec::new();
+    for line_raw in stdout.split('\n') {
+        let line = line_raw.strip_suffix('\r').unwrap_or(line_raw);
+        if line.is_empty() {
+            continue;
+        }
+        let Some(tab_idx) = line.find('\t') else {
+            continue;
+        };
+        let raw_path = line[tab_idx + 1..].trim();
+        if raw_path.is_empty() {
+            continue;
+        }
+        let unquoted = unquote_git_path(raw_path);
+        let norm = normalize_rel_path(&unquoted)?;
+        if is_proofstack_artifact_path(&norm) {
+            continue;
+        }
+        paths.push(norm);
+    }
+    Ok(paths)
+}
+
+pub fn parse_git_ls_files_symlinks(stdout: &str) -> Result<HashSet<String>, ConfigError> {
+    let mut symlinks = HashSet::new();
+    for line_raw in stdout.split('\n') {
+        let line = line_raw.strip_suffix('\r').unwrap_or(line_raw);
+        if !line.starts_with("120000 ") {
+            continue;
+        }
+        let Some(tab_idx) = line.find('\t') else {
+            continue;
+        };
+        let raw_path = &line[tab_idx + 1..];
+        if raw_path.is_empty() {
+            continue;
+        }
+        let unquoted = unquote_git_path(raw_path);
+        let norm = normalize_rel_path(&unquoted)?;
+        if is_proofstack_artifact_path(&norm) {
+            continue;
+        }
+        symlinks.insert(norm);
+    }
+    Ok(symlinks)
+}
+
 fn parse_hunk_new_start(line: &str) -> Option<usize> {
     // Format: @@ -a,b +c,d @@ ...
     let rest = line.strip_prefix("@@ ")?;
@@ -660,6 +760,7 @@ pub fn compute_workspace_fingerprint(
     cwd: &Path,
     laws_manifest_sha256: &str,
     changed_files: &[String],
+    head_commit: Option<&str>,
 ) -> Result<String, ConfigError> {
     let mut unique = BTreeSet::new();
     for f in changed_files {
@@ -669,15 +770,21 @@ pub fn compute_workspace_fingerprint(
     let mut payload = String::new();
     payload.push_str(laws_manifest_sha256);
     payload.push('\n');
+    if let Some(head) = head_commit {
+        payload.push_str("HEAD\0");
+        payload.push_str(head);
+        payload.push('\n');
+    }
 
     for rel_path in unique {
-        let abs_path = cwd.join(&rel_path);
-        let file_state = match fs::metadata(&abs_path) {
-            Ok(meta) if meta.is_file() => sha256_file(&abs_path).map_err(|e| {
-                ConfigError(format!("Failed to hash {}: {}", rel_path, e))
-            })?,
-            Ok(meta) if meta.is_dir() => "DIR".to_string(),
-            _ => "DELETED".to_string(),
+        let file_state = match inspect_workspace_path(cwd, &rel_path)? {
+            WorkspacePathKind::File => sha256_file(&cwd.join(&rel_path))
+                .map_err(|e| ConfigError(format!("Failed to hash {}: {}", rel_path, e)))?,
+            WorkspacePathKind::Dir => "DIR".to_string(),
+            WorkspacePathKind::Symlink { segment, target } => {
+                format!("SYMLINK\0{}\0{}", segment, target)
+            }
+            WorkspacePathKind::Missing | WorkspacePathKind::Other => "DELETED".to_string(),
         };
         payload.push_str(&rel_path);
         payload.push('\0');
@@ -821,10 +928,62 @@ mod tests {
             "src/a.ts".to_string(),
             "src/deleted.ts".to_string(),
         ];
-        let fp = compute_workspace_fingerprint(&tmp, &manifest_hash, &changed).unwrap();
+        let fp = compute_workspace_fingerprint(&tmp, &manifest_hash, &changed, None).unwrap();
+        let fp_with_head =
+            compute_workspace_fingerprint(&tmp, &manifest_hash, &changed, Some("deadbeef")).unwrap();
         fs::remove_dir_all(&tmp).ok();
 
         // Expected SHA-256 computed independently over sorted null-delimited entries
         assert_eq!(fp.len(), 64);
+        assert_eq!(fp_with_head.len(), 64);
+        assert_ne!(fp, fp_with_head);
+    }
+
+    #[test]
+    fn parse_git_ls_files_symlinks_extracts_mode_120000() {
+        let sample = [
+            "100644 deadbeef 0\tsrc/regular.ts",
+            "120000 cafe1234 0\tsrc/link.ts",
+            "120000 cafe5678 0\t.proofstack/ignore.lnk",
+            "120000 cafe9999 0\t\"src/with spaces.lnk\"",
+        ]
+        .join("\n");
+        let parsed = parse_git_ls_files_symlinks(&sample).unwrap();
+        assert!(parsed.contains("src/link.ts"));
+        assert!(parsed.contains("src/with spaces.lnk"));
+        assert!(!parsed.contains("src/regular.ts"));
+        assert!(!parsed.contains(".proofstack/ignore.lnk"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inspect_and_fingerprint_detect_symlinks_and_dangling_targets() {
+        use std::os::unix::fs::symlink;
+        let tmp = std::env::temp_dir().join(format!(
+            "proofstack-rust-sym-{}",
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        fs::create_dir_all(tmp.join("src")).unwrap();
+        symlink("../nonexistent-a", tmp.join("src/dangle.ts")).unwrap();
+        assert_eq!(
+            inspect_workspace_path(&tmp, "src/dangle.ts").unwrap(),
+            WorkspacePathKind::Symlink {
+                segment: "src/dangle.ts".to_string(),
+                target: "../nonexistent-a".to_string(),
+            }
+        );
+
+        let manifest_hash = sha256_bytes(b"manifest");
+        let changed = vec!["src/dangle.ts".to_string()];
+        let fp_a = compute_workspace_fingerprint(&tmp, &manifest_hash, &changed, None).unwrap();
+        fs::remove_file(tmp.join("src/dangle.ts")).unwrap();
+        let fp_deleted = compute_workspace_fingerprint(&tmp, &manifest_hash, &changed, None).unwrap();
+        symlink("../nonexistent-b", tmp.join("src/dangle.ts")).unwrap();
+        let fp_b = compute_workspace_fingerprint(&tmp, &manifest_hash, &changed, None).unwrap();
+        fs::remove_dir_all(&tmp).ok();
+
+        assert_ne!(fp_a, fp_deleted);
+        assert_ne!(fp_b, fp_deleted);
+        assert_ne!(fp_a, fp_b);
     }
 }

@@ -73,7 +73,7 @@ export function renderHomebrewFormula(opts) {
  */
 function parseArgs(args, booleanFlags) {
   /** @type {Record<string, string>} */
-  const flags = {};
+  const flags = Object.create(null);
   for (let i = 0; i < args.length; i++) {
     const token = args[i];
     if (!token.startsWith('--')) {

@@ -35,7 +35,7 @@ node adapters/install.mjs install --dest ~/.gemini/config/plugins/bibman-orchest
 
 - `--dest <path>`: Target project root or plugin output directory (required).
 - `--target claude|open-skills|dual|antigravity`: Output layout (`claude` default).
-- `--skills all|proofstack|orchestrator`: Which skills to install (`all` default).
+- `--skills all|proofstack|orchestrator|security-audit|telemetry|<csv>`: Which skills to install (`all` default; comma-separated subsets such as `proofstack,security-audit` are also supported).
 - `--preset <name>`: Model-tier preset from `adapters/presets.json` (`antigravity` default when `--target antigravity`; `default` otherwise).
 - `--high-model <id>`, `--low-model <id>`, `--readonly-model <id>`: Per-tier overrides.
 - `--engine node|ts|rust`: Gate engine configured for Proofstack (`node` default; `ts` copies `engines/ts/gate.ts` into `proofstack/scripts/gate.ts`).
@@ -47,10 +47,11 @@ node adapters/install.mjs install --dest ~/.gemini/config/plugins/bibman-orchest
 
 ## Built-In Model Presets
 
-| Preset | `highTier` (`lawgiver`, `formal-auditor`, `implementer`, `reviewer`) | `lowTier` (`worker-lite`) | `readOnly` (`explorer`, `verifier`) |
+| Preset | `highTier` (`lawgiver`, `formal-auditor`, `implementer`, `reviewer`, `security-auditor`) | `lowTier` (`worker-lite`) | `readOnly` (`explorer`, `verifier`, `security-scout`) |
 | :--- | :--- | :--- | :--- |
 | `default` | `inherit` | `haiku` | `sonnet` |
 | `antigravity` | `inherit` | `flash` | `flash_lite` |
+| `gemini-cli` | `gemini-2.5-pro` | `gemini-2.5-flash` | `gemini-2.5-flash-lite` |
 | `tiered-strict` | `opus` | `haiku` | `sonnet` |
 | `openai` | `gpt-4.1` | `gpt-4.1-mini` | `gpt-4.1-mini` |
 | `local-oss` | `qwen2.5-coder:32b` | `qwen2.5-coder:7b` | `qwen2.5-coder:14b` |
@@ -88,6 +89,14 @@ When `--target open-skills` or `--target dual` is used, `install.mjs` writes `<d
   }
 }
 ```
+
+## Manifest Validation (`validatePluginManifest`)
+
+`adapters/install.mjs` also exports `validatePluginManifest(manifest)` (pure, side-effect-free validation returning `{ valid, errors }`), invoked automatically during `--target antigravity` packaging to verify `name`, `description`, `version` (SemVer 2.0.0), and optional `displayName`, `license`, `logo`, `author`, `homepage`, `repository`, and `suggestedPrompts` fields.
+
+When packaging `--target antigravity`, `install.mjs` also translates `agents/*.md` YAML frontmatter tool names from Claude Code identifiers (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`, `disallowedTools`, `maxTurns`) into Antigravity's native subagent tool names (`read_file`, `write_file`, `edit_file`, `run_command`) with `mainAgent: false` and `subagent: true`.
+
+---
 
 ## Verification
 

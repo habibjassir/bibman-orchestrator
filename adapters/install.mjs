@@ -8,10 +8,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 /**
  * @typedef {'highTier' | 'lowTier' | 'readOnly'} TierName
  * @typedef {{ highTier: string, lowTier: string, readOnly: string }} TierModels
- * @typedef {{ skill: 'orchestrator' | 'proofstack', tier: TierName, access: string }} RoleSpec
+ * @typedef {{ maxSteps?: number, maxTotalTokens?: number, maxAvgContextTokens?: number }} RunBudget
+ * @typedef {{ skill: string, tier: TierName, access: string, budget?: RunBudget }} RoleSpec
  * @typedef {{ description: string, highTier: string, lowTier: string, readOnly: string }} PresetSpec
  * @typedef {{
  *   schemaVersion: string,
+ *   coordinatorBudget?: RunBudget,
  *   roles: Record<string, RoleSpec>,
  *   presets: Record<string, PresetSpec>
  * }} PresetsCatalog
@@ -23,8 +25,20 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const DEFAULT_PRESETS_PATH = path.join(__dirname, 'presets.json');
 
 const VALID_TARGETS = new Set(['claude', 'open-skills', 'dual', 'antigravity']);
-const VALID_SKILLS = new Set(['all', 'proofstack', 'orchestrator']);
+const CANONICAL_SKILLS = ['orchestrator', 'proofstack', 'security-audit', 'telemetry'];
+const VALID_INDIVIDUAL_SKILLS = new Set(CANONICAL_SKILLS);
 const VALID_ENGINES = new Set(['node', 'ts', 'rust']);
+const PLUGIN_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const SEMVER_RE =
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
+
+/** @type {Record<string, readonly string[]>} */
+const ANTIGRAVITY_TOOLS_BY_ACCESS = {
+  'read-only': ['read_file', 'run_command'],
+  'read-only-exec': ['read_file', 'run_command'],
+  'owned-write': ['read_file', 'write_file', 'edit_file', 'run_command'],
+  'law-write': ['read_file', 'write_file', 'edit_file', 'run_command']
+};
 
 class ConfigError extends Error {
   /** @param {string} message */
@@ -65,7 +79,7 @@ export function loadPresets(presetsPath = DEFAULT_PRESETS_PATH) {
  * @returns {TierModels}
  */
 export function resolveModelTiers(catalog, presetName, overrides = {}) {
-  const base = catalog.presets[presetName];
+  const base = Object.hasOwn(catalog.presets, presetName) ? catalog.presets[presetName] : undefined;
   if (!base) {
     const available = Object.keys(catalog.presets).join(', ');
     throw new ConfigError(`Unknown preset "${presetName}". Available: ${available}`);
@@ -74,6 +88,28 @@ export function resolveModelTiers(catalog, presetName, overrides = {}) {
   const lowTier = overrides.lowTier && overrides.lowTier.trim() ? overrides.lowTier.trim() : base.lowTier;
   const readOnly = overrides.readOnly && overrides.readOnly.trim() ? overrides.readOnly.trim() : base.readOnly;
   return { highTier, lowTier, readOnly };
+}
+
+/**
+ * Split an agent markdown file into YAML frontmatter lines, body lines, and EOL.
+ * @param {string} markdownContent
+ * @returns {{ eol: string, frontmatter: string[], body: string[] }}
+ */
+function splitAgentFrontmatter(markdownContent) {
+  const eol = markdownContent.includes('\r\n') ? '\r\n' : '\n';
+  const lines = markdownContent.split(/\r?\n/);
+  if (lines[0] !== '---') {
+    throw new ConfigError('Agent file does not start with YAML frontmatter (---).');
+  }
+  const endIdx = lines.indexOf('---', 1);
+  if (endIdx === -1) {
+    throw new ConfigError('Agent file has unclosed YAML frontmatter.');
+  }
+  return {
+    eol,
+    frontmatter: lines.slice(1, endIdx),
+    body: lines.slice(endIdx + 1)
+  };
 }
 
 /**
@@ -86,27 +122,11 @@ export function rewriteAgentFrontmatterModel(markdownContent, newModel) {
   if (!newModel || !newModel.trim()) {
     throw new ConfigError('Replacement model identifier cannot be empty.');
   }
-  const eol = markdownContent.includes('\r\n') ? '\r\n' : '\n';
-  const lines = markdownContent.split(/\r?\n/);
-  if (lines[0] !== '---') {
-    throw new ConfigError('Agent file does not start with YAML frontmatter (---).');
-  }
-
-  let endIdx = -1;
-  for (let i = 1; i < lines.length; i++) {
-    if (lines[i] === '---') {
-      endIdx = i;
-      break;
-    }
-  }
-  if (endIdx === -1) {
-    throw new ConfigError('Agent file has unclosed YAML frontmatter.');
-  }
-
+  const { eol, frontmatter, body } = splitAgentFrontmatter(markdownContent);
   let replaced = false;
-  for (let i = 1; i < endIdx; i++) {
-    if (/^model:\s*/.test(lines[i])) {
-      lines[i] = `model: ${newModel.trim()}`;
+  for (let i = 0; i < frontmatter.length; i++) {
+    if (/^model:\s*/.test(frontmatter[i])) {
+      frontmatter[i] = `model: ${newModel.trim()}`;
       replaced = true;
       break;
     }
@@ -114,7 +134,50 @@ export function rewriteAgentFrontmatterModel(markdownContent, newModel) {
   if (!replaced) {
     throw new ConfigError('Agent frontmatter is missing a "model:" field.');
   }
-  return lines.join(eol);
+  return ['---', ...frontmatter, '---', ...body].join(eol);
+}
+
+/**
+ * Rewrite agent YAML frontmatter tool lists and Claude-only keys into Antigravity's native subagent schema.
+ * @param {string} markdownContent
+ * @param {string} access
+ * @returns {string}
+ */
+export function rewriteAgentFrontmatterForAntigravity(markdownContent, access) {
+  if (!Object.prototype.hasOwnProperty.call(ANTIGRAVITY_TOOLS_BY_ACCESS, access)) {
+    throw new ConfigError(`Unknown agent access level "${access}".`);
+  }
+  const nativeTools = ANTIGRAVITY_TOOLS_BY_ACCESS[access];
+  const { eol, frontmatter, body } = splitAgentFrontmatter(markdownContent);
+
+  /** @type {string[]} */
+  const filtered = [];
+  let skipIndentedList = false;
+
+  for (const line of frontmatter) {
+    if (skipIndentedList && /^\s+/.test(line)) {
+      continue;
+    }
+    skipIndentedList = false;
+
+    if (/^(tools|disallowedTools):\s*$/.test(line)) {
+      skipIndentedList = true;
+      continue;
+    }
+    if (/^(tools|disallowedTools|maxTurns|mainAgent|subagent):/.test(line)) {
+      continue;
+    }
+    filtered.push(line);
+  }
+
+  const antigravityFields = [
+    'tools:',
+    ...nativeTools.map((tool) => `  - ${tool}`),
+    'mainAgent: false',
+    'subagent: true'
+  ];
+
+  return ['---', ...filtered, ...antigravityFields, '---', ...body].join(eol);
 }
 
 /**
@@ -134,6 +197,49 @@ export function rewriteGateCommand(markdownContent, gateCommand) {
     /node skills\/proofstack\/scripts\/gate\.mjs|skills\/proofstack\/scripts\/gate\.mjs/g,
     (match) => (match.startsWith('node ') ? trimmed : gatePath)
   );
+}
+
+/**
+ * Rewrite canonical `skills/<skill>/scripts/<script>.mjs` references (other than `gate.mjs`)
+ * for a target skills root (`.claude/skills`, `.agents/skills`, or `skills`).
+ * @param {string} markdownContent
+ * @param {string} skillRootRel
+ * @returns {string}
+ */
+export function rewriteSkillScriptPaths(markdownContent, skillRootRel) {
+  if (!skillRootRel || !skillRootRel.trim()) {
+    throw new ConfigError('Target skill root path cannot be empty.');
+  }
+  const cleanRoot = skillRootRel.trim().replace(/\/+$/, '');
+  if (cleanRoot === 'skills') {
+    return markdownContent;
+  }
+  return markdownContent.replace(
+    /(?<![./a-zA-Z0-9_-])(node\s+)?skills\/(?!proofstack\/scripts\/gate\.mjs\b)([a-z0-9-]+)\/scripts\/([a-z0-9-]+\.mjs)/g,
+    (_full, nodePrefix, skillName, scriptName) => `${nodePrefix || ''}${cleanRoot}/${skillName}/scripts/${scriptName}`
+  );
+}
+
+/**
+ * Parse `--skills` option supporting `all`, single skill names, or comma-separated lists.
+ * @param {string} skillsOpt
+ * @returns {string[]}
+ */
+export function parseSelectedSkills(skillsOpt) {
+  const raw = (skillsOpt || '').trim();
+  if (!raw) {
+    throw new ConfigError(`Invalid --skills "${skillsOpt}". Expected: all, ${CANONICAL_SKILLS.join(', ')}.`);
+  }
+  if (raw === 'all') {
+    return [...CANONICAL_SKILLS];
+  }
+  const tokens = raw.split(',').map((s) => s.trim());
+  if (tokens.some((t) => !t || !VALID_INDIVIDUAL_SKILLS.has(t))) {
+    throw new ConfigError(
+      `Invalid --skills "${skillsOpt}". Expected: all or comma-separated list of ${CANONICAL_SKILLS.join(', ')}.`
+    );
+  }
+  return Array.from(new Set(tokens));
 }
 
 /**
@@ -177,16 +283,18 @@ export function ensureGitignoreEntry(existingContent, entry = '.proofstack/') {
 export function buildRolesManifest(opts) {
   const skillSet = new Set(opts.skills);
   /** @type {Record<string, object>} */
-  const roles = {};
+  const roles = Object.create(null);
 
   for (const [roleName, spec] of Object.entries(opts.catalog.roles)) {
     if (!skillSet.has(spec.skill)) continue;
+    const model = Object.hasOwn(opts.tiers, spec.tier) ? opts.tiers[spec.tier] : 'inherit';
     roles[roleName] = {
       skill: spec.skill,
       tier: spec.tier,
-      model: opts.tiers[spec.tier],
+      model,
       access: spec.access,
-      skillEntry: `.agents/skills/${spec.skill}/SKILL.md`
+      skillEntry: `.agents/skills/${spec.skill}/SKILL.md`,
+      ...(spec.budget ? { budget: spec.budget } : {})
     };
   }
 
@@ -194,6 +302,7 @@ export function buildRolesManifest(opts) {
     schemaVersion: '1.0',
     preset: opts.preset,
     tiers: opts.tiers,
+    ...(opts.catalog.coordinatorBudget ? { coordinatorBudget: opts.catalog.coordinatorBudget } : {}),
     skills: opts.skills,
     gateEngine: {
       type: opts.engine,
@@ -201,6 +310,95 @@ export function buildRolesManifest(opts) {
     },
     roles
   };
+}
+
+/** @param {unknown} value @returns {boolean} */
+function isNonEmptyString(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+/** @param {unknown} value @returns {boolean} */
+function isValidHttpUrl(value) {
+  if (typeof value !== 'string' || value.trim() !== value || value.length === 0) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validate a plugin manifest object without mutating it or performing I/O.
+ * @param {unknown} manifest
+ * @returns {{ valid: boolean, errors: string[] }}
+ */
+export function validatePluginManifest(manifest) {
+  if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    return { valid: false, errors: ['Manifest must be a non-null JSON object.'] };
+  }
+  const m = /** @type {Record<string, unknown>} */ (manifest);
+  /** @type {string[]} */
+  const errors = [];
+
+  if (typeof m.name !== 'string' || !PLUGIN_NAME_RE.test(m.name)) {
+    errors.push('Manifest "name" must be a non-empty lowercase kebab-case string.');
+  }
+  if (!isNonEmptyString(m.description)) {
+    errors.push('Manifest "description" must be a non-empty string.');
+  }
+  if (typeof m.version !== 'string' || !SEMVER_RE.test(m.version)) {
+    errors.push('Manifest "version" must be a valid SemVer 2.0.0 string.');
+  }
+
+  for (const field of ['displayName', 'license']) {
+    if (Object.hasOwn(m, field) && m[field] !== undefined && !isNonEmptyString(m[field])) {
+      errors.push(`Manifest "${field}" must be a non-empty string when provided.`);
+    }
+  }
+  if (m.logo !== undefined) {
+    const logo = m.logo;
+    const validLogo =
+      typeof logo === 'string' &&
+      logo.trim() === logo &&
+      logo.length > 0 &&
+      !logo.startsWith('/') &&
+      !logo.includes('\\') &&
+      !/^[a-zA-Z]:/.test(logo) &&
+      !logo.split('/').includes('..');
+    if (!validLogo) {
+      errors.push('Manifest "logo" must be a safe relative path without traversal or leading/trailing whitespace.');
+    }
+  }
+  if (m.author !== undefined) {
+    if (m.author === null || typeof m.author !== 'object' || Array.isArray(m.author)) {
+      errors.push('Manifest "author" must be an object.');
+    } else {
+      const author = /** @type {Record<string, unknown>} */ (m.author);
+      if (!isNonEmptyString(author.name)) {
+        errors.push('Manifest "author.name" must be a non-empty string.');
+      }
+      if (author.url !== undefined && !isValidHttpUrl(author.url)) {
+        errors.push('Manifest "author.url" must be a valid http or https URL.');
+      }
+    }
+  }
+  for (const field of ['homepage', 'repository']) {
+    if (Object.hasOwn(m, field) && m[field] !== undefined && !isValidHttpUrl(m[field])) {
+      errors.push(`Manifest "${field}" must be a valid http or https URL.`);
+    }
+  }
+  if (m.suggestedPrompts !== undefined) {
+    if (
+      !Array.isArray(m.suggestedPrompts) ||
+      m.suggestedPrompts.length === 0 ||
+      !m.suggestedPrompts.every(isNonEmptyString)
+    ) {
+      errors.push('Manifest "suggestedPrompts" must be a non-empty array of non-empty strings.');
+    }
+  }
+
+  return { valid: errors.length === 0, errors };
 }
 
 /**
@@ -211,7 +409,7 @@ export function buildRolesManifest(opts) {
  */
 function parseArgs(args, booleanFlags) {
   /** @type {Record<string, string>} */
-  const flags = {};
+  const flags = Object.create(null);
   for (let i = 0; i < args.length; i++) {
     const token = args[i];
     if (!token.startsWith('--')) {
@@ -302,17 +500,26 @@ function cmdListPresets(args) {
 }
 
 /**
- * Install selected skills into a target skills root and rewrite gate paths.
+ * Install selected skills into a target skills root and rewrite gate/script paths.
  * @param {{
  *   selectedSkills: string[],
  *   dstSkillsRoot: string,
+ *   skillRootRel: string,
  *   engine: string,
  *   gateCommand: string,
  *   dryRun: boolean,
  *   writtenAbsPaths: string[]
  * }} opts
  */
-function installSkillsInto({ selectedSkills, dstSkillsRoot, engine, gateCommand, dryRun, writtenAbsPaths }) {
+function installSkillsInto({
+  selectedSkills,
+  dstSkillsRoot,
+  skillRootRel,
+  engine,
+  gateCommand,
+  dryRun,
+  writtenAbsPaths
+}) {
   for (const skillName of selectedSkills) {
     const srcSkill = path.join(REPO_ROOT, 'skills', skillName);
     const dstSkill = path.join(dstSkillsRoot, skillName);
@@ -325,8 +532,13 @@ function installSkillsInto({ selectedSkills, dstSkillsRoot, engine, gateCommand,
       for (const absFile of skillFiles) {
         if (!absFile.endsWith('.md')) continue;
         const raw = fs.readFileSync(absFile, 'utf8');
-        if (raw.includes('skills/proofstack/scripts/gate.mjs')) {
-          fs.writeFileSync(absFile, rewriteGateCommand(raw, gateCommand), 'utf8');
+        let rewritten = raw;
+        if (rewritten.includes('skills/proofstack/scripts/gate.mjs')) {
+          rewritten = rewriteGateCommand(rewritten, gateCommand);
+        }
+        rewritten = rewriteSkillScriptPaths(rewritten, skillRootRel);
+        if (rewritten !== raw) {
+          fs.writeFileSync(absFile, rewritten, 'utf8');
         }
       }
     }
@@ -344,25 +556,42 @@ function installSkillsInto({ selectedSkills, dstSkillsRoot, engine, gateCommand,
 }
 
 /**
- * Install role agent markdown files into a target agents root with rewritten model and gate command.
+ * Install role agent markdown files into a target agents root with rewritten model and script commands.
  * @param {{
  *   catalog: PresetsCatalog,
  *   selectedSkillSet: Set<string>,
  *   dstAgentsRoot: string,
+ *   skillRootRel: string,
  *   tiers: TierModels,
  *   gateCommand: string,
+ *   agentFormat?: 'claude' | 'antigravity',
  *   dryRun: boolean,
  *   writtenAbsPaths: string[]
  * }} opts
  */
-function installAgentsInto({ catalog, selectedSkillSet, dstAgentsRoot, tiers, gateCommand, dryRun, writtenAbsPaths }) {
+function installAgentsInto({
+  catalog,
+  selectedSkillSet,
+  dstAgentsRoot,
+  skillRootRel,
+  tiers,
+  gateCommand,
+  agentFormat = 'claude',
+  dryRun,
+  writtenAbsPaths
+}) {
   for (const [roleName, spec] of Object.entries(catalog.roles)) {
     if (!selectedSkillSet.has(spec.skill)) continue;
     const srcAgent = path.join(REPO_ROOT, 'agents', `${roleName}.md`);
     const dstAgent = path.join(dstAgentsRoot, `${roleName}.md`);
     const rawAgent = fs.readFileSync(srcAgent, 'utf8');
-    const rewrittenModel = rewriteAgentFrontmatterModel(rawAgent, tiers[spec.tier]);
-    const rewritten = rewriteGateCommand(rewrittenModel, gateCommand);
+    const tierModel = Object.hasOwn(tiers, spec.tier) ? tiers[spec.tier] : 'inherit';
+    let rewritten = rewriteAgentFrontmatterModel(rawAgent, tierModel);
+    if (agentFormat === 'antigravity') {
+      rewritten = rewriteAgentFrontmatterForAntigravity(rewritten, spec.access);
+    }
+    rewritten = rewriteGateCommand(rewritten, gateCommand);
+    rewritten = rewriteSkillScriptPaths(rewritten, skillRootRel);
     writtenAbsPaths.push(dstAgent);
     if (!dryRun) {
       fs.mkdirSync(path.dirname(dstAgent), { recursive: true });
@@ -394,9 +623,7 @@ function cmdInstall(args) {
   if (!VALID_TARGETS.has(target)) {
     throw new ConfigError(`Invalid --target "${target}". Expected: claude, open-skills, dual, antigravity.`);
   }
-  if (!VALID_SKILLS.has(skillsOpt)) {
-    throw new ConfigError(`Invalid --skills "${skillsOpt}". Expected: all, proofstack, orchestrator.`);
-  }
+  const selectedSkills = parseSelectedSkills(skillsOpt);
   if (!VALID_ENGINES.has(engine)) {
     throw new ConfigError(`Invalid --engine "${engine}". Expected: node, ts, rust.`);
   }
@@ -408,7 +635,6 @@ function cmdInstall(args) {
     readOnly: flags['readonly-model']
   });
 
-  const selectedSkills = skillsOpt === 'all' ? ['orchestrator', 'proofstack'] : [skillsOpt];
   const selectedSkillSet = new Set(selectedSkills);
   /** @type {string[]} */
   const writtenAbsPaths = [];
@@ -422,6 +648,7 @@ function cmdInstall(args) {
     installSkillsInto({
       selectedSkills,
       dstSkillsRoot: path.join(dest, '.claude', 'skills'),
+      skillRootRel: '.claude/skills',
       engine,
       gateCommand: claudeGateCmd,
       dryRun,
@@ -431,6 +658,7 @@ function cmdInstall(args) {
       catalog,
       selectedSkillSet,
       dstAgentsRoot: path.join(dest, '.claude', 'agents'),
+      skillRootRel: '.claude/skills',
       tiers,
       gateCommand: claudeGateCmd,
       dryRun,
@@ -443,6 +671,7 @@ function cmdInstall(args) {
     installSkillsInto({
       selectedSkills,
       dstSkillsRoot: path.join(dest, '.agents', 'skills'),
+      skillRootRel: '.agents/skills',
       engine,
       gateCommand: openGateCmd,
       dryRun,
@@ -466,10 +695,20 @@ function cmdInstall(args) {
   }
 
   if (installAntigravity) {
+    const srcManifest = path.join(REPO_ROOT, 'plugin.json');
+    const dstManifest = path.join(dest, 'plugin.json');
+    const manifestData = JSON.parse(fs.readFileSync(srcManifest, 'utf8'));
+    manifestData.logo = 'assets/logo.png';
+    const manifestCheck = validatePluginManifest(manifestData);
+    if (!manifestCheck.valid) {
+      throw new ConfigError(`Invalid plugin manifest: ${manifestCheck.errors.join('; ')}`);
+    }
+
     const agyGateCmd = resolveGateCommand(engine, 'skills');
     installSkillsInto({
       selectedSkills,
       dstSkillsRoot: path.join(dest, 'skills'),
+      skillRootRel: 'skills',
       engine,
       gateCommand: agyGateCmd,
       dryRun,
@@ -479,16 +718,14 @@ function cmdInstall(args) {
       catalog,
       selectedSkillSet,
       dstAgentsRoot: path.join(dest, 'agents'),
+      skillRootRel: 'skills',
       tiers,
       gateCommand: agyGateCmd,
+      agentFormat: 'antigravity',
       dryRun,
       writtenAbsPaths
     });
 
-    const srcManifest = path.join(REPO_ROOT, 'plugin.json');
-    const dstManifest = path.join(dest, 'plugin.json');
-    const manifestData = JSON.parse(fs.readFileSync(srcManifest, 'utf8'));
-    manifestData.logo = 'assets/logo.png';
     writtenAbsPaths.push(dstManifest);
     if (!dryRun) {
       fs.mkdirSync(dest, { recursive: true });
@@ -560,7 +797,7 @@ function printUsage() {
       '',
       'Usage:',
       '  install.mjs list-presets [--json]',
-      '  install.mjs install --dest <dir> [--target claude|open-skills|dual|antigravity] [--skills all|proofstack|orchestrator]',
+      '  install.mjs install --dest <dir> [--target claude|open-skills|dual|antigravity] [--skills all|proofstack|orchestrator|security-audit|telemetry|<csv>]',
       '                      [--preset <name>] [--high-model <id>] [--low-model <id>] [--readonly-model <id>]',
       '                      [--engine node|ts|rust] [--no-gitignore] [--dry-run] [--json]',
       ''

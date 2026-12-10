@@ -1,6 +1,6 @@
 # Workflows & Subagent Roles
 
-Bibman Orchestrator provides two composable workflows: **`/orchestrator`** for wave-based parallel execution and **`/proofstack`** for formal-first immutable contracts and zero-token verification gates.
+Bibman Orchestrator provides composable workflows: **`/orchestrator`** for wave-based parallel execution, **`/proofstack`** for formal-first immutable contracts and zero-token verification gates, **`/security-audit`** for zero-token pre-scanning and 4-proof adversarial security auditing, and **`/telemetry`** for zero-dependency model visibility and token consumption telemetry.
 
 ---
 
@@ -63,7 +63,34 @@ On large tasks spanning multiple modules, `/orchestrator` activates **Law-Guided
 
 ---
 
-## 4. Subagent Role Roster
+## 4. `/security-audit` — Zero-Token Pre-Scan & Adversarial Disproof
+
+Runs **100% read-only** across full repositories or `--diff <baseRef>` branches to uncover design gaps, protocol/state-machine bypasses, injections, permission flaws, secret/workstation-path leaks, and GitHub Actions workflow hazards — filtering every hypothesis through a strict **4-Proof Adversarial Disproof Gate** before emitting `Confirmed Findings` and optional approval-gated `/proofstack` `bugfix` blueprints:
+
+```text
+[Phase 1: 0-Token Pre-Scan (`audit-scan.mjs scan`)] ─▶ [Phase 2: Parallel Domain Sweeps (`security-scout`)]
+       ─▶ [Phase 3: 4-Proof Disproof Gate (`security-auditor`)] ─▶ [Phase 4: Audit Report + Blueprints]
+       ─▶ [Optional Approval Gate ─▶ `/proofstack bugfix` or Law-Guided Waves]
+```
+
+- Entry point: [skills/security-audit/SKILL.md](../skills/security-audit/SKILL.md)
+- Zero-dependency pre-scanner & blueprint CLI: [skills/security-audit/scripts/audit-scan.mjs](../skills/security-audit/scripts/audit-scan.mjs)
+- Threat domains & 4-proof rubric: [threat-vectors-and-disproof.md](../skills/security-audit/references/threat-vectors-and-disproof.md)
+- Briefs, report schema & Proofstack bridge: [report-and-proofstack-bridge.md](../skills/security-audit/references/report-and-proofstack-bridge.md)
+
+---
+
+## 5. `/telemetry` — Model Visibility & Token Consumption
+
+Separates **declared preset/agent configuration** from **observed transcript execution** (`MATCH`, `INHERITED_RESOLVED`, `OVERRIDE_OR_DRIFT`, `UNVERIFIED_BY_HARNESS`) and distinguishes **progressive offline prompt overhead** (`L0`–`L4` + excluded zero-token scripts) from **actual session token counters** (`Antigravity`, `Claude Code`, `Codex`, `Gemini CLI`), redacting workstation home paths (`<HOME>/...`) automatically.
+
+- Entry point: [skills/telemetry/SKILL.md](../skills/telemetry/SKILL.md)
+- Zero-dependency CLI: [skills/telemetry/scripts/telemetry.mjs](../skills/telemetry/scripts/telemetry.mjs)
+- Schema & progressive-layer reference: [transcript-schemas.md](../skills/telemetry/references/transcript-schemas.md)
+
+---
+
+## 6. Subagent Role Roster
 
 | Role | Skill | Tier | Scope & Responsibility | Definition |
 | :--- | :--- | :--- | :--- | :--- |
@@ -74,3 +101,5 @@ On large tasks spanning multiple modules, `/orchestrator` activates **Law-Guided
 | `lawgiver` | `/proofstack` | `highTier` | Authors `lawFiles`, freezes `.laws.json`, writes packets | [agents/lawgiver.md](../agents/lawgiver.md) |
 | `worker-lite` | `/proofstack` | `lowTier` | Edits `ownedFiles` only; loops against `verify` (max 3) | [agents/worker-lite.md](../agents/worker-lite.md) |
 | `formal-auditor` | `/proofstack` | `highTier` | Read-only `check-receipt` + semantic proof audit | [agents/formal-auditor.md](../agents/formal-auditor.md) |
+| `security-scout` | `/security-audit` | `readOnly` | Read-only surface & threat-vector mapping with `path:line` | [agents/security-scout.md](../agents/security-scout.md) |
+| `security-auditor` | `/security-audit` | `highTier` | Read-only 4-proof adversarial disproof verifier | [agents/security-auditor.md](../agents/security-auditor.md) |

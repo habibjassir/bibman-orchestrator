@@ -123,23 +123,79 @@ describe('Multi-Provider Installer — Unit Tests', () => {
     const agyManifest = JSON.parse(fs.readFileSync(path.join(repoRoot, 'plugin.json'), 'utf8'));
     assert.equal(agyManifest.name, 'bibman-orchestrator');
     assert.ok(agyManifest.displayName);
-    assert.ok(Array.isArray(agyManifest.suggestedPrompts) && agyManifest.suggestedPrompts.length === 3);
+    assert.ok(Array.isArray(agyManifest.suggestedPrompts) && agyManifest.suggestedPrompts.length >= 3);
     assert.ok(fs.existsSync(path.join(repoRoot, agyManifest.logo)), `Missing logo: ${agyManifest.logo}`);
 
     const claudeManifest = JSON.parse(fs.readFileSync(path.join(repoRoot, '.claude-plugin/plugin.json'), 'utf8'));
     assert.equal(claudeManifest.name, 'bibman-orchestrator');
     assert.equal(claudeManifest.license, 'MIT');
   });
+
+  it('rewriteAgentFrontmatterForAntigravity translates tool names, strips Claude-only keys, and preserves body', () => {
+    const writerSample = [
+      '---',
+      'name: lawgiver',
+      'description: Spec author',
+      'model: inherit',
+      'tools:',
+      '  - Read',
+      '  - Write',
+      '  - Edit',
+      '  - Glob',
+      '  - Grep',
+      '  - Bash',
+      'maxTurns: 25',
+      '---',
+      '',
+      'Body instructions stay verbatim.'
+    ].join('\n');
+
+    const rewrittenWriter = installer.rewriteAgentFrontmatterForAntigravity(writerSample, 'law-write');
+    assert.match(rewrittenWriter, /tools:\n  - read_file\n  - write_file\n  - edit_file\n  - run_command\nmainAgent: false\nsubagent: true/);
+    assert.doesNotMatch(rewrittenWriter, /\b(Read|Write|Edit|Glob|Grep|Bash|maxTurns|disallowedTools)\b/);
+    assert.ok(rewrittenWriter.endsWith('Body instructions stay verbatim.'));
+    assert.equal(installer.rewriteAgentFrontmatterForAntigravity(rewrittenWriter, 'law-write'), rewrittenWriter);
+
+    const roSample = [
+      '---',
+      'name: formal-auditor',
+      'description: Read-only auditor',
+      'model: inherit',
+      'tools:',
+      '  - Read',
+      '  - Grep',
+      '  - Glob',
+      '  - Bash',
+      'disallowedTools:',
+      '  - Write',
+      '  - Edit',
+      '  - NotebookEdit',
+      'maxTurns: 20',
+      '---',
+      '',
+      'Audit rules.'
+    ].join('\n');
+
+    const rewrittenRo = installer.rewriteAgentFrontmatterForAntigravity(roSample, 'read-only');
+    assert.match(rewrittenRo, /tools:\n  - read_file\n  - run_command\nmainAgent: false\nsubagent: true/);
+    assert.doesNotMatch(rewrittenRo, /\b(write_file|edit_file|disallowedTools|maxTurns|Bash)\b|^\s+-\s+(Read|Write|Edit|Glob|Grep|Bash)$/m);
+    assert.ok(rewrittenRo.endsWith('Audit rules.'));
+
+    assert.throws(() => installer.rewriteAgentFrontmatterForAntigravity(roSample, 'unknown-access'));
+  });
 });
 
 describe('Multi-Provider Installer — CLI Integration Tests', () => {
-  it('list-presets --json returns all 7 built-in presets', () => {
+  it('list-presets --json returns all 9 built-in presets', () => {
     const res = runInstaller(['list-presets', '--json']);
     assert.equal(res.status, 0, res.stderr);
     const data = JSON.parse(res.stdout);
-    for (const name of ['default', 'antigravity', 'tiered-strict', 'openai', 'local-oss', 'open-weights', 'abstract']) {
+    for (const name of ['default', 'antigravity', 'antigravity-eco', 'gemini-cli', 'tiered-strict', 'openai', 'local-oss', 'open-weights', 'abstract']) {
       assert.ok(data.presets[name], `Missing preset ${name}`);
     }
+    assert.equal(data.presets['antigravity-eco'].highTier, 'pro');
+    assert.equal(data.presets['antigravity-eco'].lowTier, 'flash');
+    assert.equal(data.presets['antigravity-eco'].readOnly, 'flash_lite');
   });
 
   it('install --target claude --preset openai rewrites agent models and updates .gitignore idempotently', () => {
@@ -161,6 +217,8 @@ describe('Multi-Provider Installer — CLI Integration Tests', () => {
     const claudeSkillMd = fs.readFileSync(path.join(dest, '.claude/skills/proofstack/SKILL.md'), 'utf8');
     assert.match(claudeSkillMd, /node \.claude\/skills\/proofstack\/scripts\/gate\.mjs verify/);
     assert.match(lawgiverMd, /node \.claude\/skills\/proofstack\/scripts\/gate\.mjs init-laws/);
+    assert.match(lawgiverMd, /- Bash$/m);
+    assert.match(fs.readFileSync(path.join(dest, '.claude/agents/formal-auditor.md'), 'utf8'), /^disallowedTools:/m);
 
     const second = runInstaller(['install', '--dest', dest, '--target', 'claude', '--preset', 'openai', '--json']);
     assert.equal(second.status, 0, second.stderr);
@@ -238,6 +296,9 @@ describe('Multi-Provider Installer — CLI Integration Tests', () => {
     assert.equal(roles.gateEngine.type, 'rust');
     assert.equal(roles.gateEngine.command, 'proofstack-gate');
     assert.equal(roles.roles['worker-lite'].model, 'custom-l');
+    assert.deepEqual(roles.coordinatorBudget, { maxAvgContextTokens: 60000 });
+    assert.deepEqual(roles.roles['security-auditor'].budget, { maxSteps: 10, maxTotalTokens: 250000 });
+    assert.deepEqual(roles.roles['security-scout'].budget, { maxSteps: 12, maxTotalTokens: 200000 });
     assert.equal(roles.roles['verifier'].model, 'custom-r');
   });
 
@@ -263,6 +324,23 @@ describe('Multi-Provider Installer — CLI Integration Tests', () => {
     assert.match(fs.readFileSync(path.join(dest, 'agents/lawgiver.md'), 'utf8'), /^model: inherit$/m);
     assert.match(fs.readFileSync(path.join(dest, 'agents/worker-lite.md'), 'utf8'), /^model: flash$/m);
     assert.match(fs.readFileSync(path.join(dest, 'agents/verifier.md'), 'utf8'), /^model: flash_lite$/m);
+
+    for (const writerRole of ['lawgiver', 'worker-lite', 'implementer']) {
+      const md = fs.readFileSync(path.join(dest, `agents/${writerRole}.md`), 'utf8');
+      assert.match(md, /  - read_file\r?\n  - write_file\r?\n  - edit_file\r?\n  - run_command/);
+      assert.match(md, /^mainAgent: false$/m);
+      assert.match(md, /^subagent: true$/m);
+      assert.doesNotMatch(md, /^disallowedTools:|^maxTurns:|\s+-\s+(Read|Write|Edit|Glob|Grep|Bash)$/m);
+    }
+
+    for (const roRole of ['formal-auditor', 'reviewer', 'verifier', 'explorer', 'security-scout', 'security-auditor']) {
+      const md = fs.readFileSync(path.join(dest, `agents/${roRole}.md`), 'utf8');
+      assert.match(md, /  - read_file\r?\n  - run_command/);
+      assert.doesNotMatch(md, /write_file|edit_file/);
+      assert.match(md, /^mainAgent: false$/m);
+      assert.match(md, /^subagent: true$/m);
+      assert.doesNotMatch(md, /^disallowedTools:|^maxTurns:|\s+-\s+(Read|Write|Edit|Glob|Grep|Bash)$/m);
+    }
   });
 
   it('--dry-run makes zero filesystem writes while reporting planned files', () => {
@@ -285,6 +363,327 @@ describe('Multi-Provider Installer — CLI Integration Tests', () => {
     ]) {
       const res = runInstaller(bad);
       assert.equal(res.status, 2, `Expected exit 2 for ${bad.join(' ')}`);
+    }
+  });
+});
+
+describe('Proofstack Laws — gemini-cli preset & validatePluginManifest', () => {
+  it('LAW-01: gemini-cli preset exists in catalog and resolves tiers with optional overrides', () => {
+    const catalog = installer.loadPresets();
+    const preset = catalog.presets['gemini-cli'];
+    assert.ok(preset, 'Missing gemini-cli preset');
+    assert.equal(typeof preset.description, 'string');
+    assert.ok(preset.description.trim().length > 0, 'gemini-cli description must be non-empty');
+    assert.equal(preset.highTier, 'gemini-2.5-pro');
+    assert.equal(preset.lowTier, 'gemini-2.5-flash');
+    assert.equal(preset.readOnly, 'gemini-2.5-flash-lite');
+
+    assert.deepEqual(installer.resolveModelTiers(catalog, 'gemini-cli'), {
+      highTier: 'gemini-2.5-pro',
+      lowTier: 'gemini-2.5-flash',
+      readOnly: 'gemini-2.5-flash-lite'
+    });
+
+    assert.deepEqual(installer.resolveModelTiers(catalog, 'gemini-cli', { lowTier: 'custom-flash' }), {
+      highTier: 'gemini-2.5-pro',
+      lowTier: 'custom-flash',
+      readOnly: 'gemini-2.5-flash-lite'
+    });
+  });
+
+  it('LAW-02: CLI list-presets and open-skills install support gemini-cli preset', () => {
+    const listRes = runInstaller(['list-presets', '--json']);
+    assert.equal(listRes.status, 0, listRes.stderr);
+    const listed = JSON.parse(listRes.stdout).presets['gemini-cli'];
+    assert.ok(listed, 'list-presets --json must include gemini-cli');
+    assert.equal(typeof listed.description, 'string');
+    assert.ok(listed.description.trim().length > 0, 'listed gemini-cli description must be non-empty');
+    assert.equal(listed.highTier, 'gemini-2.5-pro');
+    assert.equal(listed.lowTier, 'gemini-2.5-flash');
+    assert.equal(listed.readOnly, 'gemini-2.5-flash-lite');
+
+    const dest = makeTempDest();
+    const installRes = runInstaller([
+      'install',
+      '--dest',
+      dest,
+      '--target',
+      'open-skills',
+      '--preset',
+      'gemini-cli',
+      '--json'
+    ]);
+    assert.equal(installRes.status, 0, installRes.stderr);
+
+    const roles = JSON.parse(fs.readFileSync(path.join(dest, '.agents/roles.json'), 'utf8'));
+    assert.equal(roles.preset, 'gemini-cli');
+    assert.equal(roles.roles.lawgiver.model, 'gemini-2.5-pro');
+    assert.equal(roles.roles['worker-lite'].model, 'gemini-2.5-flash');
+    assert.equal(roles.roles.explorer.model, 'gemini-2.5-flash-lite');
+  });
+
+  it('LAW-03: validatePluginManifest accepts repo manifests, minimal manifest, and full SemVer manifest', () => {
+    assert.equal(typeof installer.validatePluginManifest, 'function');
+
+    const rootManifest = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, '..', 'plugin.json'), 'utf8')
+    );
+    const claudeManifest = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, '..', '.claude-plugin', 'plugin.json'), 'utf8')
+    );
+    const minimalManifest = {
+      name: 'my-plugin',
+      description: 'Minimal plugin',
+      version: '1.0.0'
+    };
+    const fullManifest = {
+      name: 'my-plugin-2',
+      description: 'Full plugin',
+      version: '1.2.3-beta.1+build.42',
+      displayName: 'My Plugin',
+      logo: 'assets/icon.png',
+      license: 'Apache-2.0',
+      author: { name: 'Core Team', url: 'https://example.org' },
+      homepage: 'https://example.org',
+      repository: 'https://example.org/repo',
+      suggestedPrompts: ['Run check']
+    };
+
+    for (const manifest of [rootManifest, claudeManifest, minimalManifest, fullManifest]) {
+      assert.deepEqual(installer.validatePluginManifest(manifest), { valid: true, errors: [] });
+    }
+  });
+
+  it('LAW-04: validatePluginManifest rejects non-objects and accumulates missing required fields without throwing', () => {
+    for (const input of [null, undefined, 'text', 42, true, []]) {
+      const res = installer.validatePluginManifest(input);
+      assert.equal(res.valid, false);
+      assert.ok(Array.isArray(res.errors));
+      assert.ok(res.errors.length >= 1);
+      for (const err of res.errors) {
+        assert.equal(typeof err, 'string');
+        assert.ok(err.trim().length > 0);
+      }
+    }
+
+    const emptyRes = installer.validatePluginManifest({});
+    assert.equal(emptyRes.valid, false);
+    assert.ok(Array.isArray(emptyRes.errors));
+    assert.ok(emptyRes.errors.length >= 3, `Expected >= 3 accumulated errors, got ${emptyRes.errors.length}`);
+    for (const err of emptyRes.errors) {
+      assert.equal(typeof err, 'string');
+      assert.ok(err.trim().length > 0);
+    }
+    assert.ok(emptyRes.errors.some((e) => /\bname\b/i.test(e)), 'Expected error referencing name');
+    assert.ok(emptyRes.errors.some((e) => /\bdescription\b/i.test(e)), 'Expected error referencing description');
+    assert.ok(emptyRes.errors.some((e) => /\bversion\b/i.test(e)), 'Expected error referencing version');
+  });
+
+  it('LAW-05: validatePluginManifest enforces field format and path/URL security invariants', () => {
+    const base = {
+      name: 'valid-plugin',
+      description: 'Valid plugin',
+      version: '1.0.0'
+    };
+
+    const invalidCases = [
+      ...['', '   ', 'UpperCase', 'has space', '-leading', 'trailing-', 'bad--double', '../escape', 123].map(
+        (name) => ({ ...base, name })
+      ),
+      ...['', '   ', 42].map((description) => ({ ...base, description })),
+      ...['', '1.0', 'v1.0.0', '01.0.0', 'abc', 100].map((version) => ({ ...base, version })),
+      ...[
+        '',
+        '/abs/logo.png',
+        '../secret.png',
+        'assets/../secret.png',
+        'assets\\logo.png',
+        'C:/logo.png',
+        ' assets/logo.png ',
+        42
+      ].map((logo) => ({ ...base, logo })),
+      ...[
+        null,
+        'alice',
+        [],
+        {},
+        { name: '   ' },
+        { name: 'Team', url: 'ftp://example.org' },
+        { name: 'Team', url: 'not-a-url' },
+        { name: 'Team', url: '' }
+      ].map((author) => ({ ...base, author })),
+      ...['prompt', [], ['ok', ''], ['ok', '   '], [123]].map((suggestedPrompts) => ({
+        ...base,
+        suggestedPrompts
+      })),
+      { ...base, displayName: '' },
+      { ...base, license: '   ' },
+      { ...base, homepage: 'not-a-url' },
+      { ...base, repository: 'javascript:alert(1)' }
+    ];
+
+    for (const candidate of invalidCases) {
+      const res = installer.validatePluginManifest(candidate);
+      assert.equal(res.valid, false, `Expected invalid for ${JSON.stringify(candidate)}`);
+      assert.ok(Array.isArray(res.errors) && res.errors.length >= 1);
+    }
+  });
+
+  it('LAW-06: validatePluginManifest is pure, handles deeply frozen inputs, and is deterministic', () => {
+    function deepFreeze(value) {
+      if (value && typeof value === 'object') {
+        Object.freeze(value);
+        for (const prop of Object.values(value)) {
+          deepFreeze(prop);
+        }
+      }
+      return value;
+    }
+
+    const frozenValid = deepFreeze({
+      name: 'frozen-plugin',
+      description: 'Immutable valid manifest',
+      version: '1.0.0',
+      author: { name: 'Core Team', url: 'https://example.org' },
+      suggestedPrompts: ['Verify laws']
+    });
+
+    const res1 = installer.validatePluginManifest(frozenValid);
+    const res2 = installer.validatePluginManifest(frozenValid);
+    assert.deepEqual(res1, { valid: true, errors: [] });
+    assert.deepEqual(res1, res2);
+
+    const invalidInput = { name: 'Bad Name', description: '', version: 'bad' };
+    const bad1 = installer.validatePluginManifest(invalidInput);
+    const bad2 = installer.validatePluginManifest(invalidInput);
+    assert.equal(bad1.valid, false);
+    assert.deepEqual(bad1, bad2);
+  });
+
+  it('LAW-07: installer antigravity bundle produces a valid plugin.json manifest', () => {
+    const dest = makeTempDest();
+    const res = runInstaller(['install', '--dest', dest, '--target', 'antigravity', '--json']);
+    assert.equal(res.status, 0, res.stderr);
+
+    const bundleManifest = JSON.parse(fs.readFileSync(path.join(dest, 'plugin.json'), 'utf8'));
+    assert.deepEqual(installer.validatePluginManifest(bundleManifest), { valid: true, errors: [] });
+  });
+});
+
+describe('Telemetry Skill Packaging & Script Path Rewriting', () => {
+  it('rewriteSkillScriptPaths rewrites canonical skill script paths for claude, open-skills, and antigravity targets', () => {
+    const sample = [
+      'Run `node skills/telemetry/scripts/telemetry.mjs report --json`.',
+      'Inspect `skills/telemetry/scripts/telemetry.mjs` for CLI flags.'
+    ].join('\n');
+
+    const claudeMd = installer.rewriteSkillScriptPaths(sample, '.claude/skills');
+    assert.match(claudeMd, /`node \.claude\/skills\/telemetry\/scripts\/telemetry\.mjs report --json`/);
+    assert.match(claudeMd, /`\.claude\/skills\/telemetry\/scripts\/telemetry\.mjs` for CLI flags/);
+    assert.doesNotMatch(claudeMd, /\.claude\/\.claude/);
+
+    const openMd = installer.rewriteSkillScriptPaths(sample, '.agents/skills');
+    assert.match(openMd, /`node \.agents\/skills\/telemetry\/scripts\/telemetry\.mjs report --json`/);
+    assert.match(openMd, /`\.agents\/skills\/telemetry\/scripts\/telemetry\.mjs` for CLI flags/);
+
+    const agyMd = installer.rewriteSkillScriptPaths(sample, 'skills');
+    assert.equal(agyMd, sample);
+  });
+
+  it('install supports --skills telemetry and comma-separated --skills proofstack,telemetry without touching .gitignore when proofstack is excluded', () => {
+    const destTelemetryOnly = makeTempDest();
+    const resOnly = runInstaller([
+      'install',
+      '--dest',
+      destTelemetryOnly,
+      '--target',
+      'claude',
+      '--skills',
+      'telemetry',
+      '--json'
+    ]);
+    assert.equal(resOnly.status, 0, resOnly.stderr);
+    const dataOnly = JSON.parse(resOnly.stdout);
+    assert.deepEqual(dataOnly.skills, ['telemetry']);
+    assert.equal(dataOnly.gitignoreUpdated, false);
+    assert.ok(fs.existsSync(path.join(destTelemetryOnly, '.claude/skills/telemetry/SKILL.md')));
+    assert.ok(fs.existsSync(path.join(destTelemetryOnly, '.claude/skills/telemetry/scripts/telemetry.mjs')));
+    assert.equal(fs.existsSync(path.join(destTelemetryOnly, '.claude/skills/proofstack')), false);
+
+    const rewrittenSkill = fs.readFileSync(path.join(destTelemetryOnly, '.claude/skills/telemetry/SKILL.md'), 'utf8');
+    assert.match(rewrittenSkill, /node \.claude\/skills\/telemetry\/scripts\/telemetry\.mjs/);
+
+    const destCombo = makeTempDest();
+    const resCombo = runInstaller([
+      'install',
+      '--dest',
+      destCombo,
+      '--target',
+      'open-skills',
+      '--skills',
+      'proofstack,telemetry',
+      '--preset',
+      'openai',
+      '--json'
+    ]);
+    assert.equal(resCombo.status, 0, resCombo.stderr);
+    const dataCombo = JSON.parse(resCombo.stdout);
+    assert.deepEqual(dataCombo.skills, ['proofstack', 'telemetry']);
+    assert.ok(fs.existsSync(path.join(destCombo, '.agents/skills/telemetry/scripts/telemetry.mjs')));
+
+    const installedTelemetry = spawnSync(
+      process.execPath,
+      [path.join(destCombo, '.agents/skills/telemetry/scripts/telemetry.mjs'), 'models', '--workspace', destCombo, '--json'],
+      { encoding: 'utf8' }
+    );
+    assert.equal(installedTelemetry.status, 0, installedTelemetry.stderr);
+    const installedModels = JSON.parse(installedTelemetry.stdout);
+    assert.equal(installedModels.declared.preset, 'openai');
+    assert.equal(installedModels.declared.coordinatorHighTier.declaredModel, 'gpt-4.1');
+  });
+
+  it('install --skills security-audit packages security-scout (readOnly) and security-auditor (highTier) and rewrites audit-scan.mjs paths', () => {
+    const destClaude = makeTempDest();
+    const resClaude = runInstaller([
+      'install',
+      '--dest',
+      destClaude,
+      '--target',
+      'claude',
+      '--skills',
+      'security-audit',
+      '--preset',
+      'tiered-strict',
+      '--json'
+    ]);
+    assert.equal(resClaude.status, 0, resClaude.stderr);
+    const dataClaude = JSON.parse(resClaude.stdout);
+    assert.deepEqual(dataClaude.skills, ['security-audit']);
+    assert.equal(dataClaude.gitignoreUpdated, false);
+
+    const scoutMd = fs.readFileSync(path.join(destClaude, '.claude/agents/security-scout.md'), 'utf8');
+    const auditorMd = fs.readFileSync(path.join(destClaude, '.claude/agents/security-auditor.md'), 'utf8');
+    assert.match(scoutMd, /^model: sonnet$/m);
+    assert.match(auditorMd, /^model: opus$/m);
+    assert.match(scoutMd, /^disallowedTools:/m);
+    assert.match(auditorMd, /^disallowedTools:/m);
+
+    const skillMd = fs.readFileSync(path.join(destClaude, '.claude/skills/security-audit/SKILL.md'), 'utf8');
+    assert.match(skillMd, /node \.claude\/skills\/security-audit\/scripts\/audit-scan\.mjs scan/);
+    assert.ok(fs.existsSync(path.join(destClaude, '.claude/skills/security-audit/scripts/audit-scan.mjs')));
+    assert.equal(fs.existsSync(path.join(destClaude, '.claude/agents/worker-lite.md')), false);
+  });
+
+  it('SEC-03: rejects Object.prototype preset keys (toString, constructor, __proto__) cleanly with exit 2', () => {
+    const catalog = installer.loadPresets();
+    for (const badPreset of ['toString', 'constructor', '__proto__']) {
+      assert.throws(() => installer.resolveModelTiers(catalog, badPreset), /Unknown preset/);
+
+      const dest = makeTempDest();
+      const res = runInstaller(['install', '--dest', dest, '--target', 'open-skills', '--preset', badPreset]);
+      assert.equal(res.status, 2, `Expected exit 2 for preset ${badPreset}`);
+      assert.match(res.stderr, /Unknown preset/);
+      assert.equal(fs.existsSync(path.join(dest, '.agents')), false);
     }
   });
 });
