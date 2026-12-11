@@ -42,6 +42,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  *   agentType: string,
  *   roleLabel: string | null,
  *   requestedModel: string | null,
+ *   agentId?: string | null,
  *   observedModels: string[],
  *   transcriptPath: string | null,
  *   steps: number,
@@ -56,15 +57,21 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  *     usage: TokenUsage
  *   },
  *   subagents: ObservedSubagentRun[],
+ *   failedLaunches: Array<{ agentType: string, roleLabel: string | null, reason: 'launch-error' | 'no-transcript' }>,
  *   totals: {
  *     coordinatorTokens: number,
  *     subagentTokens: number,
  *     grandTotalTokens: number,
+ *     newTokens: number,
+ *     cacheReadTokens: number,
  *     cacheHitRatePct: number,
  *     delegatedTokenSharePct: number
  *   }
  * }} ObservedTranscriptTree
  */
+
+/** Model label Claude Code writes on harness-generated messages; never a real model. */
+const SYNTHETIC_MODEL = '<synthetic>';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -246,7 +253,9 @@ function pct(part, whole) {
 /**
  * Analyze offline progressive-disclosure token overhead (L0..L4) across installed/repo skills and agents.
  * @param {string} workspaceDir
- * @param {{ contextWindow?: number, redact?: boolean, homeDir?: string }} [opts]
+ * `measured` is false when no skill or agent file was found in the workspace or in `pluginDirs`:
+ * the layers then read 0 because nothing was inspected, not because the overhead is zero.
+ * @param {{ contextWindow?: number, redact?: boolean, homeDir?: string, pluginDirs?: string[] }} [opts]
  */
 export function analyzeOfflineOverhead(workspaceDir, opts = {}) {
   const absWs = path.resolve(workspaceDir);
@@ -300,52 +309,69 @@ export function analyzeOfflineOverhead(workspaceDir, opts = {}) {
   /** @type {Set<string>} */
   const seenFiles = new Set();
 
-  for (const relSkillsRoot of ['skills', '.claude/skills', '.agents/skills']) {
-    const skillsRoot = path.join(absWs, relSkillsRoot);
-    if (!fs.existsSync(skillsRoot)) continue;
+  const pluginRoots = (opts.pluginDirs || []).map((dir) => {
+    const abs = path.resolve(dir);
+    if (!fs.existsSync(abs)) {
+      throw new ConfigError(`Plugin directory does not exist: ${formatPath(abs, opts)}`);
+    }
+    return abs;
+  });
+  /** @type {Array<{ base: string, prefix: string }>} */
+  const scanRoots = [
+    { base: absWs, prefix: '' },
+    ...pluginRoots.map((abs) => ({ base: abs, prefix: `plugin:${path.basename(abs)}/` }))
+  ];
 
-    for (const file of walkFiles(skillsRoot)) {
-      const realKey = path.normalize(file);
-      if (seenFiles.has(realKey)) continue;
-      seenFiles.add(realKey);
+  for (const { base, prefix } of scanRoots) {
+    for (const relSkillsRoot of ['skills', '.claude/skills', '.agents/skills']) {
+      const skillsRoot = path.join(base, relSkillsRoot);
+      if (!fs.existsSync(skillsRoot)) continue;
 
-      const relToWs = path.relative(absWs, file).replace(/\\/g, '/');
-      const relToSkills = path.relative(skillsRoot, file).replace(/\\/g, '/');
-      const segments = relToSkills.split('/');
+      for (const file of walkFiles(skillsRoot)) {
+        const realKey = path.normalize(file);
+        if (seenFiles.has(realKey)) continue;
+        seenFiles.add(realKey);
 
-      if (segments.length === 2 && segments[1] === 'SKILL.md') {
-        const raw = fs.readFileSync(file, 'utf8');
-        const parsed = splitMarkdownFrontmatter(raw);
-        const catalogText = [
-          parsed.fields.name ? `name: ${parsed.fields.name}` : '',
-          parsed.fields.description ? `description: ${parsed.fields.description}` : ''
-        ]
-          .filter(Boolean)
-          .join('\n');
-        recordLayerItem(layers.L0_catalogFrontmatter, `${relToWs}#frontmatter`, catalogText || parsed.frontmatterText);
-        recordLayerItem(layers.L1_skillBodies, `${relToWs}#body`, parsed.bodyText);
-      } else if (segments.includes('scripts') && !file.endsWith('.md')) {
-        const stat = fs.statSync(file);
-        zeroTokenScripts.filesCount += 1;
-        zeroTokenScripts.bytes += stat.size;
-        zeroTokenScripts.items.push({ path: relToWs, bytes: stat.size });
-      } else if (file.endsWith('.md')) {
-        const raw = fs.readFileSync(file, 'utf8');
-        recordLayerItem(layers.L2_onDemandReferences, relToWs, raw);
+        const relToWs = prefix + path.relative(base, file).replace(/\\/g, '/');
+        const relToSkills = path.relative(skillsRoot, file).replace(/\\/g, '/');
+        const segments = relToSkills.split('/');
+
+        if (segments.length === 2 && segments[1] === 'SKILL.md') {
+          const raw = fs.readFileSync(file, 'utf8');
+          const parsed = splitMarkdownFrontmatter(raw);
+          const catalogText = [
+            parsed.fields.name ? `name: ${parsed.fields.name}` : '',
+            parsed.fields.description ? `description: ${parsed.fields.description}` : ''
+          ]
+            .filter(Boolean)
+            .join('\n');
+          recordLayerItem(layers.L0_catalogFrontmatter, `${relToWs}#frontmatter`, catalogText || parsed.frontmatterText);
+          recordLayerItem(layers.L1_skillBodies, `${relToWs}#body`, parsed.bodyText);
+        } else if (segments.includes('scripts') && !file.endsWith('.md')) {
+          const stat = fs.statSync(file);
+          zeroTokenScripts.filesCount += 1;
+          zeroTokenScripts.bytes += stat.size;
+          zeroTokenScripts.items.push({ path: relToWs, bytes: stat.size });
+        } else if (file.endsWith('.md')) {
+          const raw = fs.readFileSync(file, 'utf8');
+          recordLayerItem(layers.L2_onDemandReferences, relToWs, raw);
+        }
       }
     }
   }
 
-  for (const relAgentsRoot of ['agents', '.claude/agents']) {
-    const agentsRoot = path.join(absWs, relAgentsRoot);
-    if (!fs.existsSync(agentsRoot)) continue;
-    for (const file of walkFiles(agentsRoot)) {
-      if (!file.endsWith('.md')) continue;
-      const realKey = path.normalize(file);
-      if (seenFiles.has(realKey)) continue;
-      seenFiles.add(realKey);
-      const relToWs = path.relative(absWs, file).replace(/\\/g, '/');
-      recordLayerItem(layers.L3_subagentPrompts, relToWs, fs.readFileSync(file, 'utf8'));
+  for (const { base, prefix } of scanRoots) {
+    for (const relAgentsRoot of ['agents', '.claude/agents']) {
+      const agentsRoot = path.join(base, relAgentsRoot);
+      if (!fs.existsSync(agentsRoot)) continue;
+      for (const file of walkFiles(agentsRoot)) {
+        if (!file.endsWith('.md')) continue;
+        const realKey = path.normalize(file);
+        if (seenFiles.has(realKey)) continue;
+        seenFiles.add(realKey);
+        const relToWs = prefix + path.relative(base, file).replace(/\\/g, '/');
+        recordLayerItem(layers.L3_subagentPrompts, relToWs, fs.readFileSync(file, 'utf8'));
+      }
     }
   }
 
@@ -372,8 +398,13 @@ export function analyzeOfflineOverhead(workspaceDir, opts = {}) {
     layers.L3_subagentPrompts.estimatedTokens +
     layers.L4_gateArtifacts.estimatedTokens;
 
+  const measured =
+    layers.L0_catalogFrontmatter.filesCount + layers.L3_subagentPrompts.filesCount > 0;
+
   return {
     workspace: formatPath(absWs, opts),
+    pluginDirs: pluginRoots.map((abs) => formatPath(abs, opts)),
+    measured,
     estimator: 'lexical-v1-zero-dep',
     contextWindow,
     layers,
@@ -687,7 +718,7 @@ function unwrapArgString(value) {
  *   observedModels: string[],
  *   steps: number,
  *   usage: TokenUsage,
- *   subagentCalls: Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null }>
+ *   subagentCalls: Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean }>
  * }}
  */
 export function parseSingleTranscript(rawContent, filePath) {
@@ -696,7 +727,7 @@ export function parseSingleTranscript(rawContent, filePath) {
   const models = new Set();
   let steps = 0;
   let harness = 'unknown';
-  /** @type {Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null }>} */
+  /** @type {Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean }>} */
   const subagentCalls = [];
 
   const trimmed = rawContent.trim();
@@ -734,7 +765,7 @@ export function parseSingleTranscript(rawContent, filePath) {
   }
 
   const lines = trimmed.split(/\r?\n/);
-  /** @type {Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null }>} */
+  /** @type {Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean }>} */
   const pendingAgySubagents = [];
 
   /**
@@ -744,6 +775,8 @@ export function parseSingleTranscript(rawContent, filePath) {
    */
   const claudeMessages = new Map();
   let claudeAnonIdx = 0;
+  /** @type {Map<string, { agentId: string | null, isError: boolean }>} Claude Code tool results keyed by tool_use_id. */
+  const claudeToolResults = new Map();
 
   let prevCodexTotals = { input: 0, cached: 0, output: 0, reasoning: 0 };
 
@@ -808,8 +841,13 @@ export function parseSingleTranscript(rawContent, filePath) {
       const msgId = typeof msg.id === 'string' && msg.id ? msg.id : `__anon_${++claudeAnonIdx}`;
       const u = msg.usage || {};
       const prev = claudeMessages.get(msgId) || { model: null, input: 0, cr: 0, cw: 0, out: 0 };
+      const rawModel = typeof msg.model === 'string' ? msg.model.trim() : '';
+      if (rawModel === SYNTHETIC_MODEL) {
+        // Harness-generated messages (interruptions, errors) are not model steps.
+        continue;
+      }
       claudeMessages.set(msgId, {
-        model: typeof msg.model === 'string' && msg.model.trim() ? msg.model.trim() : prev.model,
+        model: rawModel ? rawModel : prev.model,
         input: Math.max(prev.input, Number(u.input_tokens || 0)),
         cr: Math.max(prev.cr, Number(u.cache_read_input_tokens || 0)),
         cw: Math.max(prev.cw, Number(u.cache_creation_input_tokens || 0)),
@@ -824,10 +862,25 @@ export function parseSingleTranscript(rawContent, filePath) {
               agentType: typeof inp.subagent_type === 'string' ? inp.subagent_type : 'general-purpose',
               roleLabel: typeof inp.description === 'string' ? inp.description : null,
               requestedModel: typeof inp.model === 'string' ? inp.model : null,
-              childConversationId: null
+              childConversationId: null,
+              toolUseId: typeof block.id === 'string' ? block.id : null,
+              agentId: null,
+              launchError: false
             });
           }
         }
+      }
+      continue;
+    }
+
+    // Claude Code tool results: map each Agent/Task launch to its agentId, or flag a failed launch.
+    if (obj.type === 'user' && obj.message && Array.isArray(obj.message.content)) {
+      for (const block of obj.message.content) {
+        if (!block || block.type !== 'tool_result' || typeof block.tool_use_id !== 'string') continue;
+        const tur = obj.toolUseResult;
+        const agentId =
+          tur && typeof tur === 'object' && typeof tur.agentId === 'string' && tur.agentId ? tur.agentId : null;
+        claudeToolResults.set(block.tool_use_id, { agentId, isError: block.is_error === true });
       }
       continue;
     }
@@ -871,6 +924,13 @@ export function parseSingleTranscript(rawContent, filePath) {
   }
 
   if (harness === 'claude-code') {
+    for (const call of subagentCalls) {
+      const result = call.toolUseId ? claudeToolResults.get(call.toolUseId) : undefined;
+      if (result) {
+        call.agentId = result.agentId;
+        call.launchError = result.isError && !result.agentId;
+      }
+    }
     steps = claudeMessages.size;
     for (const entry of claudeMessages.values()) {
       if (entry.model) models.add(entry.model);
@@ -893,6 +953,115 @@ export function parseSingleTranscript(rawContent, filePath) {
 }
 
 /**
+ * Read the optional `agent-<id>.meta.json` written next to a Claude Code subagent transcript.
+ * @param {string} childFile
+ * @returns {{ toolUseId: string | null, agentType: string | null, description: string | null }}
+ */
+function readClaudeSubagentMeta(childFile) {
+  const metaPath = childFile.replace(/\.jsonl$/, '.meta.json');
+  try {
+    const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    return {
+      toolUseId: typeof meta.toolUseId === 'string' ? meta.toolUseId : null,
+      agentType: typeof meta.agentType === 'string' ? meta.agentType : null,
+      description: typeof meta.description === 'string' ? meta.description : null
+    };
+  } catch {
+    return { toolUseId: null, agentType: null, description: null };
+  }
+}
+
+/**
+ * Pair Claude Code subagent launches with their transcripts by identity, never by order.
+ * A launch matches the transcript whose meta `toolUseId` equals the launch's tool_use id, or
+ * whose file name is `agent-<agentId>.jsonl`. Launches that errored without an agent are reported
+ * as failed launches, and so are launches that returned an agentId but left no transcript on disk
+ * (the agent died before its first step) when `transcriptsResolved` says the subagents folder was read.
+ * Only launches with no identity at all (older transcripts without tool results) fall back to
+ * pairing with the remaining unmatched transcripts in order. Transcripts left over after that are
+ * kept with their meta labels.
+ * @param {Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean }>} calls
+ * @param {string[]} childFiles
+ * @param {{ transcriptsResolved?: boolean }} [opts]
+ * @returns {{ runs: Array<{ call: { agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean }, childFile: string | null }>, failedLaunches: Array<{ agentType: string, roleLabel: string | null, reason: 'launch-error' | 'no-transcript' }> }}
+ */
+export function matchClaudeSubagents(calls, childFiles, opts = {}) {
+  const transcriptsResolved = opts.transcriptsResolved === true;
+  /** @type {Map<string, string>} */
+  const byAgentId = new Map();
+  /** @type {Map<string, string>} */
+  const byToolUseId = new Map();
+  /** @type {Map<string, ReturnType<typeof readClaudeSubagentMeta>>} */
+  const metaByFile = new Map();
+  for (const file of childFiles) {
+    const m = /agent-([^\\/]+)\.jsonl$/.exec(file);
+    if (m) byAgentId.set(m[1], file);
+    const meta = readClaudeSubagentMeta(file);
+    metaByFile.set(file, meta);
+    if (meta.toolUseId) byToolUseId.set(meta.toolUseId, file);
+  }
+
+  /** @type {Set<string>} */
+  const used = new Set();
+  /** @type {Array<{ call: { agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean }, childFile: string | null }>} */
+  const runs = [];
+  /** @type {Array<{ agentType: string, roleLabel: string | null, reason: 'launch-error' | 'no-transcript' }>} */
+  const failedLaunches = [];
+
+  for (const call of calls) {
+    let childFile = null;
+    if (call.toolUseId && byToolUseId.has(call.toolUseId)) {
+      childFile = /** @type {string} */ (byToolUseId.get(call.toolUseId));
+    } else if (call.agentId && byAgentId.has(call.agentId)) {
+      childFile = /** @type {string} */ (byAgentId.get(call.agentId));
+    }
+    if (childFile && used.has(childFile)) childFile = null;
+    if (!childFile && call.launchError) {
+      failedLaunches.push({ agentType: call.agentType, roleLabel: call.roleLabel, reason: 'launch-error' });
+      continue;
+    }
+    if (!childFile && call.agentId && transcriptsResolved) {
+      failedLaunches.push({ agentType: call.agentType, roleLabel: call.roleLabel, reason: 'no-transcript' });
+      continue;
+    }
+    if (childFile) used.add(childFile);
+    runs.push({ call, childFile });
+  }
+
+  const unusedFiles = () => childFiles.filter((f) => !used.has(f));
+  for (const run of runs) {
+    if (run.childFile || run.call.agentId) continue;
+    const next = unusedFiles().find((f) => {
+      const meta = metaByFile.get(f);
+      return !(meta && meta.toolUseId);
+    });
+    if (!next) break;
+    run.childFile = next;
+    used.add(next);
+  }
+
+  for (const file of childFiles) {
+    if (used.has(file)) continue;
+    const meta = metaByFile.get(file) || { toolUseId: null, agentType: null, description: null };
+    const m = /agent-([^\\/]+)\.jsonl$/.exec(file);
+    runs.push({
+      call: {
+        agentType: meta.agentType || 'subagent',
+        roleLabel: meta.description,
+        requestedModel: null,
+        childConversationId: null,
+        toolUseId: meta.toolUseId,
+        agentId: m ? m[1] : null,
+        launchError: false
+      },
+      childFile: file
+    });
+  }
+
+  return { runs, failedLaunches };
+}
+
+/**
  * Parse one or more root transcripts and resolve child subagent transcripts when present locally.
  * @param {string[]} transcriptPaths
  * @param {{ followSubagents?: boolean, redact?: boolean, homeDir?: string }} [opts]
@@ -910,6 +1079,8 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
   const transcriptsAnalyzed = [];
   /** @type {ObservedSubagentRun[]} */
   const subagents = [];
+  /** @type {Array<{ agentType: string, roleLabel: string | null, reason: 'launch-error' | 'no-transcript' }>} */
+  const failedLaunches = [];
 
   for (const rawPath of transcriptPaths) {
     const absPath = path.resolve(rawPath);
@@ -964,20 +1135,17 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
         ? walkFiles(subDir).filter((f) => f.endsWith('.jsonl'))
         : [];
 
-      const maxCount = Math.max(parsed.subagentCalls.length, childFiles.length);
-      for (let i = 0; i < maxCount; i++) {
-        const call = parsed.subagentCalls[i] || {
-          agentType: 'subagent',
-          roleLabel: null,
-          requestedModel: null,
-          childConversationId: null
-        };
-        const childFile = childFiles[i] || null;
+      const matched = matchClaudeSubagents(parsed.subagentCalls, childFiles, {
+        transcriptsResolved: followSubagents && fs.existsSync(subDir)
+      });
+      for (const failed of matched.failedLaunches) failedLaunches.push(failed);
+      for (const { call, childFile } of matched.runs) {
         /** @type {ObservedSubagentRun} */
         const subRun = {
           agentType: call.agentType,
           roleLabel: call.roleLabel,
           requestedModel: call.requestedModel,
+          agentId: call.agentId || null,
           observedModels: [],
           transcriptPath: null,
           steps: 0,
@@ -1009,6 +1177,8 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
 
   const coordinatorTokens = coordinatorUsage.totalTokens;
   const grandTotalTokens = coordinatorTokens + subagentTokens;
+  // Re-read cached context dominates raw totals; newTokens is what each step actually adds.
+  const newTokens = grandTotalTokens - allCacheReads;
 
   return {
     transcriptsAnalyzed,
@@ -1019,10 +1189,13 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
       usage: coordinatorUsage
     },
     subagents,
+    failedLaunches,
     totals: {
       coordinatorTokens,
       subagentTokens,
       grandTotalTokens,
+      newTokens,
+      cacheReadTokens: allCacheReads,
       cacheHitRatePct: pct(allCacheReads, allPromptInputs),
       delegatedTokenSharePct: pct(subagentTokens, grandTotalTokens)
     }
@@ -1086,7 +1259,11 @@ export function reconcileModels(declared, observed) {
   }
 
   const subagentInvocations = (observed ? observed.subagents : []).map((sub) => {
-    const roleSpec = Object.hasOwn(declared.roles, sub.agentType) ? declared.roles[sub.agentType] : null;
+    // Plugin agents are launched as `<plugin>:<role>`; declared roles are keyed by the bare role name.
+    const roleKey = Object.hasOwn(declared.roles, sub.agentType)
+      ? sub.agentType
+      : sub.agentType.slice(sub.agentType.lastIndexOf(':') + 1);
+    const roleSpec = Object.hasOwn(declared.roles, roleKey) ? declared.roles[roleKey] : null;
     const declaredModel = roleSpec ? roleSpec.declaredModel : null;
     const effectiveObserved =
       sub.observedModels.length > 0
@@ -1297,24 +1474,30 @@ function renderHumanReport(payload) {
   if ((payload.mode === 'tokens' || payload.mode === 'report') && payload.offlineOverhead) {
     const off = payload.offlineOverhead;
     lines.push(`### Offline Token Overhead (estimated, window=${off.contextWindow})`);
-    lines.push(
-      `- L0 Catalog Frontmatter (always active): ~${off.layers.L0_catalogFrontmatter.estimatedTokens} tokens (${off.layers.L0_catalogFrontmatter.bytes} B, ${off.layers.L0_catalogFrontmatter.contextWindowPct}%)`
-    );
-    lines.push(
-      `- L1 Skill Bodies (on skill activation): ~${off.layers.L1_skillBodies.estimatedTokens} tokens (${off.layers.L1_skillBodies.bytes} B, ${off.layers.L1_skillBodies.contextWindowPct}%)`
-    );
-    lines.push(
-      `- L2 References & Playbooks (on demand): ~${off.layers.L2_onDemandReferences.estimatedTokens} tokens (${off.layers.L2_onDemandReferences.bytes} B, ${off.layers.L2_onDemandReferences.contextWindowPct}%)`
-    );
-    lines.push(
-      `- L3 Subagent System Prompts (isolated windows): ~${off.layers.L3_subagentPrompts.estimatedTokens} tokens (${off.layers.L3_subagentPrompts.bytes} B)`
-    );
-    lines.push(
-      `- L4 Gate Artifacts (.proofstack/*.json): ~${off.layers.L4_gateArtifacts.estimatedTokens} tokens (${off.layers.L4_gateArtifacts.bytes} B)`
-    );
-    lines.push(
-      `- Zero-Token Deterministic Scripts (excluded from LLM prompt): ${off.zeroTokenScripts.filesCount} file(s), ${off.zeroTokenScripts.bytes} B`
-    );
+    if (!off.measured) {
+      lines.push(
+        '- NOT_MEASURED: no skills/ or agents/ found in the workspace. Pass --plugin-dir <path> with the installed plugin folder.'
+      );
+    } else {
+      lines.push(
+        `- L0 Catalog Frontmatter (always active): ~${off.layers.L0_catalogFrontmatter.estimatedTokens} tokens (${off.layers.L0_catalogFrontmatter.bytes} B, ${off.layers.L0_catalogFrontmatter.contextWindowPct}%)`
+      );
+      lines.push(
+        `- L1 Skill Bodies (on skill activation): ~${off.layers.L1_skillBodies.estimatedTokens} tokens (${off.layers.L1_skillBodies.bytes} B, ${off.layers.L1_skillBodies.contextWindowPct}%)`
+      );
+      lines.push(
+        `- L2 References & Playbooks (on demand): ~${off.layers.L2_onDemandReferences.estimatedTokens} tokens (${off.layers.L2_onDemandReferences.bytes} B, ${off.layers.L2_onDemandReferences.contextWindowPct}%)`
+      );
+      lines.push(
+        `- L3 Subagent System Prompts (isolated windows): ~${off.layers.L3_subagentPrompts.estimatedTokens} tokens (${off.layers.L3_subagentPrompts.bytes} B)`
+      );
+      lines.push(
+        `- L4 Gate Artifacts (.proofstack/*.json): ~${off.layers.L4_gateArtifacts.estimatedTokens} tokens (${off.layers.L4_gateArtifacts.bytes} B)`
+      );
+      lines.push(
+        `- Zero-Token Deterministic Scripts (excluded from LLM prompt): ${off.zeroTokenScripts.filesCount} file(s), ${off.zeroTokenScripts.bytes} B`
+      );
+    }
     lines.push('');
 
     if (payload.observedUsage) {
@@ -1329,6 +1512,15 @@ function renderHumanReport(payload) {
       lines.push(
         `- Grand Total: ${obs.totals.grandTotalTokens} tokens | cache_hit_rate=${obs.totals.cacheHitRatePct}% (derived)`
       );
+      lines.push(
+        `- New Tokens (input + cache_write + output + thinking, excludes cache re-reads): ${obs.totals.newTokens} | cache_read=${obs.totals.cacheReadTokens}`
+      );
+      if (obs.failedLaunches && obs.failedLaunches.length > 0) {
+        lines.push(`- Failed Subagent Launches (no transcript, 0 tokens): ${obs.failedLaunches.length}`);
+        for (const f of obs.failedLaunches) {
+          lines.push(`  - ${f.agentType}${f.roleLabel ? ` [${f.roleLabel}]` : ''}: ${f.reason}`);
+        }
+      }
       lines.push('');
     } else {
       lines.push('### Observed Session Token Usage');
@@ -1347,8 +1539,8 @@ function printUsage() {
       '',
       'Usage:',
       '  telemetry.mjs models [--workspace <dir>] [--preset <name>] [--transcript <path>...] [--discover-local] [--raw-paths] [--json]',
-      '  telemetry.mjs tokens [--workspace <dir>] [--transcript <path>...] [--discover-local] [--context-window <N>] [--raw-paths] [--json]',
-      '  telemetry.mjs report [--workspace <dir>] [--preset <name>] [--transcript <path>...] [--discover-local] [--context-window <N>] [--raw-paths] [--json]',
+      '  telemetry.mjs tokens [--workspace <dir>] [--transcript <path>...] [--discover-local] [--context-window <N>] [--plugin-dir <path>...] [--raw-paths] [--json]',
+      '  telemetry.mjs report [--workspace <dir>] [--preset <name>] [--transcript <path>...] [--discover-local] [--context-window <N>] [--plugin-dir <path>...] [--raw-paths] [--json]',
       ''
     ].join('\n')
   );
@@ -1371,7 +1563,7 @@ export function main(argv) {
     }
 
     const booleanFlags = new Set(['json', 'discover-local', 'raw-paths', 'no-follow-subagents']);
-    const repeatableFlags = new Set(['transcript']);
+    const repeatableFlags = new Set(['transcript', 'plugin-dir']);
     const { flags, lists } = parseArgs(rest, booleanFlags, repeatableFlags);
 
     const allowedKeys = new Set([
@@ -1381,10 +1573,11 @@ export function main(argv) {
       'json',
       'discover-local',
       'raw-paths',
-      'no-follow-subagents'
+      'no-follow-subagents',
+      'plugin-dir'
     ]);
-    for (const k of Object.keys(flags)) {
-      if (!allowedKeys.has(k)) {
+    for (const k of [...Object.keys(flags), ...Object.keys(lists)]) {
+      if (!allowedKeys.has(k) && !repeatableFlags.has(k)) {
         throw new ConfigError(`Unknown flag --${k}`);
       }
     }
@@ -1400,6 +1593,7 @@ export function main(argv) {
       throw new ConfigError(`--context-window must be a positive integer (received "${flags['context-window']}").`);
     }
 
+    const pluginDirs = lists['plugin-dir'] ? [...lists['plugin-dir']] : [];
     let transcriptPaths = lists.transcript ? [...lists.transcript] : [];
     if (transcriptPaths.length === 0 && flags['discover-local'] === 'true') {
       transcriptPaths = discoverLocalTranscripts(workspaceDir);
@@ -1435,7 +1629,7 @@ export function main(argv) {
     }
 
     if (subcommand === 'tokens') {
-      const offlineOverhead = analyzeOfflineOverhead(workspaceDir, { contextWindow, redact });
+      const offlineOverhead = analyzeOfflineOverhead(workspaceDir, { contextWindow, redact, pluginDirs });
       const out = {
         schemaVersion: '1.0',
         offlineOverhead,
@@ -1451,7 +1645,7 @@ export function main(argv) {
 
     const declared = resolveDeclaredModels(workspaceDir, { preset: flags.preset, redact });
     const reconciliation = reconcileModels(declared, observed);
-    const offlineOverhead = analyzeOfflineOverhead(workspaceDir, { contextWindow, redact });
+    const offlineOverhead = analyzeOfflineOverhead(workspaceDir, { contextWindow, redact, pluginDirs });
     const out = {
       schemaVersion: '1.0',
       declared,

@@ -40,8 +40,9 @@ Execute `skills/telemetry/scripts/telemetry.mjs` directly via shell before summa
 - **Focused Subcommands:**
   ```bash
   node skills/telemetry/scripts/telemetry.mjs models [--preset <name>] [--transcript <path>] [--json]
-  node skills/telemetry/scripts/telemetry.mjs tokens [--context-window 200000] [--transcript <path>] [--json]
+  node skills/telemetry/scripts/telemetry.mjs tokens [--context-window 200000] [--transcript <path>] [--plugin-dir <path>] [--json]
   ```
+- **Plugin installed outside the workspace:** pass `--plugin-dir <path>` (repeatable) so Layer A measures the installed skills and agents. Without it, Layer A reports `NOT_MEASURED` instead of zeros.
 
 ### 2. Present the Structured Telemetry Summary
 
@@ -49,7 +50,7 @@ Format the output into two clear sections without leaking unredacted `<HOME>` wo
 
 1. **Model Execution Matrix:**
    - **High-Tier Coordinator:** Declared model (`inherit` or explicit ID), observed model(s) from transcript, and reconciliation status (`MATCH`, `INHERITED_RESOLVED`, `OVERRIDE_OR_DRIFT`, or `UNVERIFIED_BY_HARNESS`).
-   - **Subagents:** Per-role declared tier/model vs. observed subagent runs (resolving child transcripts automatically for Antigravity `invoke_subagent` and Claude Code `subagents/*.jsonl`).
+   - **Subagents:** Per-role declared tier/model vs. observed subagent runs (resolving child transcripts automatically for Antigravity `invoke_subagent` and Claude Code `subagents/*.jsonl`). Claude Code runs are paired with their launch by identity (`agent-<id>.meta.json` `toolUseId`, or the launch result's `agentId`), never by order. Launches that errored or left no transcript are listed apart as failed launches with 0 tokens.
    - **Budget verdict (separate from the model status):** `budgetStatus` is `WITHIN_BUDGET`, `OVER_BUDGET` (with each breached metric, its limit and the observed value), `NO_BUDGET`, or `UNVERIFIED_BY_HARNESS`. Budgets come from `coordinatorBudget` and `roles.<name>.budget` in `adapters/presets.json` (copied into `.agents/roles.json` on install, which may override them): `maxSteps`, `maxTotalTokens`, and `maxAvgContextTokens`, where average context per step = (`input` + `cache_read` + `cache_write`) / steps. Invalid budget values are a configuration error (exit `2`), never ignored.
 2. **Token Consumption Breakdown:**
    - **Layer A — Offline Progressive Overhead (Estimated):**
@@ -61,6 +62,7 @@ Format the output into two clear sections without leaking unredacted `<HOME>` wo
      - Excluded zero-token deterministic scripts (`scripts/*.mjs` byte size)
    - **Layer B — Observed Session Tokens (Exact from Transcript, when available):**
      - High-Tier Coordinator vs. Subagents (`input`, `cache_read`, `cache_write`, `output`, `thinking`, `total`) plus derived `cacheHitRatePct` and `delegatedTokenSharePct`.
+     - **New tokens** (`input` + `cache_write` + `output` + `thinking`) next to the raw total: cache re-reads dominate the raw total, while new tokens are what each step actually adds. Harness-generated `<synthetic>` messages are not counted as a model or as steps.
 
 ---
 

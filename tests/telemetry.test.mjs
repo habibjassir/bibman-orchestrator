@@ -623,3 +623,170 @@ describe('Telemetry Budgets — OVER_BUDGET per role and coordinator', () => {
     }
   });
 });
+
+describe('Telemetry Claude Code Attribution — agentId pairing, failed launches, synthetic messages', () => {
+  /**
+   * @param {string} id
+   * @param {string} model
+   * @param {{ input?: number, cr?: number, cw?: number, out?: number }} u
+   * @param {object[]} [content]
+   */
+  const assistantLine = (id, model, u, content = []) =>
+    JSON.stringify({
+      type: 'assistant',
+      message: {
+        id,
+        model,
+        usage: {
+          input_tokens: u.input || 0,
+          cache_read_input_tokens: u.cr || 0,
+          cache_creation_input_tokens: u.cw || 0,
+          output_tokens: u.out || 0
+        },
+        content
+      }
+    });
+  /**
+   * @param {string} toolUseId
+   * @param {string} role
+   * @param {string} description
+   */
+  const agentCall = (toolUseId, role, description) => ({
+    type: 'tool_use',
+    id: toolUseId,
+    name: 'Agent',
+    input: { subagent_type: role, description }
+  });
+  /**
+   * @param {string} toolUseId
+   * @param {{ agentId?: string, isError?: boolean }} opts
+   */
+  const toolResultLine = (toolUseId, { agentId, isError } = {}) =>
+    JSON.stringify({
+      type: 'user',
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: toolUseId, is_error: isError === true, content: 'x' }]
+      },
+      toolUseResult: agentId ? { status: 'async_launched', agentId } : 'Error: agent has no tools'
+    });
+
+  /** Builds a session whose failed launches come first, so order-based pairing would shift every label. */
+  function writeSession() {
+    const dir = makeTempDir();
+    const sessionFile = path.join(dir, 'sess.jsonl');
+    const subDir = path.join(dir, 'sess', 'subagents');
+    fs.mkdirSync(subDir, { recursive: true });
+    fs.writeFileSync(
+      sessionFile,
+      [
+        assistantLine('m1', 'claude-opus-5-5', { input: 10, cr: 1000, cw: 100, out: 50 }, [
+          agentCall('toolu_fail', 'bibman-orchestrator:implementer', 'WU-A rejected launch'),
+          agentCall('toolu_dead', 'bibman-orchestrator:implementer', 'WU-B died before first step')
+        ]),
+        toolResultLine('toolu_fail', { isError: true }),
+        toolResultLine('toolu_dead', { agentId: 'aDead' }),
+        assistantLine('m2', 'claude-opus-5-5', { input: 5, cr: 2000, cw: 0, out: 20 }, [
+          agentCall('toolu_impl', 'general-purpose', 'WU-A implementation'),
+          agentCall('toolu_rev', 'reviewer', 'Independent review')
+        ]),
+        toolResultLine('toolu_impl', { agentId: 'bImpl' }),
+        toolResultLine('toolu_rev', { agentId: 'aRev' }),
+        assistantLine('syn1', '<synthetic>', {}, [{ type: 'text', text: 'Request interrupted' }])
+      ].join('\n') + '\n',
+      'utf8'
+    );
+    // aRev sorts before bImpl, the reverse of launch order.
+    fs.writeFileSync(
+      path.join(subDir, 'agent-aRev.jsonl'),
+      assistantLine('r1', 'claude-sonnet-5-5', { input: 1, cr: 300, cw: 30, out: 3 }) + '\n'
+    );
+    fs.writeFileSync(
+      path.join(subDir, 'agent-aRev.meta.json'),
+      JSON.stringify({ agentType: 'reviewer', description: 'Independent review', toolUseId: 'toolu_rev' })
+    );
+    fs.writeFileSync(
+      path.join(subDir, 'agent-bImpl.jsonl'),
+      assistantLine('i1', 'claude-sonnet-5-5', { input: 2, cr: 700, cw: 70, out: 7 }) + '\n'
+    );
+    return { sessionFile };
+  }
+
+  it('pairs launches to transcripts by tool_use id / agentId and reports failed launches apart', () => {
+    const { sessionFile } = writeSession();
+    const observed = telemetry.parseTranscriptTree([sessionFile]);
+
+    assert.deepEqual(
+      observed.subagents.map((s) => [s.roleLabel, s.agentId, s.usage.totalTokens]),
+      [
+        ['WU-A implementation', 'bImpl', 779],
+        ['Independent review', 'aRev', 334]
+      ]
+    );
+    assert.deepEqual(observed.failedLaunches, [
+      { agentType: 'bibman-orchestrator:implementer', roleLabel: 'WU-A rejected launch', reason: 'launch-error' },
+      { agentType: 'bibman-orchestrator:implementer', roleLabel: 'WU-B died before first step', reason: 'no-transcript' }
+    ]);
+    assert.equal(observed.totals.subagentTokens, 779 + 334);
+  });
+
+  it('ignores <synthetic> messages as models and steps', () => {
+    const { sessionFile } = writeSession();
+    const observed = telemetry.parseTranscriptTree([sessionFile]);
+    assert.deepEqual(observed.coordinator.observedModels, ['claude-opus-5-5']);
+    assert.equal(observed.coordinator.steps, 2);
+  });
+
+  it('reports newTokens as the grand total minus cache re-reads', () => {
+    const { sessionFile } = writeSession();
+    const { totals } = telemetry.parseTranscriptTree([sessionFile]);
+    assert.equal(totals.cacheReadTokens, 1000 + 2000 + 300 + 700);
+    assert.equal(totals.newTokens, totals.grandTotalTokens - totals.cacheReadTokens);
+    assert.equal(totals.newTokens, 10 + 100 + 50 + 5 + 20 + 1 + 30 + 3 + 2 + 70 + 7);
+  });
+
+  it('keeps transcripts without a matching launch, labelled from their meta file', () => {
+    const files = ['/x/agent-orph.jsonl'];
+    const result = telemetry.matchClaudeSubagents([], files, { transcriptsResolved: true });
+    assert.equal(result.runs.length, 1);
+    assert.equal(result.runs[0].call.agentId, 'orph');
+    assert.equal(result.runs[0].call.agentType, 'subagent');
+  });
+
+  it('resolves plugin-namespaced agent types to declared roles', () => {
+    const { sessionFile } = writeSession();
+    const observed = telemetry.parseTranscriptTree([sessionFile]);
+    observed.subagents[0].agentType = 'bibman-orchestrator:worker-lite';
+    const rec = telemetry.reconcileModels(telemetry.resolveDeclaredModels(REPO_ROOT, { preset: 'default' }), observed);
+    assert.equal(rec.subagentInvocations[0].declaredModel, 'haiku');
+  });
+});
+
+describe('Telemetry Offline Overhead — measured vs NOT_MEASURED', () => {
+  it('flags an empty workspace as not measured and measures an explicit plugin dir', () => {
+    const ws = makeTempDir();
+    const empty = telemetry.analyzeOfflineOverhead(ws);
+    assert.equal(empty.measured, false);
+    assert.equal(empty.summary.totalAllLayersTokens, 0);
+
+    const withPlugin = telemetry.analyzeOfflineOverhead(ws, { pluginDirs: [REPO_ROOT] });
+    assert.equal(withPlugin.measured, true);
+    assert.ok(withPlugin.layers.L3_subagentPrompts.filesCount > 0);
+    assert.ok(withPlugin.layers.L3_subagentPrompts.items.every((i) => i.path.startsWith('plugin:')));
+  });
+
+  it('CLI prints NOT_MEASURED without --plugin-dir and rejects a missing plugin dir', () => {
+    const ws = makeTempDir();
+    const res = runTelemetryCli(['tokens', '--workspace', ws]);
+    assert.equal(res.status, 0);
+    assert.match(res.stdout, /NOT_MEASURED/);
+
+    const withPlugin = runTelemetryCli(['tokens', '--workspace', ws, '--plugin-dir', REPO_ROOT]);
+    assert.equal(withPlugin.status, 0);
+    assert.doesNotMatch(withPlugin.stdout, /NOT_MEASURED/);
+    assert.match(withPlugin.stdout, /L3 Subagent System Prompts/);
+
+    const missing = runTelemetryCli(['tokens', '--workspace', ws, '--plugin-dir', path.join(ws, 'nope')]);
+    assert.equal(missing.status, 2);
+  });
+});
