@@ -23,8 +23,7 @@ Planned capabilities and engine implementations for the skills pack.
 
 ## Planned
 
-1. **Harness-specific bundles from a neutral source ([ADR 001](decisiones/001-harness-specific-bundles.md)):** remaining increments, in order (the neutral `src/` and `build.mjs bundle` are done):
-   - mix-up guards (harness marker, build-time tool-name validation, `doctor.mjs`, no installable manifest at the root);
+1. **Harness-specific bundles from a neutral source ([ADR 001](decisiones/001-harness-specific-bundles.md)):** remaining increments, in order (the neutral `src/`, `build.mjs bundle`, and the mix-up guards are done):
    - per-role models through `bibman.config.json`;
    - three release zips named by harness.
 

@@ -51,6 +51,8 @@ Before unlocking Wave N+1:
 
 ## 4. Graceful Fallback Without Custom Agents
 
+If a plugin agent is rejected at launch for having no usable tools, the installed bundle was probably built for another harness. Run the bundle's zero-token doctor (`node scripts/doctor.mjs` from the installed plugin folder): `HARNESS_MISMATCH` means the right bundle must be installed. Until then, use the fallbacks below.
+
 If `agents/` (or `.claude/agents/`) (`explorer`, `implementer`, `reviewer`, `verifier`) is not present in a project, orchestrate using the harness's built-in subagent types:
 
 | Orchestrator Role | Built-in `Agent` Type | Required Prompt Guardrails |

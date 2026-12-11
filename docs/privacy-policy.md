@@ -12,6 +12,7 @@ This policy applies to all software components published from `https://github.co
 - `telemetry.mjs` (`src/skills/telemetry/scripts/telemetry.mjs`)
 - `audit-scan.mjs` (`src/skills/security-audit/scripts/audit-scan.mjs`)
 - `build/build.mjs`
+- `doctor.mjs` (`src/doctor/doctor.mjs`, shipped in each bundle as `scripts/doctor.mjs`): reads only the bundle's own files and the `CLAUDECODE` environment variable
 
 ## Local-Only Operation
 

@@ -27,12 +27,16 @@ npx skills add habibjassir/bibman-orchestrator
 
 ## 3. Claude Code (Plugin or Project Copy)
 
-Build the Claude Code plugin bundle and load it (a release zip for Claude Code is planned in [ADR 001](decisiones/001-harness-specific-bundles.md)):
+Build the Claude Code plugin bundle (a release zip for Claude Code is planned in [ADR 001](decisiones/001-harness-specific-bundles.md)). The bundle is its own marketplace, so it installs persistently:
 
 ```bash
 node build/build.mjs bundle --target claude
-claude --plugin-dir dist/claude
+# in Claude Code:
+/plugin marketplace add ./dist/claude
+/plugin install bibman-orchestrator@bibman
 ```
+
+For a one-session load, use `claude --plugin-dir dist/claude` instead.
 
 Or install project-scoped files into `.claude/`:
 
@@ -40,7 +44,13 @@ Or install project-scoped files into `.claude/`:
 node build/build.mjs install --dest /path/to/your-project --target claude --preset default
 ```
 
-Do not load the Antigravity bundle in Claude Code: its agents declare Antigravity tool names, so Claude Code launches them without tools.
+Do not load the Antigravity bundle in Claude Code: its agents declare Antigravity tool names, so Claude Code launches them without tools. Every bundle ships a zero-token doctor that reports this mismatch:
+
+```bash
+node <installed-bundle>/scripts/doctor.mjs
+```
+
+Statuses: `OK`, `OK_HARNESS_NOT_DETECTED`, `HARNESS_MISMATCH` (exit 1), or `INVALID_BUNDLE` (exit 1). Pass `--harness claude|antigravity|agents` when detection is not possible.
 
 ---
 

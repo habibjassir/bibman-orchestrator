@@ -22,6 +22,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Offline overhead no longer reads as zero when unmeasured:** `analyzeOfflineOverhead` reports `measured: false` and the report prints `NOT_MEASURED` when no skills or agents were found. The new repeatable `--plugin-dir <path>` measures a plugin installed outside the workspace.
 
 ### Added
+- **Bundle guards ([ADR 001](docs/decisiones/001-harness-specific-bundles.md), increment 2):**
+  - Every bundle from `build.mjs bundle` carries a `bibman-bundle.json` harness marker and a zero-token `scripts/doctor.mjs`.
+  - The doctor reports `HARNESS_MISMATCH` when a bundle runs under another harness (for example, the Antigravity bundle in Claude Code), and `INVALID_BUNDLE` when its manifest or agent tool names belong to another harness.
+  - The build runs the same validation and fails instead of writing a mixed bundle.
+  - The Claude bundle is its own marketplace (`.claude-plugin/marketplace.json`), so `/plugin marketplace add <folder>` installs it persistently.
+  - The Antigravity marker notes that `maxTurns` is not enforced there.
 - **New-token totals in `/telemetry`:** the report adds `newTokens` (input + cache write + output + thinking) and `cacheReadTokens` next to the raw grand total.
 - **Default `--mode facts` closed-bundle pipeline for `/security-audit` (`preflight`, `commandExecs`, `inputEntries`, verdict cache):** Added single-step `audit-scan.mjs preflight` (combining `facts` + `scanSummary` + capped compact non-fixture pointers), zero-token `extractCommandExecs` and `extractInputEntries` extractors in `skills/security-audit/scripts/facts.mjs`, opt-in `--cache-dir` verdict caching by `bundleSha256` across `bundle` and `validate-verdicts`, and closed-bundle adjudication (`<= 2` rounds without search loops) as the default workflow in `skills/security-audit/SKILL.md`, `agents/security-auditor.md`, and `skills/security-audit/references/report-and-proofstack-bridge.md` (with `--mode deep` opt-in for open exploration).
 

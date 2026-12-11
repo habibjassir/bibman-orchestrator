@@ -838,3 +838,109 @@ describe('Neutral source → harness bundles (ADR 001, increment 1)', () => {
     assert.throws(() => installer.renderRoleAgent(neutral, { harness: 'claude', model: ' ' }));
   });
 });
+
+describe('Bundle guards — harness marker, build validation, doctor (ADR 001, increment 2)', () => {
+  /** @param {string} root @param {string} target */
+  function bundleInto(root, target) {
+    const out = path.join(root, target);
+    const res = runInstaller(['bundle', '--target', target, '--out', out, '--json']);
+    assert.equal(res.status, 0, res.stderr);
+    return target === 'agents' ? path.join(out, '.agents') : out;
+  }
+  /**
+   * @param {string} bundleRoot
+   * @param {string[]} args
+   * @param {Record<string, string>} [extraEnv]
+   */
+  function runDoctor(bundleRoot, args, extraEnv = {}) {
+    const env = { ...process.env, ...extraEnv };
+    delete env.CLAUDECODE;
+    Object.assign(env, extraEnv);
+    const res = spawnSync(process.execPath, [path.join(bundleRoot, 'scripts', 'doctor.mjs'), ...args], {
+      encoding: 'utf8',
+      env
+    });
+    return { status: res.status ?? -1, stdout: res.stdout || '', stderr: res.stderr || '' };
+  }
+
+  it('every bundle carries a harness marker and its doctor', () => {
+    const root = makeTempDest();
+    for (const target of ['claude', 'antigravity', 'agents']) {
+      const bundleRoot = bundleInto(root, target);
+      const marker = JSON.parse(fs.readFileSync(path.join(bundleRoot, 'bibman-bundle.json'), 'utf8'));
+      assert.equal(marker.harness, target);
+      assert.equal(marker.name, 'bibman-orchestrator');
+      assert.ok(fs.existsSync(path.join(bundleRoot, 'scripts', 'doctor.mjs')));
+      assert.equal(marker.notes.some((n) => /maxTurns/.test(n)), target === 'antigravity');
+    }
+  });
+
+  it('the Claude bundle is its own marketplace, pinned to the plugin version', () => {
+    const bundleRoot = bundleInto(makeTempDest(), 'claude');
+    const plugin = JSON.parse(fs.readFileSync(path.join(bundleRoot, '.claude-plugin', 'plugin.json'), 'utf8'));
+    const market = JSON.parse(fs.readFileSync(path.join(bundleRoot, '.claude-plugin', 'marketplace.json'), 'utf8'));
+    assert.equal(market.plugins.length, 1);
+    assert.equal(market.plugins[0].name, plugin.name);
+    assert.equal(market.plugins[0].version, plugin.version);
+    assert.equal(market.plugins[0].source, './');
+  });
+
+  it('doctor reports OK on the right harness and HARNESS_MISMATCH (exit 1) on the wrong one', () => {
+    const root = makeTempDest();
+    const claude = bundleInto(root, 'claude');
+    const agy = bundleInto(root, 'antigravity');
+
+    const ok = runDoctor(claude, ['--json'], { CLAUDECODE: '1' });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal(JSON.parse(ok.stdout).status, 'OK');
+    assert.equal(JSON.parse(ok.stdout).detectedFrom, 'env CLAUDECODE=1');
+
+    const mismatch = runDoctor(agy, [], { CLAUDECODE: '1' });
+    assert.equal(mismatch.status, 1);
+    assert.match(mismatch.stdout, /HARNESS_MISMATCH/);
+    assert.match(mismatch.stdout, /install the claude bundle/);
+
+    const undetected = runDoctor(agy, ['--json']);
+    assert.equal(undetected.status, 0);
+    assert.equal(JSON.parse(undetected.stdout).status, 'OK_HARNESS_NOT_DETECTED');
+
+    const flagged = runDoctor(claude, ['--harness', 'antigravity']);
+    assert.equal(flagged.status, 1);
+    assert.equal(runDoctor(claude, ['--harness', 'codex']).status, 2);
+  });
+
+  it('doctor flags a bundle whose agents carry another harness tool names', () => {
+    const claude = bundleInto(makeTempDest(), 'claude');
+    const agentPath = path.join(claude, 'agents', 'implementer.md');
+    fs.writeFileSync(agentPath, fs.readFileSync(agentPath, 'utf8').replace('  - Read\n', '  - read_file\n'));
+    const res = runDoctor(claude, ['--json'], { CLAUDECODE: '1' });
+    assert.equal(res.status, 1);
+    const out = JSON.parse(res.stdout);
+    assert.equal(out.status, 'INVALID_BUNDLE');
+    assert.ok(out.errors.some((e) => /implementer\.md: tool "read_file" belongs to another harness/.test(e)));
+  });
+
+  it('validateBundle catches foreign manifests and keys', async () => {
+    const { validateBundle } = await import('../src/doctor/doctor.mjs');
+    const root = makeTempDest();
+    const claude = bundleInto(root, 'claude');
+    fs.writeFileSync(path.join(claude, 'plugin.json'), '{}');
+    assert.ok(validateBundle(claude, 'claude').errors.some((e) => /Foreign manifest plugin\.json/.test(e)));
+
+    const agy = bundleInto(root, 'antigravity');
+    const scout = path.join(agy, 'agents', 'security-scout.md');
+    fs.writeFileSync(scout, fs.readFileSync(scout, 'utf8').replace('subagent: true', 'subagent: true\nmaxTurns: 12'));
+    assert.ok(validateBundle(agy, 'antigravity').errors.some((e) => /key "maxTurns"/.test(e)));
+    assert.deepEqual(validateBundle(bundleInto(root, 'agents'), 'agents').errors, []);
+    assert.ok(validateBundle(root, 'codex').errors.length > 0);
+  });
+
+  it('doctor rejects a folder that is not a generated bundle', () => {
+    const notBundle = makeTempDest();
+    fs.mkdirSync(path.join(notBundle, 'scripts'));
+    fs.copyFileSync(path.resolve(__dirname, '..', 'src', 'doctor', 'doctor.mjs'), path.join(notBundle, 'scripts', 'doctor.mjs'));
+    const res = runDoctor(notBundle, ['--json']);
+    assert.equal(res.status, 1);
+    assert.equal(JSON.parse(res.stdout).status, 'INVALID_BUNDLE');
+  });
+});

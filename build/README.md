@@ -28,7 +28,14 @@ node build/build.mjs bundle --target agents        # dist/agents: .agents/skills
 | `read-only-exec` | `Read, Grep, Glob, Bash` / `Write, Edit, NotebookEdit` | `read_file, run_command` |
 | `owned-write`, `law-write` | `Read, Write, Edit, Glob, Grep, Bash` | `read_file, write_file, edit_file, run_command` |
 
-Antigravity agents get `mainAgent: false` and `subagent: true`; `maxTurns` is not emitted there yet.
+Antigravity agents get `mainAgent: false` and `subagent: true`. `maxTurns` has no Antigravity equivalent, so it is not emitted; the bundle marker records that as a note, which the doctor prints.
+
+### Bundle Guards
+
+- **Harness marker:** every bundle carries `bibman-bundle.json` (`harness`, `name`, `version`, `notes`), in the bundle root or in `.agents/` for `agents`.
+- **Build-time validation:** after writing a bundle, the build checks that it holds only its own harness's manifest and tool names, and exits 2 otherwise (`validateBundle` in `src/doctor/doctor.mjs`).
+- **Doctor:** `scripts/doctor.mjs` ships in every bundle. It re-runs the validation and compares the bundle's harness with the running one (`--harness`, `CLAUDECODE=1`, or an install path under `.gemini/` or `.claude/`). Statuses: `OK`, `OK_HARNESS_NOT_DETECTED`, `HARNESS_MISMATCH`, `INVALID_BUNDLE`.
+- **Claude marketplace:** the Claude bundle includes `.claude-plugin/marketplace.json` (marketplace `bibman`, plugin source `./`, version pinned to the plugin manifest).
 
 ### List Built-In Presets
 
