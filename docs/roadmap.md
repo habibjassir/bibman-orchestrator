@@ -23,5 +23,12 @@ Planned capabilities and engine implementations for the skills pack.
 
 ## Planned
 
-1. **Homebrew Tap Publishing & Optional Windows Authenticode CA:**
+1. **Harness-specific bundles from a neutral source ([ADR 001](decisiones/001-harness-specific-bundles.md)):** four increments, in order:
+   - neutral `src/` plus a `build.mjs` with `claude`, `antigravity`, and `agents` targets;
+   - mix-up guards (harness marker, build-time tool-name validation, `doctor.mjs`, no installable manifest at the root);
+   - per-role models through `bibman.config.json`;
+   - three release zips named by harness.
+
+   Motivation: the only plugin zip in the release targets Antigravity, and uploading it to Claude Code left every custom agent without tools.
+2. **Homebrew Tap Publishing & Optional Windows Authenticode CA:**
    - Publish `packaging/homebrew/proofstack-gate.rb` with tagged tarball checksums and evaluate an Authenticode signing certificate (such as Certum Open Source or Foundation sponsorship) once project adoption grows.
