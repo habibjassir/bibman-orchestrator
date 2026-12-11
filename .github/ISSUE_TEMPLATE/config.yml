@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Installation guide
+    url: https://github.com/habibjassir/bibman-orchestrator/blob/main/docs/installation.md
+    about: Per-harness downloads, the doctor, and building from source.

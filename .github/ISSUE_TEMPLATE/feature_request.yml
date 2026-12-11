@@ -1,0 +1,44 @@
+name: Feature or requirement
+description: Propose a new capability, preset, harness target, or change to an existing workflow.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you are trying to do and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The behavior you would like. Include commands, config keys, or harness conventions if you know them.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - /orchestrator
+        - /proofstack
+        - /security-audit
+        - /telemetry
+        - Subagent roles or presets
+        - Bundles, build, or release
+        - New harness target
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: How we would know it works
+      description: Concrete examples, edge cases, or false positives/negatives that a test should cover.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
