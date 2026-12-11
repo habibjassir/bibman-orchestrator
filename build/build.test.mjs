@@ -935,6 +935,58 @@ describe('Bundle guards — harness marker, build validation, doctor (ADR 001, i
     assert.ok(validateBundle(root, 'codex').errors.length > 0);
   });
 
+  it('bundle --dry-run succeeds for every target and writes nothing', () => {
+    const root = makeTempDest();
+    for (const target of ['claude', 'antigravity', 'agents']) {
+      const out = path.join(root, target);
+      const res = runInstaller(['bundle', '--target', target, '--out', out, '--dry-run', '--json']);
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(JSON.parse(res.stdout).status, 'DRY_RUN');
+      assert.ok(!fs.existsSync(out) || fs.readdirSync(out).length === 0, target);
+    }
+  });
+
+  it('planned-bundle validation reports the same errors as validateBundle on disk', async () => {
+    const { validateBundle } = await import('../src/doctor/doctor.mjs');
+    const root = makeTempDest();
+    const claude = bundleInto(root, 'claude');
+    fs.writeFileSync(path.join(claude, 'plugin.json'), '{}');
+    const impl = path.join(claude, 'agents', 'implementer.md');
+    fs.writeFileSync(impl, fs.readFileSync(impl, 'utf8').replace(/^(\s*-\s*)Read\b/m, '$1read_file'));
+    const planned = [];
+    const contents = new Map();
+    const walk = (dir) => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, e.name);
+        if (e.isDirectory()) walk(p);
+        else {
+          planned.push(p);
+          if (path.dirname(p) === path.join(claude, 'agents')) contents.set(p, fs.readFileSync(p, 'utf8'));
+        }
+      }
+    };
+    walk(claude);
+    const disk = validateBundle(claude, 'claude');
+    const plan = installer.validatePlannedBundle(claude, 'claude', planned, contents);
+    assert.ok(disk.errors.length >= 2, disk.errors.join(' | '));
+    assert.deepEqual(plan, disk);
+    assert.ok(plan.errors.some((e) => /Foreign manifest plugin\.json/.test(e)));
+
+    const only = installer.validatePlannedBundle(claude, 'claude', [path.join(claude, 'plugin.json')], new Map());
+    assert.ok(only.errors.some((e) => /Missing \.claude-plugin\/plugin\.json/.test(e)));
+    assert.ok(only.errors.some((e) => /Foreign manifest plugin\.json/.test(e)));
+  });
+
+  it('build logs use the [bibman-build] prefix', () => {
+    const root = makeTempDest();
+    const res = runInstaller(['bundle', '--target', 'claude', '--out', path.join(root, 'o'), '--dry-run']);
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(res.stdout.startsWith('[bibman-build] '), res.stdout);
+    const bad = runInstaller(['bundle', '--target', 'nope', '--out', path.join(root, 'o')]);
+    assert.ok(bad.stderr.includes('[bibman-build]'));
+    assert.ok(!fs.readFileSync(INSTALL_CLI, 'utf8').includes('[proofstack-installer]'));
+  });
+
   it('doctor accepts block lists without indentation, as the Claude desktop app writes them', async () => {
     const { parseAgentFrontmatter } = await import('../src/doctor/doctor.mjs');
     const indented = parseAgentFrontmatter('---\nname: x\ntools:\n  - Read\n  - Grep\nmaxTurns: 5\n---\nbody');

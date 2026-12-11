@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- **`bundle --dry-run` validation:** a dry run now reports the same validation errors as a real build, still without writing anything. Build logs use the `[bibman-build]` prefix.
+
 ### Fixed
 - **Doctor on a bundle installed from the Claude desktop app:** the app rewrites agent frontmatter lists without indentation (`- Read` instead of `  - Read`). `scripts/doctor.mjs` read those lists as empty and reported `INVALID_BUNDLE` ("declares no tools") for every agent. It now accepts both forms.
 
