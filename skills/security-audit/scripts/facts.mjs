@@ -629,6 +629,180 @@ export function extractDictLookups(relPath, content) {
   };
 }
 
+const JS_EXEC_RE = /\b(spawnSync|spawn|execSync|exec|execFileSync|execFile)\s*\(/g;
+const RUST_EXEC_RE = /\bCommand::new\s*\(/g;
+
+/**
+ * Slice a call expression from its opening `(` up to matching `)` (bounded to `maxLines`) so adjacent calls do not bleed options.
+ * @param {string[]} lines
+ * @param {number} startIdx
+ * @param {number} openParenCol
+ * @param {number} [maxLines]
+ * @returns {string}
+ */
+function extractCallWindow(lines, startIdx, openParenCol, maxLines = 8) {
+  let depth = 0;
+  let started = false;
+  let out = '';
+  const endIdx = Math.min(lines.length, startIdx + maxLines);
+  for (let r = startIdx; r < endIdx; r++) {
+    const line = lines[r];
+    const startCol = r === startIdx ? Math.max(0, openParenCol) : 0;
+    for (let c = startCol; c < line.length; c++) {
+      const ch = line[c];
+      out += ch;
+      if (ch === '(') {
+        depth += 1;
+        started = true;
+      } else if (ch === ')') {
+        depth -= 1;
+        if (started && depth <= 0) {
+          return out;
+        }
+      }
+    }
+    out += '\n';
+  }
+  return out;
+}
+
+/**
+ * Extract external command/process execution calls and shell mode signals (`0` LLM tokens).
+ * @param {string} relPath
+ * @param {string} content
+ */
+export function extractCommandExecs(relPath, content) {
+  const norm = relPath.replace(/\\/g, '/');
+  const ext = path.posix.extname(norm).toLowerCase();
+  const isJsTs = JS_TS_EXTS.has(ext);
+  const isRust = ext === '.rs';
+  if (!isJsTs && !isRust) return null;
+
+  /** @type {Array<{ kind: string, line: number, shellMode: string, snippet: string }>} */
+  const execs = [];
+  const lines = content.split(/\r?\n/);
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (isCommentLine(line)) continue;
+    const lineNo = i + 1;
+
+    if (isJsTs) {
+      JS_EXEC_RE.lastIndex = 0;
+      let m;
+      while ((m = JS_EXEC_RE.exec(line)) !== null) {
+        const kind = m[1];
+        const callText = extractCallWindow(lines, i, m.index + m[0].length - 1, 8);
+        let shellMode = 'argv-array';
+        if (/\bshell\s*:\s*true\b/.test(callText)) {
+          shellMode = 'shell:true';
+        } else if ((kind === 'exec' || kind === 'execSync') || /`[^`]*\$\{/.test(callText)) {
+          shellMode = 'shell-string';
+        }
+        execs.push({
+          kind,
+          line: lineNo,
+          shellMode,
+          snippet: maskSensitiveExcerpt(line, { maxLength: 120 })
+        });
+      }
+    } else if (isRust) {
+      RUST_EXEC_RE.lastIndex = 0;
+      let m;
+      while ((m = RUST_EXEC_RE.exec(line)) !== null) {
+        const stmtSlice = lines
+          .slice(i, Math.min(lines.length, i + 6))
+          .join('\n')
+          .split(';')[0];
+        const isShell =
+          /\braw_arg\s*\(|\bCommand::new\s*\(\s*["'](?:cmd|sh|bash)["']/.test(stmtSlice) ||
+          /["'](?:-c|\/C)["']/.test(stmtSlice);
+        execs.push({
+          kind: 'Command::new',
+          line: lineNo,
+          shellMode: isShell ? 'shell-subcommand' : 'argv',
+          snippet: maskSensitiveExcerpt(line, { maxLength: 120 })
+        });
+      }
+    }
+  }
+
+  if (execs.length === 0) return null;
+  const capped = execs.slice(0, 12);
+  return {
+    file: norm,
+    execs: capped,
+    hasShellExec: execs.some(
+      (e) => e.shellMode === 'shell:true' || e.shellMode === 'shell-string' || e.shellMode === 'shell-subcommand'
+    ),
+    ...(execs.length > 12 ? { omittedCount: execs.length - 12 } : {})
+  };
+}
+
+/**
+ * Extract compact untrusted/external input entry points per file (`0` LLM tokens).
+ * @param {string} relPath
+ * @param {string} content
+ */
+export function extractInputEntries(relPath, content) {
+  const norm = relPath.replace(/\\/g, '/');
+  const ext = path.posix.extname(norm).toLowerCase();
+  const isJsTs = JS_TS_EXTS.has(ext);
+  const isRust = ext === '.rs';
+  const isWorkflowYaml = /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/i.test(norm);
+  if (!isJsTs && !isRust && !isWorkflowYaml) return null;
+
+  /** @type {Array<[string, RegExp]>} */
+  const detectors = isWorkflowYaml
+    ? [
+        ['workflow-event-expr', /\$\{\{\s*github\.event\b/],
+        ['workflow-inputs', /\$\{\{\s*inputs\./],
+        ['pull-request-target', /\bpull_request_target\b/]
+      ]
+    : isRust
+      ? [
+          ['cli-args', /\bparse_args\s*\(|\benv::args\b/],
+          ['env-vars', /\benv::var(?:_os)?\s*\(/],
+          ['json-parse', /\b(?:read_json_file|parse_json)\s*\(/],
+          ['file-read', /\bfs::read_to_string\s*\(/]
+        ]
+      : [
+          ['cli-args', /\bparseArgs\s*\(|\bprocess\.argv\b/],
+          ['env-vars', /\bprocess\.env\b/],
+          ['json-parse', /\b(?:readJsonFile|readJsonArgFile|JSON\.parse)\s*\(/],
+          ['file-read', /\bfs\.readFileSync\s*\(/]
+        ];
+
+  /** @type {Map<string, { kind: string, firstLine: number, count: number }>} */
+  const counts = new Map();
+  const lines = content.split(/\r?\n/);
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (isWorkflowYaml ? trimmed.startsWith('#') : isCommentLine(line)) continue;
+    const lineNo = i + 1;
+
+    for (const [kind, re] of detectors) {
+      if (re.test(line)) {
+        const cur = counts.get(kind);
+        if (cur) {
+          cur.count += 1;
+        } else {
+          counts.set(kind, { kind, firstLine: lineNo, count: 1 });
+        }
+      }
+    }
+  }
+
+  if (counts.size === 0) return null;
+  const sources = Array.from(counts.values())
+    .sort((a, b) => a.firstLine - b.firstLine || a.kind.localeCompare(b.kind))
+    .slice(0, 10);
+  return { file: norm, sources };
+}
+
 /**
  * @param {string} rootDir
  * @param {string} currentDir
@@ -714,18 +888,18 @@ export function extractWorkspaceFacts(workspaceDir, opts = {}) {
     }
   }
 
-  /** @type {Record<string, { sha256: string, fsOps: any, fields: any, dictLookups: any }>} */
-  let cacheEntries = {};
+  /** @type {Record<string, { sha256: string, fsOps: any, fields: any, dictLookups: any, commandExecs?: any, inputEntries?: any }>} */
+  let cacheEntries = Object.create(null);
   const cacheEnabled = Boolean(opts.cacheDir);
   const cacheFile = opts.cacheDir ? path.join(path.resolve(opts.cacheDir), 'facts-v1.json') : null;
   if (cacheFile && fs.existsSync(cacheFile)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
       if (parsed && parsed.version === '1.0' && parsed.entries && typeof parsed.entries === 'object') {
-        cacheEntries = parsed.entries;
+        cacheEntries = Object.assign(Object.create(null), parsed.entries);
       }
     } catch {
-      cacheEntries = {};
+      cacheEntries = Object.create(null);
     }
   }
 
@@ -740,7 +914,11 @@ export function extractWorkspaceFacts(workspaceDir, opts = {}) {
   const fieldEntries = [];
   /** @type {any[]} */
   const dictLookups = [];
-  /** @type {Record<string, { sha256: string, fsOps: any, fields: any, dictLookups: any }>} */
+  /** @type {any[]} */
+  const commandExecs = [];
+  /** @type {any[]} */
+  const inputEntries = [];
+  /** @type {Record<string, { sha256: string, fsOps: any, fields: any, dictLookups: any, commandExecs: any, inputEntries: any }>} */
   const nextCacheEntries = Object.assign(Object.create(null), cacheEntries);
 
   for (const relFile of candidateFiles) {
@@ -751,7 +929,8 @@ export function extractWorkspaceFacts(workspaceDir, opts = {}) {
     }
 
     const ext = path.posix.extname(relFile).toLowerCase();
-    if (!JS_TS_EXTS.has(ext) && ext !== '.rs') continue;
+    const isWorkflowYaml = /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/i.test(relFile);
+    if (!JS_TS_EXTS.has(ext) && ext !== '.rs' && !isWorkflowYaml) continue;
 
     const absFile = path.join(absWs, relFile);
     if (!fs.existsSync(absFile)) continue;
@@ -766,7 +945,12 @@ export function extractWorkspaceFacts(workspaceDir, opts = {}) {
     filesAnalyzed += 1;
     let fileFacts;
     const cachedEntry = cacheEnabled && Object.hasOwn(cacheEntries, relFile) ? cacheEntries[relFile] : null;
-    if (cachedEntry && cachedEntry.sha256 === fileSha) {
+    if (
+      cachedEntry &&
+      cachedEntry.sha256 === fileSha &&
+      Object.hasOwn(cachedEntry, 'commandExecs') &&
+      Object.hasOwn(cachedEntry, 'inputEntries')
+    ) {
       cacheHits += 1;
       fileFacts = cachedEntry;
     } else {
@@ -775,7 +959,9 @@ export function extractWorkspaceFacts(workspaceDir, opts = {}) {
         sha256: fileSha,
         fsOps: extractFsOps(relFile, text),
         fields: extractValidatedFields(relFile, text),
-        dictLookups: extractDictLookups(relFile, text)
+        dictLookups: extractDictLookups(relFile, text),
+        commandExecs: extractCommandExecs(relFile, text),
+        inputEntries: extractInputEntries(relFile, text)
       };
       nextCacheEntries[relFile] = fileFacts;
     }
@@ -783,6 +969,8 @@ export function extractWorkspaceFacts(workspaceDir, opts = {}) {
     if (fileFacts.fsOps) fsOps.push(fileFacts.fsOps);
     if (fileFacts.fields) fieldEntries.push(fileFacts.fields);
     if (fileFacts.dictLookups) dictLookups.push(fileFacts.dictLookups);
+    if (fileFacts.commandExecs) commandExecs.push(fileFacts.commandExecs);
+    if (fileFacts.inputEntries) inputEntries.push(fileFacts.inputEntries);
   }
 
   if (cacheFile) {
@@ -810,7 +998,9 @@ export function extractWorkspaceFacts(workspaceDir, opts = {}) {
     estimatedTokens: 0,
     fsOps,
     parityMatrix,
-    dictLookups
+    dictLookups,
+    commandExecs,
+    inputEntries
   };
 
   const jsonLen = JSON.stringify(payload).length;
@@ -819,10 +1009,48 @@ export function extractWorkspaceFacts(workspaceDir, opts = {}) {
 }
 
 /**
+ * Load cached verdicts keyed by `bundleSha256` from `<cacheDir>/verdicts-v1.json`.
+ * @param {string | undefined} cacheDir
+ * @returns {Record<string, any>}
+ */
+function loadVerdictCache(cacheDir) {
+  /** @type {Record<string, any>} */
+  const out = Object.create(null);
+  if (!cacheDir) return out;
+  const cacheFile = path.join(path.resolve(cacheDir), 'verdicts-v1.json');
+  if (!fs.existsSync(cacheFile)) return out;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+    if (parsed && parsed.version === '1.0' && parsed.entries && typeof parsed.entries === 'object') {
+      return Object.assign(out, parsed.entries);
+    }
+  } catch {
+    return Object.create(null);
+  }
+  return out;
+}
+
+/**
+ * Persist cached verdicts keyed by `bundleSha256` into `<cacheDir>/verdicts-v1.json`.
+ * @param {string} cacheDir
+ * @param {Record<string, any>} entries
+ */
+function saveVerdictCache(cacheDir, entries) {
+  const cacheFile = path.join(path.resolve(cacheDir), 'verdicts-v1.json');
+  fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+  fs.writeFileSync(
+    cacheFile,
+    JSON.stringify({ version: '1.0', entries }, null, 2) + '\n',
+    'utf8'
+  );
+}
+
+/**
  * Package exact cited code ranges per hypothesis into sealed evidence bundles (`0` LLM tokens).
+ * When `opts.cacheDir` is set, attaches previously verified verdicts matching `bundleSha256`.
  * @param {string} workspaceDir
  * @param {{ hypotheses: Array<{ id: string, claim?: string, ranges: Array<{ file: string, startLine: number, endLine: number }> }> }} request
- * @param {{ contextLines?: number }} [opts]
+ * @param {{ contextLines?: number, cacheDir?: string }} [opts]
  */
 export function buildEvidenceBundle(workspaceDir, request, opts = {}) {
   const absWs = path.resolve(workspaceDir);
@@ -836,6 +1064,11 @@ export function buildEvidenceBundle(workspaceDir, request, opts = {}) {
   if (!request || typeof request !== 'object' || !Array.isArray(request.hypotheses) || request.hypotheses.length === 0) {
     throw new ConfigError('Bundle request requires a non-empty "hypotheses" array.');
   }
+
+  const verdictCacheEnabled = Boolean(opts.cacheDir);
+  const verdictCache = loadVerdictCache(opts.cacheDir);
+  let cacheHits = 0;
+  let cacheMisses = 0;
 
   const hypotheses = request.hypotheses.map((hyp) => {
     if (!hyp || typeof hyp !== 'object' || typeof hyp.id !== 'string' || !hyp.id.trim()) {
@@ -893,10 +1126,21 @@ export function buildEvidenceBundle(workspaceDir, request, opts = {}) {
     });
 
     const bundleSha256 = sha256Text(JSON.stringify({ id: hyp.id, snippets }));
+    const cachedVerdict =
+      verdictCacheEnabled && Object.hasOwn(verdictCache, bundleSha256)
+        ? verdictCache[bundleSha256]
+        : null;
+    if (verdictCacheEnabled) {
+      if (cachedVerdict) cacheHits += 1;
+      else cacheMisses += 1;
+    }
+
     return {
       id: hyp.id.trim(),
       claim: typeof hyp.claim === 'string' ? hyp.claim.trim() : '',
       bundleSha256,
+      cached: Boolean(cachedVerdict),
+      ...(cachedVerdict ? { cachedVerdict } : {}),
       snippets
     };
   });
@@ -904,6 +1148,11 @@ export function buildEvidenceBundle(workspaceDir, request, opts = {}) {
   return {
     schemaVersion: '1.0',
     workspace: redactHomePath(absWs),
+    cache: {
+      enabled: verdictCacheEnabled,
+      hits: cacheHits,
+      misses: cacheMisses
+    },
     hypotheses
   };
 }
@@ -912,10 +1161,12 @@ const VALID_VERDICT_STATUSES = new Set(['CONFIRMED', 'REFUTED', 'EXTERNAL_ASSUMP
 
 /**
  * Verify mechanically that every judge verdict cites real existing `file:line` coordinates.
+ * When `opts.cacheDir` is set and all verdicts pass validation, caches entries by `bundleSha256`.
  * @param {string} workspaceDir
- * @param {{ verdicts: Array<{ id: string, status: string, severity?: string, citations?: Array<{ file: string, line: number }>, summary?: string }> }} payload
+ * @param {{ verdicts: Array<{ id: string, status: string, severity?: string, bundleSha256?: string, citations?: Array<{ file: string, line: number }>, summary?: string }> }} payload
+ * @param {{ cacheDir?: string, bundle?: { hypotheses?: Array<{ id?: string, bundleSha256?: string }> } }} [opts]
  */
-export function validateVerdicts(workspaceDir, payload) {
+export function validateVerdicts(workspaceDir, payload, opts = {}) {
   const absWs = path.resolve(workspaceDir);
   if (!fs.existsSync(absWs)) {
     throw new ConfigError(`Workspace directory does not exist: ${redactHomePath(absWs)}`);
@@ -990,10 +1241,51 @@ export function validateVerdicts(workspaceDir, payload) {
     }
   }
 
+  let stored = 0;
+  if (opts.cacheDir && errors.length === 0) {
+    /** @type {Map<string, string>} */
+    const shaByHypId = new Map();
+    if (opts.bundle && Array.isArray(opts.bundle.hypotheses)) {
+      for (const h of opts.bundle.hypotheses) {
+        if (h && typeof h.id === 'string' && typeof h.bundleSha256 === 'string' && /^[a-f0-9]{64}$/.test(h.bundleSha256)) {
+          shaByHypId.set(h.id.trim(), h.bundleSha256);
+        }
+      }
+    }
+    const cacheEntries = loadVerdictCache(opts.cacheDir);
+    const nowIso = new Date().toISOString();
+    for (const item of payload.verdicts) {
+      if (!item || typeof item !== 'object' || typeof item.id !== 'string') continue;
+      const explicitSha =
+        typeof item.bundleSha256 === 'string' && /^[a-f0-9]{64}$/.test(item.bundleSha256)
+          ? item.bundleSha256
+          : null;
+      const resolvedSha = explicitSha || shaByHypId.get(item.id.trim()) || null;
+      if (!resolvedSha) continue;
+      cacheEntries[resolvedSha] = {
+        id: item.id.trim(),
+        status: item.status,
+        ...(item.severity ? { severity: item.severity } : {}),
+        ...(item.summary ? { summary: maskSensitiveExcerpt(String(item.summary), { maxLength: 240 }) } : {}),
+        citations: Array.isArray(item.citations) ? item.citations : [],
+        bundleSha256: resolvedSha,
+        cachedAt: nowIso
+      };
+      stored += 1;
+    }
+    if (stored > 0) {
+      saveVerdictCache(opts.cacheDir, cacheEntries);
+    }
+  }
+
   return {
     schemaVersion: '1.0',
     valid: errors.length === 0,
     errors,
+    cache: {
+      enabled: Boolean(opts.cacheDir),
+      stored
+    },
     summary: {
       total: payload.verdicts.length,
       confirmed,

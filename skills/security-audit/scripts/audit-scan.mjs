@@ -10,8 +10,10 @@ import {
   ConfigError,
   buildEvidenceBundle,
   buildParityMatrix,
+  extractCommandExecs,
   extractDictLookups,
   extractFsOps,
+  extractInputEntries,
   extractValidatedFields,
   extractWorkspaceFacts,
   isLikelyFixturePath,
@@ -25,8 +27,10 @@ export {
   ConfigError,
   buildEvidenceBundle,
   buildParityMatrix,
+  extractCommandExecs,
   extractDictLookups,
   extractFsOps,
+  extractInputEntries,
   extractValidatedFields,
   extractWorkspaceFacts,
   isLikelyFixturePath,
@@ -912,6 +916,71 @@ function renderHumanFacts(facts) {
   for (const d of facts.dictLookups.slice(0, 10)) {
     lines.push(`    * ${d.file}: ${d.unguarded.map((u) => `${u.expr}@L${u.line}`).join(', ')}`);
   }
+  lines.push(`- External commands: ${facts.commandExecs.length} file(s) (${facts.commandExecs.filter((c) => c.hasShellExec).length} with shell execution)`);
+  lines.push(`- Input entry sources: ${facts.inputEntries.length} file(s)`);
+  return lines.join('\n') + '\n';
+}
+
+/**
+ * Combined 1-step preflight combining facts extraction, scan summary, and capped compact non-fixture pointers (`0` LLM tokens).
+ * @param {string} workspaceDir
+ * @param {{
+ *   diffRef?: string,
+ *   pathPrefixes?: string[],
+ *   includeFixtures?: boolean,
+ *   parityGroups?: string[][],
+ *   summaryDepth?: number,
+ *   maxPointers?: number,
+ *   cacheDir?: string
+ * }} [opts]
+ */
+export function runPreflight(workspaceDir, opts = {}) {
+  const facts = extractWorkspaceFacts(workspaceDir, {
+    diffRef: opts.diffRef,
+    pathPrefixes: opts.pathPrefixes,
+    includeFixtures: opts.includeFixtures,
+    parityGroups: opts.parityGroups,
+    cacheDir: opts.cacheDir
+  });
+  const fullScan = scanWorkspace(workspaceDir, {
+    diffRef: opts.diffRef,
+    pathPrefixes: opts.pathPrefixes,
+    excludeFixtures: false
+  });
+  const scanSummary = summarizeScan(fullScan, { depth: opts.summaryDepth });
+  const nonFixtureScan = {
+    ...fullScan,
+    pointers: fullScan.pointers.filter((p) => !p.likelyFixture)
+  };
+  const maxPointers = opts.maxPointers ?? 25;
+  const capped = capPointers(nonFixtureScan, maxPointers);
+  const compact = compactPointers(capped);
+
+  const payload = {
+    schemaVersion: '1.0',
+    mode: facts.mode,
+    workspace: facts.workspace,
+    estimatedTokens: 0,
+    facts,
+    scanSummary,
+    nonFixturePointers: compact.pointers,
+    truncatedPointers: Boolean('truncated' in capped && capped.truncated),
+    omittedNonFixturePointers: 'omittedPointers' in capped ? capped.omittedPointers : 0
+  };
+  payload.estimatedTokens = Math.ceil(JSON.stringify(payload).length / 3.5);
+  return payload;
+}
+
+/**
+ * @param {ReturnType<typeof runPreflight>} preflight
+ * @returns {string}
+ */
+function renderHumanPreflight(preflight) {
+  const lines = [
+    `[security-audit-preflight] mode=${preflight.mode} estimatedTokens~=${preflight.estimatedTokens} nonFixturePointers=${preflight.nonFixturePointers.length}`,
+    renderHumanFacts(preflight.facts).trimEnd(),
+    renderHumanSummary(preflight.scanSummary).trimEnd()
+  ];
   return lines.join('\n') + '\n';
 }
 
@@ -986,12 +1055,14 @@ function printUsage() {
       'Bibman Orchestrator — Zero-Dependency Security Audit Pre-Scanner, Facts Pipeline & Proofstack Bridge',
       '',
       'Usage:',
+      '  audit-scan.mjs preflight [--workspace <dir>] [--diff <git-ref>] [--path <dir-or-file>...] [--parity-group <a,b,c>...]',
+      '                           [--include-fixtures] [--summary-depth <N>] [--max-pointers <N>] [--cache-dir <dir>] [--json]',
       '  audit-scan.mjs scan [--workspace <dir>] [--diff <git-ref>] [--categories secrets-privacy,ci-workflows,code-sinks] [--json]',
       '                      [--path <dir-or-file>...] [--summary [--summary-depth <N>]] [--exclude-fixtures] [--compact] [--max-pointers <N>]',
       '  audit-scan.mjs facts [--workspace <dir>] [--diff <git-ref>] [--path <dir-or-file>...] [--parity-group <a,b,c>...]',
       '                       [--include-fixtures] [--cache-dir <dir>] [--json]',
-      '  audit-scan.mjs bundle (--request <file.json> | --range <file:start[-end]>...) [--id <HYP-ID>] [--claim <text>] [--workspace <dir>] [--context <N>] [--json]',
-      '  audit-scan.mjs validate-verdicts --verdicts <file.json> [--workspace <dir>] [--json]',
+      '  audit-scan.mjs bundle (--request <file.json> | --range <file:start[-end]>...) [--id <HYP-ID>] [--claim <text>] [--workspace <dir>] [--context <N>] [--cache-dir <dir>] [--json]',
+      '  audit-scan.mjs validate-verdicts --verdicts <file.json> [--bundle <bundle.json>] [--cache-dir <dir>] [--workspace <dir>] [--json]',
       '  audit-scan.mjs blueprint --id <SEC-ID> --title <text> --law-file <path>... --owned-file <path>... --invariant <text>',
       '                           [--profile <name>...] [--verify-cmd <name=cmd>...] [--max-diff-lines <N>] [--json]',
       ''
@@ -1164,14 +1235,66 @@ export function main(argv) {
       return 0;
     }
 
+    if (subcommand === 'preflight') {
+      const { flags, lists } = parseArgs(
+        rest,
+        new Set(['json', 'include-fixtures']),
+        new Set(['path', 'parity-group'])
+      );
+      for (const k of Object.keys(flags)) {
+        if (!['workspace', 'diff', 'json', 'include-fixtures', 'summary-depth', 'max-pointers', 'cache-dir'].includes(k)) {
+          throw new ConfigError(`Unknown flag --${k} for preflight.`);
+        }
+      }
+      /** @param {string} name */
+      const positiveInt = (name) => {
+        if (!Object.hasOwn(flags, name) || flags[name] === undefined) return undefined;
+        const n = Number(flags[name]);
+        if (!Number.isInteger(n) || n < 1) {
+          throw new ConfigError(`--${name} must be a positive integer.`);
+        }
+        return n;
+      };
+      const summaryDepth = positiveInt('summary-depth');
+      const maxPointers = positiveInt('max-pointers');
+      const pathPrefixes = normalizePathPrefixes(lists.path);
+      const parityGroups = (lists['parity-group'] || []).map((rawGrp) => {
+        const files = rawGrp
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map((s) => normalizeSafeRelPath(s, '--parity-group'));
+        if (files.length < 2) {
+          throw new ConfigError('--parity-group requires at least two comma-separated workspace file paths.');
+        }
+        return files;
+      });
+      const workspaceDir = flags.workspace ? path.resolve(flags.workspace) : process.cwd();
+      const cacheDir = flags['cache-dir'] ? path.resolve(flags['cache-dir']) : undefined;
+      const preflight = runPreflight(workspaceDir, {
+        diffRef: flags.diff,
+        pathPrefixes,
+        includeFixtures: flags['include-fixtures'] === 'true',
+        parityGroups,
+        summaryDepth,
+        maxPointers,
+        cacheDir
+      });
+      process.stdout.write(
+        flags.json === 'true' ? JSON.stringify(preflight, null, 2) + '\n' : renderHumanPreflight(preflight)
+      );
+      return 0;
+    }
+
     if (subcommand === 'bundle') {
       const { flags, lists } = parseArgs(rest, new Set(['json']), new Set(['range']));
       for (const k of Object.keys(flags)) {
-        if (!['workspace', 'request', 'id', 'claim', 'context', 'json'].includes(k)) {
+        if (!['workspace', 'request', 'id', 'claim', 'context', 'cache-dir', 'json'].includes(k)) {
           throw new ConfigError(`Unknown flag --${k} for bundle.`);
         }
       }
       const workspaceDir = flags.workspace ? path.resolve(flags.workspace) : process.cwd();
+      const cacheDir = flags['cache-dir'] ? path.resolve(flags['cache-dir']) : undefined;
       let contextLines = 0;
       if (flags.context !== undefined) {
         contextLines = Number(flags.context);
@@ -1212,7 +1335,7 @@ export function main(argv) {
         };
       }
 
-      const bundle = buildEvidenceBundle(workspaceDir, request, { contextLines });
+      const bundle = buildEvidenceBundle(workspaceDir, request, { contextLines, cacheDir });
       process.stdout.write(
         flags.json === 'true' ? JSON.stringify(bundle, null, 2) + '\n' : renderHumanBundle(bundle)
       );
@@ -1222,7 +1345,7 @@ export function main(argv) {
     if (subcommand === 'validate-verdicts') {
       const { flags } = parseArgs(rest, new Set(['json']));
       for (const k of Object.keys(flags)) {
-        if (!['workspace', 'verdicts', 'json'].includes(k)) {
+        if (!['workspace', 'verdicts', 'bundle', 'cache-dir', 'json'].includes(k)) {
           throw new ConfigError(`Unknown flag --${k} for validate-verdicts.`);
         }
       }
@@ -1230,8 +1353,10 @@ export function main(argv) {
         throw new ConfigError('validate-verdicts requires --verdicts <file.json>.');
       }
       const workspaceDir = flags.workspace ? path.resolve(flags.workspace) : process.cwd();
+      const cacheDir = flags['cache-dir'] ? path.resolve(flags['cache-dir']) : undefined;
       const verdictsData = readJsonArgFile(path.resolve(flags.verdicts));
-      const report = validateVerdicts(workspaceDir, verdictsData);
+      const bundleData = flags.bundle ? readJsonArgFile(path.resolve(flags.bundle)) : undefined;
+      const report = validateVerdicts(workspaceDir, verdictsData, { cacheDir, bundle: bundleData });
       process.stdout.write(
         flags.json === 'true' ? JSON.stringify(report, null, 2) + '\n' : renderHumanVerdicts(report)
       );
@@ -1239,7 +1364,7 @@ export function main(argv) {
     }
 
     throw new ConfigError(
-      `Unknown subcommand "${subcommand}". Expected: scan, facts, bundle, validate-verdicts, blueprint.`
+      `Unknown subcommand "${subcommand}". Expected: preflight, scan, facts, bundle, validate-verdicts, blueprint.`
     );
   } catch (err) {
     if (err instanceof ConfigError) {

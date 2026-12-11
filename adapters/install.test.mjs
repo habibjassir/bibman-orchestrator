@@ -669,7 +669,8 @@ describe('Telemetry Skill Packaging & Script Path Rewriting', () => {
     assert.match(auditorMd, /^disallowedTools:/m);
 
     const skillMd = fs.readFileSync(path.join(destClaude, '.claude/skills/security-audit/SKILL.md'), 'utf8');
-    assert.match(skillMd, /node \.claude\/skills\/security-audit\/scripts\/audit-scan\.mjs scan/);
+    assert.match(skillMd, /node \.claude\/skills\/security-audit\/scripts\/audit-scan\.mjs preflight/);
+    assert.match(skillMd, /node \.claude\/skills\/security-audit\/scripts\/audit-scan\.mjs bundle/);
     assert.ok(fs.existsSync(path.join(destClaude, '.claude/skills/security-audit/scripts/audit-scan.mjs')));
     assert.equal(fs.existsSync(path.join(destClaude, '.claude/agents/worker-lite.md')), false);
   });
