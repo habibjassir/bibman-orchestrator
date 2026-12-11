@@ -944,3 +944,97 @@ describe('Bundle guards — harness marker, build validation, doctor (ADR 001, i
     assert.equal(JSON.parse(res.stdout).status, 'INVALID_BUNDLE');
   });
 });
+
+describe('Per-role models — bibman.config.json (ADR 001, increment 3)', () => {
+  /** @param {object} config */
+  function writeConfig(config) {
+    const file = path.join(makeTempDest(), 'bibman.config.json');
+    fs.writeFileSync(file, JSON.stringify(config));
+    return file;
+  }
+  /** @param {string} md @returns {string | undefined} */
+  const modelOf = (md) => (/^model: (.+)$/m.exec(md) || [])[1];
+
+  it('resolves role > CLI tier flag > config tier > preset, with midTier falling back to highTier', () => {
+    const catalog = installer.loadPresets();
+    const config = {
+      preset: null,
+      tiers: { highTier: 'opus', lowTier: 'cfg-low' },
+      roles: { explorer: { model: 'qwen2.5-coder:14b' } }
+    };
+    const r = installer.resolveRoleModels(catalog, 'default', { config, cliTiers: { lowTier: 'flag-low' } });
+    assert.deepEqual(r.roleModels.explorer, { model: 'qwen2.5-coder:14b', modelSource: 'role' });
+    assert.deepEqual(r.roleModels['worker-lite'], { model: 'flag-low', modelSource: 'tier' });
+    assert.deepEqual(r.roleModels.lawgiver, { model: 'opus', modelSource: 'tier' });
+    assert.deepEqual(r.roleModels.implementer, { model: 'sonnet', modelSource: 'preset' });
+    assert.deepEqual(r.roleModels.verifier, { model: 'sonnet', modelSource: 'preset' });
+
+    // antigravity has no midTier: implementer follows highTier and its source.
+    const agy = installer.resolveRoleModels(catalog, 'antigravity', { config: { preset: null, tiers: { highTier: 'pro' }, roles: {} } });
+    assert.deepEqual(agy.roleModels.implementer, { model: 'pro', modelSource: 'tier' });
+    const agyPlain = installer.resolveRoleModels(catalog, 'antigravity');
+    assert.deepEqual(agyPlain.roleModels.reviewer, { model: 'inherit', modelSource: 'preset' });
+  });
+
+  it('applies --config to every bundle target and records modelSource in .agents/roles.json', () => {
+    const configPath = writeConfig({
+      schemaVersion: '1.0',
+      preset: 'tiered-strict',
+      roles: { reviewer: { model: 'opus' }, explorer: { model: 'qwen2.5-coder:14b' } }
+    });
+    const root = makeTempDest();
+    for (const target of ['claude', 'antigravity']) {
+      const out = path.join(root, target);
+      const res = runInstaller(['bundle', '--target', target, '--out', out, '--config', configPath, '--json']);
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(JSON.parse(res.stdout).preset, 'tiered-strict');
+      assert.equal(modelOf(fs.readFileSync(path.join(out, 'agents', 'reviewer.md'), 'utf8')), 'opus');
+      assert.equal(modelOf(fs.readFileSync(path.join(out, 'agents', 'explorer.md'), 'utf8')), 'qwen2.5-coder:14b');
+      assert.equal(modelOf(fs.readFileSync(path.join(out, 'agents', 'lawgiver.md'), 'utf8')), 'opus');
+    }
+    const agentsOut = path.join(root, 'agents');
+    assert.equal(runInstaller(['bundle', '--target', 'agents', '--out', agentsOut, '--config', configPath]).status, 0);
+    const roles = JSON.parse(fs.readFileSync(path.join(agentsOut, '.agents', 'roles.json'), 'utf8')).roles;
+    assert.deepEqual([roles.reviewer.model, roles.reviewer.modelSource], ['opus', 'role']);
+    assert.deepEqual([roles.implementer.model, roles.implementer.modelSource], ['sonnet', 'preset']);
+
+    // --preset on the command line wins over the config preset.
+    const res = runInstaller(['bundle', '--target', 'claude', '--out', path.join(root, 'c2'), '--config', configPath, '--preset', 'default', '--json']);
+    assert.equal(JSON.parse(res.stdout).preset, 'default');
+    assert.equal(JSON.parse(res.stdout).roleModels.reviewer.model, 'opus');
+  });
+
+  it('without a config, generated models match the presets exactly', () => {
+    const root = makeTempDest();
+    const res = runInstaller(['bundle', '--target', 'claude', '--out', path.join(root, 'c'), '--json']);
+    const data = JSON.parse(res.stdout);
+    for (const [role, rm] of Object.entries(data.roleModels)) {
+      assert.notEqual(/** @type {any} */ (rm).modelSource, 'role', role);
+    }
+    assert.equal(data.roleModels.implementer.model, 'sonnet');
+    assert.equal(data.roleModels.lawgiver.model, 'inherit');
+  });
+
+  it('fails closed on invalid project configs (exit 2)', () => {
+    const bad = [
+      { schemaVersion: '2.0' },
+      { schemaVersion: '1.0', extra: true },
+      { schemaVersion: '1.0', preset: 'nope' },
+      { schemaVersion: '1.0', preset: 'toString' },
+      { schemaVersion: '1.0', tiers: { superTier: 'x' } },
+      { schemaVersion: '1.0', tiers: { highTier: '  ' } },
+      { schemaVersion: '1.0', roles: { architect: { model: 'x' } } },
+      { schemaVersion: '1.0', roles: { constructor: { model: 'x' } } },
+      { schemaVersion: '1.0', roles: { reviewer: { model: '' } } },
+      { schemaVersion: '1.0', roles: { reviewer: { model: 'x', tools: ['Bash'] } } },
+      { schemaVersion: '1.0', roles: { reviewer: 'opus' } }
+    ];
+    for (const config of bad) {
+      const res = runInstaller(['bundle', '--target', 'claude', '--out', path.join(makeTempDest(), 'x'), '--config', writeConfig(config)]);
+      assert.equal(res.status, 2, `Expected exit 2 for ${JSON.stringify(config)}`);
+      assert.match(res.stderr, /CONFIG_ERROR/);
+    }
+    const missing = runInstaller(['bundle', '--target', 'claude', '--out', path.join(makeTempDest(), 'x'), '--config', path.join(makeTempDest(), 'none.json')]);
+    assert.equal(missing.status, 2);
+  });
+});

@@ -139,6 +139,118 @@ export function resolveModelTiers(catalog, presetName, overrides = {}) {
   return { highTier, midTier, lowTier, readOnly };
 }
 
+/** @typedef {'role' | 'tier' | 'preset'} ModelSource */
+/** @typedef {{ preset: string | null, tiers: Partial<TierModels>, roles: Record<string, { model: string }> }} ProjectConfig */
+
+const TIER_NAMES = /** @type {const} */ (['highTier', 'midTier', 'lowTier', 'readOnly']);
+
+/**
+ * Load and validate a project model configuration (`bibman.config.json`). Fails closed:
+ * unknown keys, presets, tiers, or roles and empty models are configuration errors.
+ * @param {string} configPath
+ * @param {PresetsCatalog} catalog
+ * @returns {ProjectConfig}
+ */
+export function loadProjectConfig(configPath, catalog) {
+  const raw = readJsonConfig(path.resolve(configPath), 'Project config');
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new ConfigError('Project config must be a JSON object.');
+  }
+  for (const key of Object.keys(raw)) {
+    if (!['$schema', 'schemaVersion', 'preset', 'tiers', 'roles'].includes(key)) {
+      throw new ConfigError(`Project config has unknown key "${key}". Allowed: schemaVersion, preset, tiers, roles.`);
+    }
+  }
+  if (raw.schemaVersion !== '1.0') {
+    throw new ConfigError('Project config must have schemaVersion "1.0".');
+  }
+  /** @type {string | null} */
+  let preset = null;
+  if (raw.preset !== undefined) {
+    if (typeof raw.preset !== 'string' || !Object.hasOwn(catalog.presets, raw.preset)) {
+      throw new ConfigError(`Project config preset "${String(raw.preset)}" is unknown. Available: ${Object.keys(catalog.presets).join(', ')}`);
+    }
+    preset = raw.preset;
+  }
+  /** @type {Partial<TierModels>} */
+  const tiers = {};
+  if (raw.tiers !== undefined) {
+    if (!raw.tiers || typeof raw.tiers !== 'object' || Array.isArray(raw.tiers)) {
+      throw new ConfigError('Project config "tiers" must be an object.');
+    }
+    for (const [tier, model] of Object.entries(raw.tiers)) {
+      if (!VALID_TIERS.has(tier)) {
+        throw new ConfigError(`Project config has unknown tier "${tier}". Expected: ${TIER_NAMES.join(', ')}.`);
+      }
+      if (typeof model !== 'string' || !model.trim()) {
+        throw new ConfigError(`Project config tiers.${tier} must be a non-empty model id.`);
+      }
+      tiers[/** @type {keyof TierModels} */ (tier)] = model.trim();
+    }
+  }
+  /** @type {Record<string, { model: string }>} */
+  const roles = Object.create(null);
+  if (raw.roles !== undefined) {
+    if (!raw.roles || typeof raw.roles !== 'object' || Array.isArray(raw.roles)) {
+      throw new ConfigError('Project config "roles" must be an object.');
+    }
+    for (const [role, entry] of Object.entries(raw.roles)) {
+      if (!Object.hasOwn(catalog.roles, role)) {
+        throw new ConfigError(`Project config has unknown role "${role}". Expected: ${Object.keys(catalog.roles).join(', ')}.`);
+      }
+      const e = /** @type {any} */ (entry);
+      if (!e || typeof e !== 'object' || Array.isArray(e) || Object.keys(e).some((k) => k !== 'model')) {
+        throw new ConfigError(`Project config roles.${role} must be { "model": "<id>" }.`);
+      }
+      if (typeof e.model !== 'string' || !e.model.trim()) {
+        throw new ConfigError(`Project config roles.${role}.model must be a non-empty model id.`);
+      }
+      roles[role] = { model: e.model.trim() };
+    }
+  }
+  return { preset, tiers, roles };
+}
+
+/**
+ * Resolve tiers and the final model of every role.
+ * Precedence, highest first: `roles.<role>.model` in the project config; the tier set by a CLI flag
+ * (`--high-model`…) or by `tiers` in the project config (flags win); the preset; for `midTier`
+ * missing from the preset, whatever `highTier` resolved to.
+ * @param {PresetsCatalog} catalog
+ * @param {string} presetName
+ * @param {{ config?: ProjectConfig | null, cliTiers?: Partial<TierModels> }} [opts]
+ * @returns {{ tiers: TierModels, tierSources: Record<string, ModelSource>, roleModels: Record<string, { model: string, modelSource: ModelSource }> }}
+ */
+export function resolveRoleModels(catalog, presetName, opts = {}) {
+  const config = opts.config || null;
+  /** @type {Partial<TierModels>} */
+  const explicit = { ...(config ? config.tiers : {}) };
+  for (const tier of TIER_NAMES) {
+    const v = opts.cliTiers && Object.hasOwn(opts.cliTiers, tier) ? opts.cliTiers[tier] : undefined;
+    if (v && v.trim()) Object.assign(explicit, { [tier]: v.trim() });
+  }
+  const tiers = resolveModelTiers(catalog, presetName, explicit);
+  const base = Object.hasOwn(catalog.presets, presetName) ? catalog.presets[presetName] : undefined;
+  /** @type {Record<string, ModelSource>} */
+  const tierSources = {};
+  for (const tier of TIER_NAMES) tierSources[tier] = Object.hasOwn(explicit, tier) ? 'tier' : 'preset';
+  if (!explicit.midTier && !(base && base.midTier && base.midTier.trim())) {
+    tierSources.midTier = tierSources.highTier;
+  }
+  /** @type {Record<string, { model: string, modelSource: ModelSource }>} */
+  const roleModels = Object.create(null);
+  for (const [roleName, spec] of Object.entries(catalog.roles)) {
+    if (config && Object.hasOwn(config.roles, roleName)) {
+      roleModels[roleName] = { model: config.roles[roleName].model, modelSource: 'role' };
+    } else {
+      const tierModel = Object.hasOwn(tiers, spec.tier) ? tiers[spec.tier] : 'inherit';
+      const source = Object.hasOwn(tierSources, spec.tier) ? tierSources[spec.tier] : 'preset';
+      roleModels[roleName] = { model: tierModel, modelSource: source };
+    }
+  }
+  return { tiers, tierSources, roleModels };
+}
+
 /**
  * Split an agent markdown file into YAML frontmatter lines, body lines, and EOL.
  * @param {string} markdownContent
@@ -384,7 +496,8 @@ export function ensureGitignoreEntry(existingContent, entry = '.proofstack/') {
  *   engine: string,
  *   preset: string,
  *   tiers: TierModels,
- *   gateCommand: string | null
+ *   gateCommand: string | null,
+ *   roleModels?: Record<string, { model: string, modelSource: ModelSource }>
  * }} opts
  * @returns {object}
  */
@@ -395,11 +508,13 @@ export function buildRolesManifest(opts) {
 
   for (const [roleName, spec] of Object.entries(opts.catalog.roles)) {
     if (!skillSet.has(spec.skill)) continue;
-    const model = Object.hasOwn(opts.tiers, spec.tier) ? opts.tiers[spec.tier] : 'inherit';
+    const resolved = opts.roleModels && Object.hasOwn(opts.roleModels, roleName) ? opts.roleModels[roleName] : null;
+    const model = resolved ? resolved.model : Object.hasOwn(opts.tiers, spec.tier) ? opts.tiers[spec.tier] : 'inherit';
     roles[roleName] = {
       skill: spec.skill,
       tier: spec.tier,
       model,
+      ...(resolved ? { modelSource: resolved.modelSource } : {}),
       access: spec.access,
       skillEntry: `.agents/skills/${spec.skill}/SKILL.md`,
       ...(spec.budget ? { budget: spec.budget } : {})
@@ -671,6 +786,7 @@ function installSkillsInto({
  *   dstAgentsRoot: string,
  *   skillRootRel: string,
  *   tiers: TierModels,
+ *   roleModels?: Record<string, { model: string, modelSource: ModelSource }>,
  *   gateCommand: string,
  *   agentFormat?: 'claude' | 'antigravity',
  *   dryRun: boolean,
@@ -683,6 +799,7 @@ function installAgentsInto({
   dstAgentsRoot,
   skillRootRel,
   tiers,
+  roleModels,
   gateCommand,
   agentFormat = 'claude',
   dryRun,
@@ -693,7 +810,12 @@ function installAgentsInto({
     const srcAgent = path.join(SRC_ROOT, 'roles', `${roleName}.md`);
     const dstAgent = path.join(dstAgentsRoot, `${roleName}.md`);
     const rawAgent = fs.readFileSync(srcAgent, 'utf8');
-    const tierModel = Object.hasOwn(tiers, spec.tier) ? tiers[spec.tier] : 'inherit';
+    const tierModel =
+      roleModels && Object.hasOwn(roleModels, roleName)
+        ? roleModels[roleName].model
+        : Object.hasOwn(tiers, spec.tier)
+          ? tiers[spec.tier]
+          : 'inherit';
     let rewritten = renderRoleAgent(rawAgent, {
       harness: agentFormat,
       model: tierModel,
@@ -800,7 +922,6 @@ function cmdBundle(args) {
 function runInstall(flags, dest, target, displayTarget) {
   const skillsOpt = flags.skills || 'all';
   const defaultPreset = target === 'antigravity' ? 'antigravity' : 'default';
-  const preset = flags.preset || defaultPreset;
   const engine = flags.engine || 'node';
   const dryRun = flags['dry-run'] === 'true';
   const updateGitignore = flags['no-gitignore'] !== 'true';
@@ -812,11 +933,16 @@ function runInstall(flags, dest, target, displayTarget) {
   }
 
   const catalog = loadPresets();
-  const tiers = resolveModelTiers(catalog, preset, {
-    highTier: flags['high-model'],
-    midTier: flags['mid-model'],
-    lowTier: flags['low-model'],
-    readOnly: flags['readonly-model']
+  const config = flags.config ? loadProjectConfig(flags.config, catalog) : null;
+  const preset = flags.preset || (config && config.preset) || defaultPreset;
+  const { tiers, roleModels } = resolveRoleModels(catalog, preset, {
+    config,
+    cliTiers: {
+      highTier: flags['high-model'],
+      midTier: flags['mid-model'],
+      lowTier: flags['low-model'],
+      readOnly: flags['readonly-model']
+    }
   });
 
   const selectedSkillSet = new Set(selectedSkills);
@@ -851,6 +977,7 @@ function runInstall(flags, dest, target, displayTarget) {
       dstAgentsRoot: path.join(dest, 'agents'),
       skillRootRel: 'skills',
       tiers,
+      roleModels,
       gateCommand: pluginGateCmd,
       dryRun,
       writtenAbsPaths
@@ -892,6 +1019,7 @@ function runInstall(flags, dest, target, displayTarget) {
       dstAgentsRoot: path.join(dest, '.claude', 'agents'),
       skillRootRel: '.claude/skills',
       tiers,
+      roleModels,
       gateCommand: claudeGateCmd,
       dryRun,
       writtenAbsPaths
@@ -916,6 +1044,7 @@ function runInstall(flags, dest, target, displayTarget) {
       engine,
       preset,
       tiers,
+      roleModels,
       gateCommand: selectedSkillSet.has('proofstack') ? openGateCmd : null
     });
     const rolesPath = path.join(dest, '.agents', 'roles.json');
@@ -952,6 +1081,7 @@ function runInstall(flags, dest, target, displayTarget) {
       dstAgentsRoot: path.join(dest, 'agents'),
       skillRootRel: 'skills',
       tiers,
+      roleModels,
       gateCommand: agyGateCmd,
       agentFormat: 'antigravity',
       dryRun,
@@ -1023,6 +1153,8 @@ function runInstall(flags, dest, target, displayTarget) {
     skills: selectedSkills,
     preset,
     tiers,
+    roleModels,
+    ...(config ? { config: path.resolve(flags.config) } : {}),
     engine,
     gitignoreUpdated,
     filesCount: relFiles.length,
@@ -1048,7 +1180,7 @@ function printUsage() {
       '  build.mjs list-presets [--json]',
       '  build.mjs bundle --target claude|antigravity|agents [--out <dir>] [--skills ...] [--preset <name>] [model overrides] [--engine node|ts|rust] [--dry-run] [--json]',
       '  build.mjs install --dest <dir> [--target claude|open-skills|dual|antigravity] [--skills all|proofstack|orchestrator|security-audit|telemetry|<csv>]',
-      '                      [--preset <name>] [--high-model <id>] [--mid-model <id>] [--low-model <id>] [--readonly-model <id>]',
+      '                      [--preset <name>] [--config <bibman.config.json>] [--high-model <id>] [--mid-model <id>] [--low-model <id>] [--readonly-model <id>]',
       '                      [--engine node|ts|rust] [--no-gitignore] [--dry-run] [--json]',
       ''
     ].join('\n')

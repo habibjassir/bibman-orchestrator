@@ -37,6 +37,32 @@ Antigravity agents get `mainAgent: false` and `subagent: true`. `maxTurns` has n
 - **Doctor:** `scripts/doctor.mjs` ships in every bundle. It re-runs the validation and compares the bundle's harness with the running one (`--harness`, `CLAUDECODE=1`, or an install path under `.gemini/` or `.claude/`). Statuses: `OK`, `OK_HARNESS_NOT_DETECTED`, `HARNESS_MISMATCH`, `INVALID_BUNDLE`.
 - **Claude marketplace:** the Claude bundle includes `.claude-plugin/marketplace.json` (marketplace `bibman`, plugin source `./`, version pinned to the plugin manifest).
 
+### Per-Role Models (`bibman.config.json`)
+
+Pass a project config to `bundle` or `install` with `--config <path>` to choose the model of each role:
+
+```json
+{
+  "schemaVersion": "1.0",
+  "preset": "default",
+  "tiers": { "highTier": "inherit", "midTier": "sonnet" },
+  "roles": {
+    "reviewer": { "model": "opus" },
+    "explorer": { "model": "qwen2.5-coder:14b" }
+  }
+}
+```
+
+- **Precedence, highest first:**
+  1. `roles.<role>.model`;
+  2. a tier set by `--high-model`/`--mid-model`/`--low-model`/`--readonly-model`;
+  3. `tiers.<tier>` in the config;
+  4. the preset (`--preset` wins over the config `preset`).
+
+  A preset without `midTier` uses whatever `highTier` resolved to.
+- **`modelSource`:** every resolved role carries `role`, `tier`, or `preset`. It is written to `.agents/roles.json` and reported in the build's `--json` output (`roleModels`); `/telemetry models` shows it.
+- **Validation:** an unknown key, preset, tier, or role, an empty model, or a role entry with anything but `model` is a configuration error (exit 2).
+
 ### List Built-In Presets
 
 ```bash
@@ -68,6 +94,7 @@ node build/build.mjs install --dest ~/.gemini/config/plugins/bibman-orchestrator
 - `--target claude|open-skills|dual|antigravity`: Output layout (`claude` default).
 - `--skills all|proofstack|orchestrator|security-audit|telemetry|<csv>`: Which skills to install (`all` default; comma-separated subsets such as `proofstack,security-audit` are also supported).
 - `--preset <name>`: Model-tier preset from `src/presets.json` (`antigravity` default when `--target antigravity`; `default` otherwise).
+- `--config <path>`: Project model config (`bibman.config.json`, see above).
 - `--high-model <id>`, `--mid-model <id>`, `--low-model <id>`, `--readonly-model <id>`: Per-tier overrides. `midTier` falls back to `highTier` when a preset does not declare it.
 - `--engine node|ts|rust`: Gate engine configured for Proofstack (`node` default; `ts` copies `engines/ts/gate.ts` into `proofstack/scripts/gate.ts`).
 - `--no-gitignore`: Skip appending `.proofstack/` to `<dest>/.gitignore`.
