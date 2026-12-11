@@ -6,7 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- **Claude Code subagent attribution in `/telemetry`:** `skills/telemetry/scripts/telemetry.mjs` pairs each `Agent`/`Task` launch with its transcript by identity (`agent-<agentId>.meta.json` `toolUseId`, or the launch result's `agentId`) instead of by order. Launches that errored or left no transcript are reported under `failedLaunches` rather than shifting every later label. Plugin-namespaced agent types (`<plugin>:<role>`) resolve to their declared role, and `<synthetic>` harness messages are no longer reported as a model or counted as steps.
+- **Offline overhead no longer reads as zero when unmeasured:** `analyzeOfflineOverhead` reports `measured: false` and the report prints `NOT_MEASURED` when no skills or agents were found. The new repeatable `--plugin-dir <path>` measures a plugin installed outside the workspace.
+
 ### Added
+- **New-token totals in `/telemetry`:** the report adds `newTokens` (input + cache write + output + thinking) and `cacheReadTokens` next to the raw grand total.
 - **Default `--mode facts` closed-bundle pipeline for `/security-audit` (`preflight`, `commandExecs`, `inputEntries`, verdict cache):** Added single-step `audit-scan.mjs preflight` (combining `facts` + `scanSummary` + capped compact non-fixture pointers), zero-token `extractCommandExecs` and `extractInputEntries` extractors in `skills/security-audit/scripts/facts.mjs`, opt-in `--cache-dir` verdict caching by `bundleSha256` across `bundle` and `validate-verdicts`, and closed-bundle adjudication (`<= 2` rounds without search loops) as the default workflow in `skills/security-audit/SKILL.md`, `agents/security-auditor.md`, and `skills/security-audit/references/report-and-proofstack-bridge.md` (with `--mode deep` opt-in for open exploration).
 
 ### Changed
