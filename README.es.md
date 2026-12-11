@@ -63,6 +63,16 @@ npx skills add habibjassir/bibman-orchestrator
 | **Estable (Recomendada)** | `v0.2.0` | Verificada y probada | [v0.2.0](https://github.com/habibjassir/bibman-orchestrator/releases/tag/v0.2.0) | [Descargar v0.2.0 `.zip`](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.2.0/bibman-orchestrator-antigravity-plugin.zip) |
 | **Preview / Pre-release** | `v0.3.0-rc.1` | Candidata a release | [v0.3.0-rc.1](https://github.com/habibjassir/bibman-orchestrator/releases/tag/v0.3.0-rc.1) | [Descargar v0.3.0-rc.1 `.zip`](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.3.0-rc.1/bibman-orchestrator-antigravity-plugin.zip) |
 
+A partir de la próxima versión, cada release publica un zip por harness. Descarga solo el de tu harness:
+
+| Harness | Archivo | Instalación |
+| :--- | :--- | :--- |
+| Claude Code | `bibman-orchestrator-claude-<versión>.zip` | Súbelo en la pantalla de plugins de la app de escritorio de Claude, o descomprímelo y ejecuta `/plugin marketplace add <carpeta>` y luego `/plugin install bibman-orchestrator@bibman` |
+| Antigravity | `bibman-orchestrator-antigravity-<versión>.zip` | Descomprímelo en su propia carpeta dentro de `~/.gemini/config/plugins/` |
+| Cualquier otro harness | `bibman-orchestrator-agents-<versión>.zip` | Descomprímelo en la raíz del proyecto (crea `.agents/`) |
+
+Las versiones de la tabla anterior solo incluyen el zip de Antigravity: no lo cargues en Claude Code. Cada bundle trae `scripts/doctor.mjs`, que avisa si el bundle corre en el harness equivocado.
+
 > **Nota:** `releases/latest` en GitHub sigue apuntando a la versión **Estable** verificada, mientras los tags con guion (`v0.3.0-rc.1`) se publican como *Pre-release*. Ten en cuenta que `npx skills add` instala la última revisión en `main`.
 
 - **Antigravity (drop-in sin usar consola):** Descarga el `.zip` del canal que prefieras arriba (o desde [GitHub Releases](https://github.com/habibjassir/bibman-orchestrator/releases)) y descomprímelo dentro de `~/.gemini/config/plugins/` (la raíz del `.zip` ya contiene `plugin.json`, quedando a un nivel en `plugins/<carpeta>/plugin.json`).

@@ -1110,11 +1110,14 @@ function runInstall(flags, dest, target, displayTarget) {
   }
 
   if (installClaudePlugin || target === 'agents-bundle') {
+    // The agents bundle is extracted at a project root, so its docs live under .agents/ and never
+    // overwrite the project's own README or LICENSE.
+    const docsDir = target === 'agents-bundle' ? path.join(dest, '.agents', 'bibman-orchestrator') : dest;
     for (const name of ['README.md', 'LICENSE']) {
-      const dstFile = path.join(dest, name);
+      const dstFile = path.join(docsDir, name);
       writtenAbsPaths.push(dstFile);
       if (!dryRun) {
-        fs.mkdirSync(dest, { recursive: true });
+        fs.mkdirSync(docsDir, { recursive: true });
         fs.copyFileSync(path.join(REPO_ROOT, name), dstFile);
       }
     }
