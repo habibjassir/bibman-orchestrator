@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.0-rc.2] - 2026-12-11
+
 ### Changed
 - **One release zip per harness ([ADR 001](docs/decisiones/001-harness-specific-bundles.md), increment 4):**
   - The release workflow publishes `bibman-orchestrator-claude-<version>.zip`, `bibman-orchestrator-antigravity-<version>.zip`, and `bibman-orchestrator-agents-<version>.zip`, each with checksums and attestations. They replace the single `bibman-orchestrator-antigravity-plugin.zip`.

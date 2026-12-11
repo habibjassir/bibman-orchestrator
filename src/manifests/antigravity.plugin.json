@@ -2,7 +2,7 @@
   "name": "bibman-orchestrator",
   "displayName": "Bibman Orchestrator",
   "description": "Formal-first wave orchestration (/orchestrator), deterministic LAWS/PROOF verification gates (/proofstack), adversarial security auditing (/security-audit), and multi-harness model & token telemetry (/telemetry) with zero external dependencies.",
-  "version": "0.3.0-rc.1",
+  "version": "0.3.0-rc.2",
   "logo": "assets/logo-dark.png",
   "author": {
     "name": "habibjassir",

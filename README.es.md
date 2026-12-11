@@ -58,12 +58,12 @@ npx skills add habibjassir/bibman-orchestrator
 
 ### Versiones disponibles
 
-| Canal | Versión | Estado | Notas del release | Plugin Antigravity (`.zip`) |
+| Canal | Versión | Estado | Notas del release | Descargas |
 | :--- | :--- | :--- | :--- | :--- |
-| **Estable (Recomendada)** | `v0.2.0` | Verificada y probada | [v0.2.0](https://github.com/habibjassir/bibman-orchestrator/releases/tag/v0.2.0) | [Descargar v0.2.0 `.zip`](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.2.0/bibman-orchestrator-antigravity-plugin.zip) |
-| **Preview / Pre-release** | `v0.3.0-rc.1` | Candidata a release | [v0.3.0-rc.1](https://github.com/habibjassir/bibman-orchestrator/releases/tag/v0.3.0-rc.1) | [Descargar v0.3.0-rc.1 `.zip`](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.3.0-rc.1/bibman-orchestrator-antigravity-plugin.zip) |
+| **Estable (Recomendada)** | `v0.2.0` | Verificada y probada | [v0.2.0](https://github.com/habibjassir/bibman-orchestrator/releases/tag/v0.2.0) | [Antigravity `.zip`](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.2.0/bibman-orchestrator-antigravity-plugin.zip) |
+| **Preview / Pre-release** | `v0.3.0-rc.2` | Candidata a release | [v0.3.0-rc.2](https://github.com/habibjassir/bibman-orchestrator/releases/tag/v0.3.0-rc.2) | [Claude Code](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.3.0-rc.2/bibman-orchestrator-claude-0.3.0-rc.2.zip) · [Antigravity](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.3.0-rc.2/bibman-orchestrator-antigravity-0.3.0-rc.2.zip) · [Otros harness](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.3.0-rc.2/bibman-orchestrator-agents-0.3.0-rc.2.zip) |
 
-A partir de la próxima versión, cada release publica un zip por harness. Descarga solo el de tu harness:
+Desde `v0.3.0-rc.2`, cada release publica un zip por harness. Descarga solo el de tu harness:
 
 | Harness | Archivo | Instalación |
 | :--- | :--- | :--- |
@@ -71,9 +71,9 @@ A partir de la próxima versión, cada release publica un zip por harness. Desca
 | Antigravity | `bibman-orchestrator-antigravity-<versión>.zip` | Descomprímelo en su propia carpeta dentro de `~/.gemini/config/plugins/` |
 | Cualquier otro harness | `bibman-orchestrator-agents-<versión>.zip` | Descomprímelo en la raíz del proyecto (crea `.agents/`) |
 
-Las versiones de la tabla anterior solo incluyen el zip de Antigravity: no lo cargues en Claude Code. Cada bundle trae `scripts/doctor.mjs`, que avisa si el bundle corre en el harness equivocado.
+`v0.2.0` solo incluye el zip de Antigravity: no lo cargues en Claude Code. Cada bundle trae `scripts/doctor.mjs`, que avisa si el bundle corre en el harness equivocado.
 
-> **Nota:** `releases/latest` en GitHub sigue apuntando a la versión **Estable** verificada, mientras los tags con guion (`v0.3.0-rc.1`) se publican como *Pre-release*. Ten en cuenta que `npx skills add` instala la última revisión en `main`.
+> **Nota:** `releases/latest` en GitHub sigue apuntando a la versión **Estable** verificada, mientras los tags con guion (`v0.3.0-rc.2`) se publican como *Pre-release*. Ten en cuenta que `npx skills add` instala la última revisión en `main`.
 
 - **Antigravity (drop-in sin usar consola):** Descarga el `.zip` del canal que prefieras arriba (o desde [GitHub Releases](https://github.com/habibjassir/bibman-orchestrator/releases)) y descomprímelo dentro de `~/.gemini/config/plugins/` (la raíz del `.zip` ya contiene `plugin.json`, quedando a un nivel en `plugins/<carpeta>/plugin.json`).
 - **Más proveedores y tiers personalizados:** Consulta [docs/installation.md](docs/installation.md) para Claude Code, `--target antigravity|claude|open-skills|dual`, presets y selección de motor (`node`, `ts`, `rust`).
