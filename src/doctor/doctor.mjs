@@ -1,0 +1,255 @@
+#!/usr/bin/env node
+// @ts-check
+
+/**
+ * Bibman Orchestrator bundle doctor (zero dependencies, zero tokens).
+ *
+ * Ships inside every generated bundle as `scripts/doctor.mjs` (or `.agents/scripts/doctor.mjs`).
+ * It checks that the bundle is internally consistent (manifest and agent tool names belong to the
+ * bundle's harness) and that the harness running it is the one the bundle was built for.
+ *
+ * Exit codes: 0 = OK (harness matches or could not be detected), 1 = invalid bundle or harness
+ * mismatch, 2 = usage or configuration error.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+export const BUNDLE_MARKER_FILE = 'bibman-bundle.json';
+export const VALID_HARNESSES = Object.freeze(['claude', 'antigravity', 'agents']);
+
+/** Tool names each harness understands; a name from another harness means the wrong bundle. */
+const CLAUDE_TOOL_NAMES = new Set(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'NotebookEdit']);
+const ANTIGRAVITY_TOOL_NAMES = new Set(['read_file', 'write_file', 'edit_file', 'run_command']);
+
+/**
+ * Parse flat YAML frontmatter with simple `- item` lists (the shape the build emits).
+ * @param {string} markdown
+ * @returns {Record<string, string | string[]> | null}
+ */
+export function parseAgentFrontmatter(markdown) {
+  const lines = markdown.split(/\r?\n/);
+  if (lines[0] !== '---') return null;
+  const end = lines.indexOf('---', 1);
+  if (end === -1) return null;
+  /** @type {Record<string, string | string[]>} */
+  const out = Object.create(null);
+  let listKey = '';
+  for (const line of lines.slice(1, end)) {
+    const item = /^\s+-\s+(.+?)\s*$/.exec(line);
+    if (item && listKey) {
+      const list = out[listKey];
+      if (Array.isArray(list)) list.push(item[1]);
+      continue;
+    }
+    const idx = line.indexOf(':');
+    if (idx === -1) continue;
+    const key = line.slice(0, idx).trim();
+    const value = line.slice(idx + 1).trim();
+    listKey = value ? '' : key;
+    out[key] = value || [];
+  }
+  return out;
+}
+
+/**
+ * @param {Record<string, string | string[]>} fm
+ * @param {string} key
+ * @returns {string[]}
+ */
+function listField(fm, key) {
+  const value = Object.hasOwn(fm, key) ? fm[key] : undefined;
+  return Array.isArray(value) ? value : [];
+}
+
+/**
+ * Check that a bundle folder holds only its own harness's manifest and tool names.
+ * For `agents`, `bundleRoot` is the `.agents/` folder.
+ * @param {string} bundleRoot
+ * @param {string} harness
+ * @returns {{ errors: string[], agentsChecked: number }}
+ */
+export function validateBundle(bundleRoot, harness) {
+  /** @type {string[]} */
+  const errors = [];
+  if (!VALID_HARNESSES.includes(harness)) {
+    return { errors: [`Unknown harness "${harness}". Expected: ${VALID_HARNESSES.join(', ')}.`], agentsChecked: 0 };
+  }
+  const has = (/** @type {string} */ rel) => fs.existsSync(path.join(bundleRoot, rel));
+
+  if (harness === 'claude') {
+    if (!has(path.join('.claude-plugin', 'plugin.json'))) errors.push('Missing .claude-plugin/plugin.json.');
+    if (has('plugin.json')) errors.push('Foreign manifest plugin.json (Antigravity) found in a Claude Code bundle.');
+  } else if (harness === 'antigravity') {
+    if (!has('plugin.json')) errors.push('Missing plugin.json.');
+    if (has('.claude-plugin')) errors.push('Foreign folder .claude-plugin/ (Claude Code) found in an Antigravity bundle.');
+  } else {
+    if (!has('roles.json')) errors.push('Missing roles.json in the .agents/ bundle.');
+    if (has('plugin.json') || has('.claude-plugin')) errors.push('Harness plugin manifest found in the agnostic .agents/ bundle.');
+  }
+
+  let agentsChecked = 0;
+  const agentsDir = path.join(bundleRoot, 'agents');
+  if (harness !== 'agents' && fs.existsSync(agentsDir)) {
+    const own = harness === 'claude' ? CLAUDE_TOOL_NAMES : ANTIGRAVITY_TOOL_NAMES;
+    const foreign = harness === 'claude' ? ANTIGRAVITY_TOOL_NAMES : CLAUDE_TOOL_NAMES;
+    for (const file of fs.readdirSync(agentsDir).filter((f) => f.endsWith('.md')).sort()) {
+      const fm = parseAgentFrontmatter(fs.readFileSync(path.join(agentsDir, file), 'utf8'));
+      agentsChecked += 1;
+      if (!fm) {
+        errors.push(`agents/${file}: missing or unclosed frontmatter.`);
+        continue;
+      }
+      const tools = listField(fm, 'tools');
+      if (tools.length === 0) errors.push(`agents/${file}: declares no tools.`);
+      for (const tool of [...tools, ...listField(fm, 'disallowedTools')]) {
+        if (foreign.has(tool)) errors.push(`agents/${file}: tool "${tool}" belongs to another harness.`);
+        else if (!own.has(tool)) errors.push(`agents/${file}: unknown tool "${tool}".`);
+      }
+      const forbiddenKeys = harness === 'claude' ? ['mainAgent', 'subagent'] : ['disallowedTools', 'maxTurns'];
+      for (const key of [...forbiddenKeys, 'access', 'tier']) {
+        if (Object.hasOwn(fm, key)) errors.push(`agents/${file}: key "${key}" does not belong in a ${harness} agent.`);
+      }
+    }
+  }
+  return { errors, agentsChecked };
+}
+
+/**
+ * Detect the harness running this process.
+ * @param {{ env?: Record<string, string | undefined>, bundleRoot?: string, flag?: string }} [opts]
+ * @returns {{ harness: string | null, detectedFrom: string }}
+ */
+export function detectHarness(opts = {}) {
+  if (opts.flag) return { harness: opts.flag, detectedFrom: '--harness' };
+  const env = opts.env || process.env;
+  if (env.CLAUDECODE === '1') return { harness: 'claude', detectedFrom: 'env CLAUDECODE=1' };
+  const normalized = (opts.bundleRoot || '').replace(/\\/g, '/');
+  if (/\/\.gemini\//.test(normalized)) return { harness: 'antigravity', detectedFrom: 'install path under .gemini/' };
+  if (/\/\.claude\//.test(normalized)) return { harness: 'claude', detectedFrom: 'install path under .claude/' };
+  return { harness: null, detectedFrom: 'not detected' };
+}
+
+/**
+ * Run all checks for one bundle and summarize them.
+ * @param {string} bundleRoot
+ * @param {{ env?: Record<string, string | undefined>, harnessFlag?: string }} [opts]
+ */
+export function diagnoseBundle(bundleRoot, opts = {}) {
+  const markerPath = path.join(bundleRoot, BUNDLE_MARKER_FILE);
+  if (!fs.existsSync(markerPath)) {
+    return {
+      status: 'INVALID_BUNDLE',
+      bundleHarness: null,
+      runningHarness: null,
+      detectedFrom: 'not detected',
+      errors: [`Missing ${BUNDLE_MARKER_FILE}: this folder is not a generated Bibman bundle.`],
+      notes: []
+    };
+  }
+  /** @type {any} */
+  let marker;
+  try {
+    marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
+  } catch {
+    marker = null;
+  }
+  const bundleHarness = marker && typeof marker.harness === 'string' ? marker.harness : null;
+  if (!bundleHarness) {
+    return {
+      status: 'INVALID_BUNDLE',
+      bundleHarness: null,
+      runningHarness: null,
+      detectedFrom: 'not detected',
+      errors: [`${BUNDLE_MARKER_FILE} has no valid "harness".`],
+      notes: []
+    };
+  }
+  const { errors } = validateBundle(bundleRoot, bundleHarness);
+  const notes = Array.isArray(marker.notes) ? marker.notes.filter((n) => typeof n === 'string') : [];
+  const detected = detectHarness({ env: opts.env, bundleRoot, flag: opts.harnessFlag });
+
+  let status = 'OK';
+  if (errors.length > 0) status = 'INVALID_BUNDLE';
+  else if (detected.harness && bundleHarness !== 'agents' && detected.harness !== bundleHarness) status = 'HARNESS_MISMATCH';
+  else if (!detected.harness && bundleHarness !== 'agents') status = 'OK_HARNESS_NOT_DETECTED';
+
+  return {
+    status,
+    bundleHarness,
+    runningHarness: detected.harness,
+    detectedFrom: detected.detectedFrom,
+    errors,
+    notes
+  };
+}
+
+/**
+ * @param {string[]} argv
+ * @returns {number}
+ */
+export function main(argv) {
+  let json = false;
+  /** @type {string | undefined} */
+  let harnessFlag;
+  /** @type {string | undefined} */
+  let bundleArg;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--json') json = true;
+    else if (a === '--harness' || a === '--bundle') {
+      const v = argv[i + 1];
+      if (v === undefined || v.startsWith('--')) {
+        process.stderr.write(`[bibman-doctor] CONFIG_ERROR: missing value for ${a}\n`);
+        return 2;
+      }
+      if (a === '--harness') harnessFlag = v;
+      else bundleArg = v;
+      i++;
+    } else if (a === '--help' || a === '-h') {
+      process.stdout.write('Usage: doctor.mjs [--harness claude|antigravity|agents] [--bundle <dir>] [--json]\n');
+      return 0;
+    } else {
+      process.stderr.write(`[bibman-doctor] CONFIG_ERROR: unknown argument "${a}"\n`);
+      return 2;
+    }
+  }
+  if (harnessFlag && !VALID_HARNESSES.includes(harnessFlag)) {
+    process.stderr.write(`[bibman-doctor] CONFIG_ERROR: --harness must be one of ${VALID_HARNESSES.join(', ')}\n`);
+    return 2;
+  }
+  const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+  const bundleRoot = path.resolve(bundleArg || path.join(scriptDir, '..'));
+  const result = diagnoseBundle(bundleRoot, { harnessFlag });
+
+  if (json) {
+    process.stdout.write(JSON.stringify({ schemaVersion: '1.0', ...result }, null, 2) + '\n');
+  } else {
+    const lines = [
+      `Bibman bundle doctor: ${result.status}`,
+      `- Bundle built for: ${result.bundleHarness || 'unknown'}`,
+      `- Running harness: ${result.runningHarness || 'not detected'} (${result.detectedFrom})`
+    ];
+    for (const e of result.errors) lines.push(`- ERROR: ${e}`);
+    for (const n of result.notes) lines.push(`- NOTE: ${n}`);
+    if (result.status === 'HARNESS_MISMATCH') {
+      lines.push(`- FIX: install the ${result.runningHarness} bundle instead of the ${result.bundleHarness} one.`);
+    }
+    process.stdout.write(lines.join('\n') + '\n');
+  }
+  return result.status === 'INVALID_BUNDLE' || result.status === 'HARNESS_MISMATCH' ? 1 : 0;
+}
+
+function isExecutedDirectly() {
+  if (!process.argv[1]) return false;
+  try {
+    return pathToFileURL(fs.realpathSync(process.argv[1])).href === import.meta.url;
+  } catch {
+    return pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+  }
+}
+
+if (isExecutedDirectly()) {
+  process.exitCode = main(process.argv.slice(2));
+}

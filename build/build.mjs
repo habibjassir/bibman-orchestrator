@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { BUNDLE_MARKER_FILE, validateBundle } from '../src/doctor/doctor.mjs';
+
 /**
  * @typedef {'highTier' | 'midTier' | 'lowTier' | 'readOnly'} TierName
  * @typedef {{ highTier: string, midTier: string, lowTier: string, readOnly: string }} TierModels
@@ -724,6 +726,39 @@ function cmdInstall(args) {
   return runInstall(flags, path.resolve(destRaw), target, target);
 }
 
+/**
+ * Write the harness marker and the doctor script into a bundle, then validate it.
+ * The build fails (exit 2) when a bundle carries another harness's manifest or tool names.
+ * @param {{ bundleRoot: string, harness: 'claude' | 'antigravity' | 'agents', dryRun: boolean, writtenAbsPaths: string[] }} opts
+ */
+function writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths }) {
+  const manifest = readJsonConfig(path.join(SRC_ROOT, 'manifests', 'claude.plugin.json'), 'Claude plugin manifest');
+  /** @type {string[]} */
+  const notes = [];
+  if (harness === 'antigravity') {
+    notes.push('maxTurns is not enforced: Antigravity agents have no equivalent field, so subagent turn caps from src/roles are not applied.');
+  }
+  const marker = {
+    schemaVersion: '1.0',
+    harness,
+    name: manifest.name,
+    version: manifest.version,
+    doctor: 'node scripts/doctor.mjs',
+    notes
+  };
+  const markerPath = path.join(bundleRoot, BUNDLE_MARKER_FILE);
+  const doctorPath = path.join(bundleRoot, 'scripts', 'doctor.mjs');
+  writtenAbsPaths.push(markerPath, doctorPath);
+  if (dryRun) return;
+  fs.mkdirSync(path.dirname(doctorPath), { recursive: true });
+  fs.writeFileSync(markerPath, JSON.stringify(marker, null, 2) + '\n', 'utf8');
+  fs.copyFileSync(path.join(SRC_ROOT, 'doctor', 'doctor.mjs'), doctorPath);
+  const { errors } = validateBundle(bundleRoot, harness);
+  if (errors.length > 0) {
+    throw new ConfigError(`Bundle ${harness} failed validation: ${errors.join(' ')}`);
+  }
+}
+
 /** @type {Record<string, string>} */
 const BUNDLE_LAYOUTS = { claude: 'claude-plugin', antigravity: 'antigravity', agents: 'agents-bundle' };
 
@@ -825,6 +860,18 @@ function runInstall(flags, dest, target, displayTarget) {
     if (!dryRun) {
       fs.mkdirSync(path.dirname(dstManifest), { recursive: true });
       fs.writeFileSync(dstManifest, JSON.stringify(manifestData, null, 2) + '\n', 'utf8');
+    }
+
+    // The bundle is its own marketplace (ADR 001, D1-a): `/plugin marketplace add <folder>` then install.
+    const marketplace = readJsonConfig(path.join(SRC_ROOT, 'manifests', 'claude.marketplace.json'), 'Claude marketplace manifest');
+    if (!Array.isArray(marketplace.plugins) || marketplace.plugins.length !== 1) {
+      throw new ConfigError('Claude marketplace manifest must list exactly one plugin.');
+    }
+    marketplace.plugins[0] = { ...marketplace.plugins[0], name: manifestData.name, version: manifestData.version };
+    const dstMarketplace = path.join(dest, '.claude-plugin', 'marketplace.json');
+    writtenAbsPaths.push(dstMarketplace);
+    if (!dryRun) {
+      fs.writeFileSync(dstMarketplace, JSON.stringify(marketplace, null, 2) + '\n', 'utf8');
     }
   }
 
@@ -941,6 +988,12 @@ function runInstall(flags, dest, target, displayTarget) {
         fs.copyFileSync(path.join(REPO_ROOT, name), dstFile);
       }
     }
+  }
+
+  if (isBundle) {
+    const harness = installClaudePlugin ? 'claude' : installAntigravity ? 'antigravity' : 'agents';
+    const bundleRoot = harness === 'agents' ? path.join(dest, '.agents') : dest;
+    writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths });
   }
 
   let gitignoreUpdated = false;

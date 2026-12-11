@@ -1,0 +1,14 @@
+{
+  "name": "bibman",
+  "owner": {
+    "name": "habibjassir",
+    "url": "https://github.com/habibjassir"
+  },
+  "plugins": [
+    {
+      "name": "bibman-orchestrator",
+      "source": "./",
+      "description": "Formal-first wave orchestration, deterministic verification gates, adversarial security auditing, and token telemetry with zero external dependencies."
+    }
+  ]
+}
