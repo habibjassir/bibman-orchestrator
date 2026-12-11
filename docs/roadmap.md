@@ -14,7 +14,7 @@ Planned capabilities and engine implementations for the skills pack.
 - **Native TypeScript Gate Engine (`engines/ts/`):** Zero-dependency TypeScript implementation of Protocol v1 targeting Node 22.6+, Bun, and Deno with full `--scan-mode code-aware` parity, verified against `engines/conformance/` and cross-engine parity tests.
 - **Compiled Rust CLI Gate Engine (`engines/rust/`):** Zero-dependency `proofstack-gate` binary (`std`-only) with `--scan-mode code-aware` lexical anti-cheat filtering, validated via `cargo test` and GitHub Actions CI/release workflows.
 - **Shared Conformance Suite (`engines/conformance/`):** Black-box Protocol v1 test suite for cross-engine parity.
-- **Neutral Source & Harness Bundles (`src/`, `build/build.mjs bundle`):** Skills and neutral role definitions in `src/`, built into `dist/claude`, `dist/antigravity`, and `dist/agents`, each with only its own manifest and tool names ([ADR 001](decisiones/001-harness-specific-bundles.md), increment 1).
+- **Neutral Source & Harness Bundles (`src/`, `build/build.mjs bundle`, [ADR 001](decisiones/001-harness-specific-bundles.md) complete):** One release zip per harness (`claude`, `antigravity`, `agents`), each with a harness marker and `scripts/doctor.mjs`, plus per-role models through `bibman.config.json`. Skills and neutral role definitions in `src/`, built into `dist/claude`, `dist/antigravity`, and `dist/agents`, each with only its own manifest and tool names ([ADR 001](decisiones/001-harness-specific-bundles.md), increment 1).
 - **Multi-Provider Presets & Portable Installer (`build/`):** Zero-dependency packaging CLI supporting `claude`, `open-skills` (`.agents/skills/` + `.agents/roles.json`), `dual`, and standalone `antigravity` plugin bundles across model-tier presets (`default`, `antigravity`, `openai`, `local-oss`, etc.) and selectable gate engines (`node`, `ts`, `rust`).
 - **Release Provenance, Plugin Bundle & Homebrew Packaging (`packaging/homebrew/`, `.github/workflows/rust-release.yml`):** GitHub Artifact Attestations (Sigstore/SLSA), consolidated `SHA256SUMS.txt`, automated `bibman-orchestrator-antigravity-plugin.zip` release bundle, and source-build Homebrew formula.
 - **Subagent Role Definitions (`src/roles/`):** Specialized definitions for `explorer`, `implementer`, `reviewer`, `verifier`, `lawgiver`, `worker-lite`, `formal-auditor`, `security-scout`, and `security-auditor`.
@@ -23,9 +23,6 @@ Planned capabilities and engine implementations for the skills pack.
 
 ## Planned
 
-1. **Harness-specific bundles from a neutral source ([ADR 001](decisiones/001-harness-specific-bundles.md)):** remaining increment (the neutral `src/`, `build.mjs bundle`, the mix-up guards, and per-role models are done):
-   - three release zips named by harness.
-
-   Motivation: the only plugin zip in the release targets Antigravity, and uploading it to Claude Code left every custom agent without tools.
+1. **Verify `npx skills add` with the `src/skills/` layout:** `skills.sh.json` declares `./src/skills` as a custom container for the `skills` CLI (and its recursive fallback also applies, since the repository has no skills in its standard locations). Confirm with a real `npx skills add` run before the next release.
 2. **Homebrew Tap Publishing & Optional Windows Authenticode CA:**
    - Publish `packaging/homebrew/proofstack-gate.rb` with tagged tarball checksums and evaluate an Authenticode signing certificate (such as Certum Open Source or Foundation sponsorship) once project adoption grows.

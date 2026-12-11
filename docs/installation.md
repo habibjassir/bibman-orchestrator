@@ -19,7 +19,7 @@ npx skills add habibjassir/bibman-orchestrator
 1. Choose your release channel:
    - **Stable (`v0.2.0`, recommended):** [Release `v0.2.0`](https://github.com/habibjassir/bibman-orchestrator/releases/tag/v0.2.0) · [Download `bibman-orchestrator-antigravity-plugin.zip`](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.2.0/bibman-orchestrator-antigravity-plugin.zip)
    - **Preview / Pre-release (`v0.3.0-rc.1`):** [Release `v0.3.0-rc.1`](https://github.com/habibjassir/bibman-orchestrator/releases/tag/v0.3.0-rc.1) · [Download `bibman-orchestrator-antigravity-plugin.zip`](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.3.0-rc.1/bibman-orchestrator-antigravity-plugin.zip)
-   - Or browse all assets on [GitHub Releases](https://github.com/habibjassir/bibman-orchestrator/releases).
+   - Or browse all assets on [GitHub Releases](https://github.com/habibjassir/bibman-orchestrator/releases). From the next release on, the asset is named `bibman-orchestrator-antigravity-<version>.zip`, next to the Claude Code and agents zips.
 2. Extract it inside `~/.gemini/config/plugins/` (`plugin.json` sits directly at the archive root, so standard Windows "Extract All..." or macOS Finder creates `plugins/bibman-orchestrator-antigravity-plugin/plugin.json` cleanly in one level).
 3. Open **Customizations → Installed** in Antigravity to verify it is enabled. The bundled zero-dependency Node.js gate engine (`skills/proofstack/scripts/gate.mjs`) runs immediately without extra dependencies.
 
@@ -27,11 +27,11 @@ npx skills add habibjassir/bibman-orchestrator
 
 ## 3. Claude Code (Plugin or Project Copy)
 
-Build the Claude Code plugin bundle (a release zip for Claude Code is planned in [ADR 001](decisiones/001-harness-specific-bundles.md)). The bundle is its own marketplace, so it installs persistently:
+From the next release on, download `bibman-orchestrator-claude-<version>.zip` and either upload it in the Claude desktop app's plugin screen, or extract it and add it as a marketplace (it is its own marketplace, so it installs persistently). To build the same bundle from source:
 
 ```bash
 node build/build.mjs bundle --target claude
-# in Claude Code:
+# in Claude Code (use the extracted zip folder instead of ./dist/claude when installing a release):
 /plugin marketplace add ./dist/claude
 /plugin install bibman-orchestrator@bibman
 ```

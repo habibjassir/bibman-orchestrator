@@ -19,8 +19,8 @@ shasum -a 256 -c proofstack-gate-macos-arm64.sha256
 **Windows PowerShell:**
 
 ```powershell
-Get-FileHash .\bibman-orchestrator-antigravity-plugin.zip -Algorithm SHA256
-Get-Content .\bibman-orchestrator-antigravity-plugin.zip.sha256
+Get-FileHash .\bibman-orchestrator-claude-<version>.zip -Algorithm SHA256
+Get-Content .\bibman-orchestrator-claude-<version>.zip.sha256
 ```
 
 ---
@@ -30,7 +30,7 @@ Get-Content .\bibman-orchestrator-antigravity-plugin.zip.sha256
 Confirm cryptographically that a downloaded asset was compiled and packaged directly from the repository's GitHub Actions release workflow:
 
 ```bash
-gh attestation verify bibman-orchestrator-antigravity-plugin.zip --repo habibjassir/bibman-orchestrator
+gh attestation verify bibman-orchestrator-claude-<version>.zip --repo habibjassir/bibman-orchestrator
 gh attestation verify proofstack-gate-linux-x86_64 --repo habibjassir/bibman-orchestrator
 gh attestation verify proofstack-gate-windows-x86_64.exe --repo habibjassir/bibman-orchestrator
 gh attestation verify proofstack-gate-macos-arm64 --repo habibjassir/bibman-orchestrator

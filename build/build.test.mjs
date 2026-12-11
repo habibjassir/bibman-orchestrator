@@ -1038,3 +1038,33 @@ describe('Per-role models — bibman.config.json (ADR 001, increment 3)', () => 
     assert.equal(missing.status, 2);
   });
 });
+
+describe('Release layout (ADR 001, increment 4)', () => {
+  it('the agents bundle keeps everything under .agents/ so extracting it never touches project files', () => {
+    const out = path.join(makeTempDest(), 'agents');
+    assert.equal(runInstaller(['bundle', '--target', 'agents', '--out', out]).status, 0);
+    assert.deepEqual(fs.readdirSync(out), ['.agents']);
+    assert.ok(fs.existsSync(path.join(out, '.agents', 'bibman-orchestrator', 'LICENSE')));
+    assert.ok(fs.existsSync(path.join(out, '.agents', 'bibman-orchestrator', 'README.md')));
+  });
+
+  it('the release workflow packages one zip per harness and checks the tag against the manifest version', () => {
+    const wf = fs.readFileSync(path.resolve(__dirname, '..', '.github', 'workflows', 'rust-release.yml'), 'utf8');
+    assert.match(wf, /for TARGET in claude antigravity agents; do/);
+    assert.match(wf, /bibman-orchestrator-\$\{TARGET\}-\$\{VERSION\}\.zip/);
+    assert.match(wf, /does not match manifest version/);
+    assert.match(wf, /subject-path: dist-plugin\/\*\.zip/);
+    assert.doesNotMatch(wf, /bibman-orchestrator-antigravity-plugin\.zip/);
+  });
+});
+
+describe('skills CLI discovery', () => {
+  it('skills.sh.json points the skills CLI at src/skills, where every SKILL.md lives', () => {
+    const root = path.resolve(__dirname, '..');
+    const cfg = JSON.parse(fs.readFileSync(path.join(root, 'skills.sh.json'), 'utf8'));
+    assert.deepEqual(cfg.paths, ['./src/skills']);
+    for (const skill of ['orchestrator', 'proofstack', 'security-audit', 'telemetry']) {
+      assert.ok(fs.existsSync(path.join(root, 'src', 'skills', skill, 'SKILL.md')), skill);
+    }
+  });
+});

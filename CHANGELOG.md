@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Changed
+- **One release zip per harness ([ADR 001](docs/decisiones/001-harness-specific-bundles.md), increment 4):**
+  - The release workflow publishes `bibman-orchestrator-claude-<version>.zip`, `bibman-orchestrator-antigravity-<version>.zip`, and `bibman-orchestrator-agents-<version>.zip`, each with checksums and attestations. They replace the single `bibman-orchestrator-antigravity-plugin.zip`.
+  - The job fails when the tag does not match the manifest version.
+  - The agents zip extracts to `.agents/` only, with its README and LICENSE under `.agents/bibman-orchestrator/`, so the project's own files are never overwritten.
+- **`npx skills add` keeps finding the skills:** a new `skills.sh.json` declares `./src/skills` as a custom path for the `skills` CLI, since skills no longer live in a standard `skills/` folder.
 - **Neutral source and one bundle per harness ([ADR 001](docs/decisiones/001-harness-specific-bundles.md), increment 1):**
   - `skills/` moved to `src/skills/`, and `agents/` to `src/roles/` with neutral frontmatter (`access`, `tier`, `maxTurns`; no `tools` or `model`).
   - The role catalog and the presets are split into `src/roles.json` and `src/presets.json`, and the manifests moved to `src/manifests/`.
