@@ -23,8 +23,7 @@ Planned capabilities and engine implementations for the skills pack.
 
 ## Planned
 
-1. **Harness-specific bundles from a neutral source ([ADR 001](decisiones/001-harness-specific-bundles.md)):** remaining increments, in order (the neutral `src/`, `build.mjs bundle`, and the mix-up guards are done):
-   - per-role models through `bibman.config.json`;
+1. **Harness-specific bundles from a neutral source ([ADR 001](decisiones/001-harness-specific-bundles.md)):** remaining increment (the neutral `src/`, `build.mjs bundle`, the mix-up guards, and per-role models are done):
    - three release zips named by harness.
 
    Motivation: the only plugin zip in the release targets Antigravity, and uploading it to Claude Code left every custom agent without tools.

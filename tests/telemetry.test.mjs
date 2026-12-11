@@ -790,3 +790,27 @@ describe('Telemetry Offline Overhead — measured vs NOT_MEASURED', () => {
     assert.equal(missing.status, 2);
   });
 });
+
+describe('Telemetry modelSource from .agents/roles.json', () => {
+  it('reports modelSource from roles.json and marks older files as unknown', () => {
+    const ws = makeTempDir();
+    fs.mkdirSync(path.join(ws, '.agents'));
+    fs.writeFileSync(
+      path.join(ws, '.agents', 'roles.json'),
+      JSON.stringify({
+        schemaVersion: '1.0',
+        tiers: { highTier: 'inherit' },
+        roles: {
+          reviewer: { skill: 'orchestrator', tier: 'midTier', model: 'opus', modelSource: 'role', access: 'read-only-exec' },
+          explorer: { skill: 'orchestrator', tier: 'readOnly', model: 'sonnet', access: 'read-only' }
+        }
+      })
+    );
+    const declared = telemetry.resolveDeclaredModels(ws);
+    assert.equal(declared.roles.reviewer.modelSource, 'role');
+    assert.equal(declared.roles.explorer.modelSource, 'unknown');
+    const res = runTelemetryCli(['models', '--workspace', ws]);
+    assert.equal(res.status, 0);
+    assert.match(res.stdout, /reviewer \(orchestrator, midTier\): declared=opus \| modelSource=role/);
+  });
+});

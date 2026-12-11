@@ -21,6 +21,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  *   tier: TierName,
  *   access: string,
  *   declaredModel: string,
+ *   modelSource: string,
  *   inheritsSessionModel: boolean,
  *   source: string,
  *   budget?: RunBudget | null
@@ -561,6 +562,7 @@ export function resolveDeclaredModels(workspaceDir, opts = {}) {
         tier: spec.tier,
         access: spec.access,
         declaredModel: model,
+        modelSource: 'preset',
         inheritsSessionModel: model === 'inherit',
         source: `preset:${opts.preset}`,
         budget: catalogRoleBudget(catalog, roleName)
@@ -594,6 +596,8 @@ export function resolveDeclaredModels(workspaceDir, opts = {}) {
         tier: r.tier || 'highTier',
         access: String(r.access || 'read-only'),
         declaredModel,
+        // modelSource comes from build.mjs (role | tier | preset); older roles.json files have none.
+        modelSource: typeof r.modelSource === 'string' ? r.modelSource : 'unknown',
         inheritsSessionModel: declaredModel === 'inherit',
         source: '.agents/roles.json',
         budget:
@@ -639,6 +643,7 @@ export function resolveDeclaredModels(workspaceDir, opts = {}) {
         tier: spec.tier,
         access: spec.access,
         declaredModel,
+        modelSource: 'agent-file',
         inheritsSessionModel: declaredModel === 'inherit',
         source: `${relDir}/${entry.name}`,
         budget: catalogRoleBudget(catalog, roleName)
@@ -1473,7 +1478,9 @@ function renderHumanReport(payload) {
     );
     lines.push('- Declared Subagent Roles:');
     for (const [roleName, spec] of Object.entries(dec.roles)) {
-      lines.push(`  - ${roleName} (${spec.skill}, ${spec.tier}): declared=${spec.declaredModel}`);
+      lines.push(
+        `  - ${roleName} (${spec.skill}, ${spec.tier}): declared=${spec.declaredModel} | modelSource=${spec.modelSource}`
+      );
     }
     if (rec.subagentInvocations.length > 0) {
       lines.push('- Observed Subagent Invocations:');

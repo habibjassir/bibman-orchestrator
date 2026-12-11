@@ -54,7 +54,17 @@ Statuses: `OK`, `OK_HARNESS_NOT_DETECTED`, `HARNESS_MISMATCH` (exit 1), or `INVA
 
 ---
 
-## 4. Portable Multi-Provider Installer (`build/build.mjs`)
+## 4. Choosing the Model of Each Role
+
+Any bundle or project install accepts `--config bibman.config.json` to set models per tier or per role (for example `reviewer` on a stronger model and `explorer` on a local one). See [build/README.md](../build/README.md#per-role-models-bibmanconfigjson) for the format and precedence.
+
+```bash
+node build/build.mjs bundle --target agents --config bibman.config.json
+```
+
+---
+
+## 5. Portable Multi-Provider Installer (`build/build.mjs`)
 
 Use [build/build.mjs](../build/build.mjs) to package skills, `.gitignore` rules (`.proofstack/`), model-tier presets, rewritten gate commands, and gate engine bindings (`node`, `ts`, `rust`) for any target layout:
 
