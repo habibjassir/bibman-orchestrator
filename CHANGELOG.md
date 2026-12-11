@@ -6,6 +6,44 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.0-rc.2] - 2026-12-11
+
+### Changed
+- **One release zip per harness ([ADR 001](docs/decisiones/001-harness-specific-bundles.md), increment 4):**
+  - The release workflow publishes `bibman-orchestrator-claude-<version>.zip`, `bibman-orchestrator-antigravity-<version>.zip`, and `bibman-orchestrator-agents-<version>.zip`, each with checksums and attestations. They replace the single `bibman-orchestrator-antigravity-plugin.zip`.
+  - The job fails when the tag does not match the manifest version.
+  - The agents zip extracts to `.agents/` only, with its README and LICENSE under `.agents/bibman-orchestrator/`, so the project's own files are never overwritten.
+- **`npx skills add` keeps finding the skills:** a new `skills.sh.json` declares `./src/skills` as a custom path for the `skills` CLI, since skills no longer live in a standard `skills/` folder.
+- **Neutral source and one bundle per harness ([ADR 001](docs/decisiones/001-harness-specific-bundles.md), increment 1):**
+  - `skills/` moved to `src/skills/`, and `agents/` to `src/roles/` with neutral frontmatter (`access`, `tier`, `maxTurns`; no `tools` or `model`).
+  - The role catalog and the presets are split into `src/roles.json` and `src/presets.json`, and the manifests moved to `src/manifests/`.
+  - `adapters/install.mjs` became `build/build.mjs`, with a new `bundle --target claude|antigravity|agents` command that writes `dist/<target>/` (git-ignored). Each bundle carries only its own manifest and tool names.
+  - The repository root is no longer an installable plugin: build the bundle for your harness.
+  - `reviewer`, `formal-auditor`, and `security-auditor` now declare `read-only-exec`, the access they already used. In Antigravity, `explorer` and `security-scout` (`read-only`) no longer receive `run_command`. The Claude Code agents are unchanged.
+  - The release workflow builds the Antigravity zip with `build.mjs bundle`.
+- **Lower token use in `/orchestrator` without relaxing its gates:** `implementer` and `reviewer` now run on a new `midTier` (`sonnet` in the `default` and `tiered-strict` presets), with per-launch escalation to the high tier for security-sensitive or design-heavy units. The coordinator runs build, typecheck, lint, and tests directly with filtered output (the `verifier` agent becomes optional), remediation is followed by a delta review of the fix plus the prior findings, and remediation is capped at one cycle before asking. Plans size Work Units for cost (at most 3 implementers per wave, small units merged), briefs carry exact line ranges, and subagent reports are capped at about 20 lines. Lower `maxTurns` for `implementer` (25), `reviewer` (15), `explorer` (15), and `verifier` (10).
+- **`midTier` in presets and the installer:** `adapters/presets.json`, `adapters/install.mjs` (`--mid-model`), and `skills/telemetry/scripts/telemetry.mjs` accept an optional `midTier` that falls back to `highTier`, so presets that do not declare it (including `antigravity`) keep their previous models.
+
+### Fixed
+- **Claude Code subagent attribution in `/telemetry`:** `skills/telemetry/scripts/telemetry.mjs` pairs each `Agent`/`Task` launch with its transcript by identity (`agent-<agentId>.meta.json` `toolUseId`, or the launch result's `agentId`) instead of by order. Launches that errored or left no transcript are reported under `failedLaunches` rather than shifting every later label. Plugin-namespaced agent types (`<plugin>:<role>`) resolve to their declared role, and `<synthetic>` harness messages are no longer reported as a model or counted as steps.
+- **Offline overhead no longer reads as zero when unmeasured:** `analyzeOfflineOverhead` reports `measured: false` and the report prints `NOT_MEASURED` when no skills or agents were found. The new repeatable `--plugin-dir <path>` measures a plugin installed outside the workspace.
+
+### Added
+- **Issue forms:** GitHub Issues now offers a **Bug report** form (component, harness, version and zip, doctor output, reproduction) and a **Feature or requirement** form. Blank issues are disabled, and `CONTRIBUTING.md` describes both forms.
+- **Per-role models with `bibman.config.json` ([ADR 001](docs/decisiones/001-harness-specific-bundles.md), increment 3):**
+  - `build.mjs bundle` and `install` accept `--config <path>` to set models per tier or per role on any target.
+  - Precedence, highest first: role, then CLI tier flag, then config tier, then preset.
+  - Each resolved role carries a `modelSource` (`role`, `tier`, or `preset`), written to `.agents/roles.json` and shown by `/telemetry models`.
+  - Invalid configs fail with exit 2.
+- **Bundle guards ([ADR 001](docs/decisiones/001-harness-specific-bundles.md), increment 2):**
+  - Every bundle from `build.mjs bundle` carries a `bibman-bundle.json` harness marker and a zero-token `scripts/doctor.mjs`.
+  - The doctor reports `HARNESS_MISMATCH` when a bundle runs under another harness (for example, the Antigravity bundle in Claude Code), and `INVALID_BUNDLE` when its manifest or agent tool names belong to another harness.
+  - The build runs the same validation and fails instead of writing a mixed bundle.
+  - The Claude bundle is its own marketplace (`.claude-plugin/marketplace.json`), so `/plugin marketplace add <folder>` installs it persistently.
+  - The Antigravity marker notes that `maxTurns` is not enforced there.
+- **New-token totals in `/telemetry`:** the report adds `newTokens` (input + cache write + output + thinking) and `cacheReadTokens` next to the raw grand total.
+- **Default `--mode facts` closed-bundle pipeline for `/security-audit` (`preflight`, `commandExecs`, `inputEntries`, verdict cache):** Added single-step `audit-scan.mjs preflight` (combining `facts` + `scanSummary` + capped compact non-fixture pointers), zero-token `extractCommandExecs` and `extractInputEntries` extractors in `skills/security-audit/scripts/facts.mjs`, opt-in `--cache-dir` verdict caching by `bundleSha256` across `bundle` and `validate-verdicts`, and closed-bundle adjudication (`<= 2` rounds without search loops) as the default workflow in `skills/security-audit/SKILL.md`, `agents/security-auditor.md`, and `skills/security-audit/references/report-and-proofstack-bridge.md` (with `--mode deep` opt-in for open exploration).
+
 ## [0.3.0-rc.1] - 2026-12-10
 
 ### Added

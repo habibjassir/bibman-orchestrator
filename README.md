@@ -35,7 +35,7 @@
 
 ## What It Does
 
-Bibman Orchestrator is a harness-agnostic skills and verification pack (`skills/`, `agents/`, `plugin.json`, `.claude-plugin/plugin.json`) that runs **100% locally** with zero external runtime dependencies.
+Bibman Orchestrator is a harness-agnostic skills and verification pack (neutral source in `src/`, built into one bundle per harness by `build/build.mjs`) that runs **100% locally** with zero external runtime dependencies.
 
 | Skill | Purpose | Core Flow | Roles |
 | :--- | :--- | :--- | :--- |
@@ -58,12 +58,22 @@ npx skills add habibjassir/bibman-orchestrator
 
 ### Available Releases
 
-| Channel | Version | Status | Release Notes | Antigravity Plugin (`.zip`) |
+| Channel | Version | Status | Release Notes | Downloads |
 | :--- | :--- | :--- | :--- | :--- |
-| **Stable (Recommended)** | `v0.2.0` | Verified & tested | [v0.2.0](https://github.com/habibjassir/bibman-orchestrator/releases/tag/v0.2.0) | [Download v0.2.0 `.zip`](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.2.0/bibman-orchestrator-antigravity-plugin.zip) |
-| **Preview / Pre-release** | `v0.3.0-rc.1` | Release candidate | [v0.3.0-rc.1](https://github.com/habibjassir/bibman-orchestrator/releases/tag/v0.3.0-rc.1) | [Download v0.3.0-rc.1 `.zip`](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.3.0-rc.1/bibman-orchestrator-antigravity-plugin.zip) |
+| **Stable (Recommended)** | `v0.2.0` | Verified & tested | [v0.2.0](https://github.com/habibjassir/bibman-orchestrator/releases/tag/v0.2.0) | [Antigravity `.zip`](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.2.0/bibman-orchestrator-antigravity-plugin.zip) |
+| **Preview / Pre-release** | `v0.3.0-rc.2` | Release candidate | [v0.3.0-rc.2](https://github.com/habibjassir/bibman-orchestrator/releases/tag/v0.3.0-rc.2) | [Claude Code](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.3.0-rc.2/bibman-orchestrator-claude-0.3.0-rc.2.zip) · [Antigravity](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.3.0-rc.2/bibman-orchestrator-antigravity-0.3.0-rc.2.zip) · [Other harnesses](https://github.com/habibjassir/bibman-orchestrator/releases/download/v0.3.0-rc.2/bibman-orchestrator-agents-0.3.0-rc.2.zip) |
 
-> **Note:** GitHub `releases/latest` remains pinned to the verified **Stable** release while hyphenated tags (`v0.3.0-rc.1`) are published as Pre-releases. Note that `npx skills add` installs the latest commit on `main`.
+Starting with `v0.3.0-rc.2`, each release publishes one zip per harness. Download only the one for your harness:
+
+| Harness | Asset | Install |
+| :--- | :--- | :--- |
+| Claude Code | `bibman-orchestrator-claude-<version>.zip` | Upload it in the Claude desktop app's plugin screen, or extract it and run `/plugin marketplace add <folder>` then `/plugin install bibman-orchestrator@bibman` |
+| Antigravity | `bibman-orchestrator-antigravity-<version>.zip` | Extract it into its own folder inside `~/.gemini/config/plugins/` |
+| Any other harness | `bibman-orchestrator-agents-<version>.zip` | Extract it at your project root (creates `.agents/`) |
+
+`v0.2.0` only includes the Antigravity zip; do not load it in Claude Code. Each bundle ships `scripts/doctor.mjs`, which reports when a bundle runs under the wrong harness.
+
+> **Note:** GitHub `releases/latest` remains pinned to the verified **Stable** release while hyphenated tags (`v0.3.0-rc.2`) are published as Pre-releases. Note that `npx skills add` installs the latest commit on `main`.
 
 - **Antigravity (drop-in, no terminal):** Download the `.zip` from the channel you want above (or browse [GitHub Releases](https://github.com/habibjassir/bibman-orchestrator/releases)) and extract it inside `~/.gemini/config/plugins/` (so `plugin.json` sits one level inside `plugins/<folder>/plugin.json`).
 - **More providers & custom tiers:** See [docs/installation.md](docs/installation.md) for Claude Code, `--target antigravity|claude|open-skills|dual`, presets, and engine selection (`node`, `ts`, `rust`).
@@ -95,7 +105,7 @@ npx skills add habibjassir/bibman-orchestrator
 | Topic | Document |
 | :--- | :--- |
 | Workflows, diagrams, playbooks & subagent roles | [docs/workflows.md](docs/workflows.md) |
-| Provider setup & portable installer (`adapters/install.mjs`) | [docs/installation.md](docs/installation.md) |
+| Provider setup & portable installer (`build/build.mjs`) | [docs/installation.md](docs/installation.md) |
 | Gate engines (`Node`, `TS`, `Rust`), repo tree & test commands | [docs/engines-and-testing.md](docs/engines-and-testing.md) |
 | Architecture & deterministic shield internals | [docs/architecture.md](docs/architecture.md) |
 | Release checksums, Sigstore provenance & verification | [docs/signing-and-verification.md](docs/signing-and-verification.md) |

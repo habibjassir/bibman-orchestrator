@@ -6,13 +6,13 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import * as auditScan from '../skills/security-audit/scripts/audit-scan.mjs';
+import * as auditScan from '../src/skills/security-audit/scripts/audit-scan.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
-const AUDIT_CLI = path.join(REPO_ROOT, 'skills', 'security-audit', 'scripts', 'audit-scan.mjs');
-const GATE_CLI = path.join(REPO_ROOT, 'skills', 'proofstack', 'scripts', 'gate.mjs');
+const AUDIT_CLI = path.join(REPO_ROOT, 'src', 'skills', 'security-audit', 'scripts', 'audit-scan.mjs');
+const GATE_CLI = path.join(REPO_ROOT, 'src', 'skills', 'proofstack', 'scripts', 'gate.mjs');
 
 /** @type {string[]} */
 const tempDirs = [];
@@ -603,6 +603,143 @@ describe('Security Audit Facts Pipeline — Extractors, Bundler, Verdict Validat
     assert.equal(badData.errors.length, 2);
   });
 
+  it('extractCommandExecs classifies safe argv execs vs shell:true / execSync / raw_arg in JS/TS and Rust', () => {
+    const jsCode = [
+      'import { spawnSync, execSync } from "node:child_process";',
+      'spawnSync("git", ["status"], { cwd });',
+      'spawnSync(item.cmd, { cwd, shell: true });',
+      'execSync(`echo ${x}`);'
+    ].join('\n');
+    const jsRes = auditScan.extractCommandExecs('src/runner.mjs', jsCode);
+    assert.ok(jsRes);
+    assert.equal(jsRes.hasShellExec, true);
+    assert.deepEqual(
+      jsRes.execs.map((e) => [e.kind, e.shellMode]),
+      [
+        ['spawnSync', 'argv-array'],
+        ['spawnSync', 'shell:true'],
+        ['execSync', 'shell-string']
+      ]
+    );
+
+    const rsCode = 'let _ = Command::new("git").arg("status");\nlet _ = Command::new("cmd").raw_arg("/C foo");\n';
+    const rsRes = auditScan.extractCommandExecs('src/main.rs', rsCode);
+    assert.ok(rsRes);
+    assert.equal(rsRes.hasShellExec, true);
+    assert.deepEqual(
+      rsRes.execs.map((e) => e.shellMode),
+      ['argv', 'shell-subcommand']
+    );
+  });
+
+  it('extractInputEntries extracts CLI, env, JSON, file, and GitHub Actions workflow triggers', () => {
+    const jsRes = auditScan.extractInputEntries(
+      'src/cli.mjs',
+      'const { flags } = parseArgs(process.argv.slice(2));\nconst tok = process.env.TOK;\nconst d = JSON.parse(fs.readFileSync(p, "utf8"));\n'
+    );
+    assert.ok(jsRes);
+    assert.deepEqual(
+      jsRes.sources.map((s) => s.kind),
+      ['cli-args', 'env-vars', 'file-read', 'json-parse']
+    );
+
+    const wfRes = auditScan.extractInputEntries(
+      '.github/workflows/pr.yml',
+      'on: pull_request_target\nrun: echo "${{ github.event.pull_request.title }}"\n'
+    );
+    assert.ok(wfRes);
+    assert.deepEqual(
+      wfRes.sources.map((s) => s.kind).sort(),
+      ['pull-request-target', 'workflow-event-expr']
+    );
+  });
+
+  it('preflight CLI returns 1-step facts + scanSummary + capped nonFixturePointers without disk writes', () => {
+    const repo = makeTempRepo();
+    fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(repo, 'tests'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'src', 'run.mjs'), 'const a = eval(rawInput);\nexport const x = map[k];\n', 'utf8');
+    fs.writeFileSync(path.join(repo, 'tests', 'mock.test.mjs'), 'const t = eval("ok");\n', 'utf8');
+    spawnSync('git', ['add', '.'], { cwd: repo });
+    spawnSync('git', ['commit', '-m', 'chore: mixed'], { cwd: repo });
+
+    const res = runAuditCli(['preflight', '--workspace', repo, '--max-pointers', '5', '--json']);
+    assert.equal(res.status, 0, res.stderr);
+    const data = JSON.parse(res.stdout);
+    assert.equal(data.schemaVersion, '1.0');
+    assert.ok(data.estimatedTokens > 0);
+    assert.ok(Array.isArray(data.facts.fsOps));
+    assert.ok(Array.isArray(data.facts.commandExecs));
+    assert.ok(Array.isArray(data.facts.inputEntries));
+    assert.equal(data.scanSummary.pointersCount, 2);
+    assert.equal(data.scanSummary.fixturePointers, 1);
+    assert.equal(data.nonFixturePointers.length, 1);
+    assert.equal(data.nonFixturePointers[0].file, 'src/run.mjs');
+    assert.equal(data.nonFixturePointers[0].maskedExcerpt, undefined);
+    assert.equal(spawnSync('git', ['status', '--porcelain'], { cwd: repo, encoding: 'utf8' }).stdout.trim(), '');
+  });
+
+  it('bundle and validate-verdicts cache verdicts by bundleSha256 only when --cache-dir is passed', () => {
+    const repo = makeTempRepo();
+    const cacheDir = path.join(os.tmpdir(), `bibman-verdict-cache-${process.pid}-${Date.now()}`);
+    tempDirs.push(cacheDir);
+    fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'src', 'app.mjs'), 'export function f(x) {\n  return eval(x);\n}\n', 'utf8');
+
+    const b1 = JSON.parse(
+      runAuditCli(['bundle', '--workspace', repo, '--id', 'HYP-01', '--range', 'src/app.mjs:1-3', '--cache-dir', cacheDir, '--json']).stdout
+    );
+    assert.equal(b1.cache.enabled, true);
+    assert.equal(b1.cache.misses, 1);
+    assert.equal(b1.hypotheses[0].cached, false);
+    assert.equal(fs.existsSync(cacheDir), false, 'bundle must stay read-only even with --cache-dir');
+
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const bundlePath = path.join(cacheDir, 'bundle.json');
+    fs.writeFileSync(bundlePath, JSON.stringify(b1), 'utf8');
+    const verdictsPath = path.join(cacheDir, 'verdicts.json');
+    fs.writeFileSync(
+      verdictsPath,
+      JSON.stringify({
+        verdicts: [
+          {
+            id: 'HYP-01',
+            status: 'CONFIRMED',
+            severity: 'High',
+            citations: [{ file: 'src/app.mjs', line: 2 }],
+            summary: 'eval on untrusted arg'
+          }
+        ]
+      }),
+      'utf8'
+    );
+
+    const valRes = runAuditCli([
+      'validate-verdicts',
+      '--workspace',
+      repo,
+      '--verdicts',
+      verdictsPath,
+      '--bundle',
+      bundlePath,
+      '--cache-dir',
+      cacheDir,
+      '--json'
+    ]);
+    assert.equal(valRes.status, 0, valRes.stderr);
+    const valJson = JSON.parse(valRes.stdout);
+    assert.equal(valJson.valid, true);
+    assert.equal(valJson.cache.stored, 1);
+
+    // Re-running bundle with same code hits cached verdict
+    const b2 = JSON.parse(
+      runAuditCli(['bundle', '--workspace', repo, '--id', 'HYP-01', '--range', 'src/app.mjs:1-3', '--cache-dir', cacheDir, '--json']).stdout
+    );
+    assert.equal(b2.cache.hits, 1);
+    assert.equal(b2.hypotheses[0].cached, true);
+    assert.equal(b2.hypotheses[0].cachedVerdict.status, 'CONFIRMED');
+  });
+
   it('SEC-03: rejects Object.prototype CLI flags (toString, constructor) cleanly with CONFIG_ERROR exit 2', () => {
     for (const badFlag of ['--toString', '--constructor']) {
       const res = runAuditCli(['scan', '--workspace', REPO_ROOT, badFlag, 'foo']);
@@ -611,18 +748,22 @@ describe('Security Audit Facts Pipeline — Extractors, Bundler, Verdict Validat
     }
   });
 
-  it('Self-benchmark: repository facts verify remediated SEC-01/02/03 state in < 10k estimated tokens', () => {
-    const res = runAuditCli(['facts', '--workspace', REPO_ROOT, '--json']);
+  it('Self-benchmark: repository preflight & facts verify SEC-01/02/03 and new extractors in < 10k tokens', () => {
+    const res = runAuditCli(['preflight', '--workspace', REPO_ROOT, '--json']);
     assert.equal(res.status, 0, res.stderr);
-    const facts = JSON.parse(res.stdout);
+    const preflight = JSON.parse(res.stdout);
+    const facts = preflight.facts;
 
+    assert.ok(preflight.estimatedTokens > 0 && preflight.estimatedTokens < 10000, `Unexpected preflight token count: ${preflight.estimatedTokens}`);
     assert.ok(facts.estimatedTokens > 0 && facts.estimatedTokens < 10000, `Unexpected facts token count: ${facts.estimatedTokens}`);
     assert.equal(facts.cache.enabled, false);
+    assert.ok(facts.commandExecs.length >= 1, 'Expected commandExecs entries in repo');
+    assert.ok(facts.inputEntries.length >= 1, 'Expected inputEntries entries in repo');
 
     // SEC-01 remediated: all Protocol v1 gate files use symlink-aware ops (lstatSync / symlink_metadata)
     const fsByFile = Object.fromEntries(facts.fsOps.map((f) => [f.file, f]));
     for (const gateFile of [
-      'skills/proofstack/scripts/gate.mjs',
+      'src/skills/proofstack/scripts/gate.mjs',
       'engines/ts/gate.ts',
       'engines/rust/src/main.rs',
       'engines/rust/src/protocol.rs'
@@ -635,7 +776,7 @@ describe('Security Audit Facts Pipeline — Extractors, Bundler, Verdict Validat
     // SEC-02 remediated: parity matrix shows zero scanMode / scan-mode / target drift on engines/ts/gate.ts
     assert.ok(facts.parityMatrix.length >= 1);
     const gateGroup = facts.parityMatrix.find(
-      (g) => g.files.includes('engines/ts/gate.ts') && g.files.includes('skills/proofstack/scripts/gate.mjs')
+      (g) => g.files.includes('engines/ts/gate.ts') && g.files.includes('src/skills/proofstack/scripts/gate.mjs')
     );
     assert.ok(gateGroup, 'Expected auto-detected multi-engine parity group');
     const missingInTs = gateGroup.divergences
@@ -648,10 +789,10 @@ describe('Security Audit Facts Pipeline — Extractors, Bundler, Verdict Validat
     // SEC-03 remediated: no unguarded dictionary lookups remain in CLI tools
     const dictFiles = new Set(facts.dictLookups.map((d) => d.file));
     for (const targetFile of [
-      'adapters/install.mjs',
-      'skills/proofstack/scripts/gate.mjs',
+      'build/build.mjs',
+      'src/skills/proofstack/scripts/gate.mjs',
       'engines/ts/gate.ts',
-      'skills/telemetry/scripts/telemetry.mjs',
+      'src/skills/telemetry/scripts/telemetry.mjs',
       'packaging/homebrew/render-formula.mjs'
     ]) {
       assert.equal(dictFiles.has(targetFile), false, `Unexpected unguarded dictLookups in ${targetFile}`);

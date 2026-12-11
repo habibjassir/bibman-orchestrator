@@ -1,0 +1,19 @@
+{
+  "name": "bibman-orchestrator",
+  "displayName": "Bibman Orchestrator",
+  "description": "Formal-first wave orchestration (/orchestrator), deterministic LAWS/PROOF verification gates (/proofstack), adversarial security auditing (/security-audit), and multi-harness model & token telemetry (/telemetry) with zero external dependencies.",
+  "version": "0.3.0-rc.2",
+  "logo": "assets/logo-dark.png",
+  "author": {
+    "name": "habibjassir",
+    "url": "https://github.com/habibjassir"
+  },
+  "homepage": "https://github.com/habibjassir/bibman-orchestrator",
+  "repository": "https://github.com/habibjassir/bibman-orchestrator",
+  "suggestedPrompts": [
+    "Use /orchestrator to plan parallel dependency-ordered waves with disjoint Owned Files and an approval gate",
+    "Use /proofstack bugfix to freeze a failing regression test first and verify the fix with the deterministic gate",
+    "Use /security-audit to run a 0-token pre-scan and 4-proof adversarial audit across code, protocols, secrets, and CI workflows",
+    "Use /telemetry to inspect declared vs. observed models and progressive token consumption"
+  ]
+}

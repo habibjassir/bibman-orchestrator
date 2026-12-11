@@ -1,0 +1,71 @@
+---
+name: telemetry
+description: Zero-dependency multi-harness model visibility and token consumption analyzer. Distinguishes declared preset/role models from actual observed models in local transcripts (Antigravity, Claude Code, Codex, Gemini CLI) and separates real transcript token usage from progressive-disclosure offline skill/agent/gate token overhead.
+argument-hint: "[models | tokens | report] [--transcript <path>]"
+disable-model-invocation: false
+---
+
+# Telemetry — Model Visibility & Token Consumption
+
+Inspect **which models are declared vs. actually executing** across High-Tier coordinators and subagents, and measure **how many tokens the harness consumes** (separating exact transcript counters from deterministic offline skill/reference/gate overhead) — locally and with zero external dependencies.
+
+---
+
+## Core Principles
+
+1. **Declared vs. Observed Separation:** Never conflate static configuration (`.agents/roles.json`, `agents/*.md` frontmatter, or `adapters/presets.json`) with actual runtime execution. When a harness does not expose a transcript or model field, report `UNVERIFIED_BY_HARNESS` instead of guessing.
+2. **Real Tokens vs. Estimated Offline Overhead:** Keep observed session counters (`input`, `cache_read`, `cache_write`, `output`, `thinking`) strictly distinct from offline lexical estimates (`~tokens` + exact UTF-8 bytes across progressive-disclosure layers `L0`–`L4`). Mark derived percentages (`cacheHitRatePct`, `delegatedTokenSharePct`) explicitly as derived.
+3. **Workspace-Scoped Privacy by Default:** `skills/telemetry/scripts/telemetry.mjs` reads **only** the target workspace and explicit `--transcript <path>` arguments by default, never scanning home directories unless `--discover-local` is explicitly passed, and automatically redacts user paths as `<HOME>/...`.
+
+---
+
+## Workflow
+
+### 1. Run Zero-Token Deterministic CLI First
+
+Execute `skills/telemetry/scripts/telemetry.mjs` directly via shell before summarizing:
+
+- **Combined Model & Token Report (default for `/telemetry`):**
+  ```bash
+  node skills/telemetry/scripts/telemetry.mjs report --json
+  ```
+- **With an Explicit Session Transcript (when known in the current harness, e.g., Antigravity `transcript.jsonl` or Claude Code session `.jsonl`):**
+  ```bash
+  node skills/telemetry/scripts/telemetry.mjs report --transcript "<path-to-transcript>" --json
+  ```
+- **Opt-In Local Session Discovery (only if requested by the operator):**
+  ```bash
+  node skills/telemetry/scripts/telemetry.mjs report --discover-local --json
+  ```
+- **Focused Subcommands:**
+  ```bash
+  node skills/telemetry/scripts/telemetry.mjs models [--preset <name>] [--transcript <path>] [--json]
+  node skills/telemetry/scripts/telemetry.mjs tokens [--context-window 200000] [--transcript <path>] [--plugin-dir <path>] [--json]
+  ```
+- **Plugin installed outside the workspace:** pass `--plugin-dir <path>` (repeatable) so Layer A measures the installed skills and agents. Without it, Layer A reports `NOT_MEASURED` instead of zeros.
+
+### 2. Present the Structured Telemetry Summary
+
+Format the output into two clear sections without leaking unredacted `<HOME>` workstation paths:
+
+1. **Model Execution Matrix:**
+   - **High-Tier Coordinator:** Declared model (`inherit` or explicit ID), observed model(s) from transcript, and reconciliation status (`MATCH`, `INHERITED_RESOLVED`, `OVERRIDE_OR_DRIFT`, or `UNVERIFIED_BY_HARNESS`).
+   - **Subagents:** Per-role declared tier/model (with `modelSource`: `role`, `tier`, or `preset` from a `.agents/roles.json` built with `bibman.config.json`; `agent-file` or `unknown` otherwise) vs. observed subagent runs (resolving child transcripts automatically for Antigravity `invoke_subagent` and Claude Code `subagents/*.jsonl`). Claude Code runs are paired with their launch by identity (`agent-<id>.meta.json` `toolUseId`, or the launch result's `agentId`), never by order. Launches that errored or left no transcript are listed apart as failed launches with 0 tokens.
+   - **Budget verdict (separate from the model status):** `budgetStatus` is `WITHIN_BUDGET`, `OVER_BUDGET` (with each breached metric, its limit and the observed value), `NO_BUDGET`, or `UNVERIFIED_BY_HARNESS`. Budgets come from `coordinatorBudget` and `roles.<name>.budget` in `adapters/presets.json` (copied into `.agents/roles.json` on install, which may override them): `maxSteps`, `maxTotalTokens`, and `maxAvgContextTokens`, where average context per step = (`input` + `cache_read` + `cache_write`) / steps. Invalid budget values are a configuration error (exit `2`), never ignored.
+2. **Token Consumption Breakdown:**
+   - **Layer A — Offline Progressive Overhead (Estimated):**
+     - `L0` Catalog frontmatter (`name` + `description`, always active per turn)
+     - `L1` `SKILL.md` bodies (loaded only when a skill activates)
+     - `L2` `references/` & `playbooks/` (loaded on demand)
+     - `L3` `agents/*.md` prompts (loaded inside isolated subagent windows)
+     - `L4` `.proofstack/*.json` receipts & manifests
+     - Excluded zero-token deterministic scripts (`scripts/*.mjs` byte size)
+   - **Layer B — Observed Session Tokens (Exact from Transcript, when available):**
+     - High-Tier Coordinator vs. Subagents (`input`, `cache_read`, `cache_write`, `output`, `thinking`, `total`) plus derived `cacheHitRatePct` and `delegatedTokenSharePct`.
+     - **New tokens** (`input` + `cache_write` + `output` + `thinking`) next to the raw total: cache re-reads dominate the raw total, while new tokens are what each step actually adds. Harness-generated `<synthetic>` messages are not counted as a model or as steps.
+
+---
+
+## Reference Map
+
+- Supported transcript formats, reconciliation statuses, and progressive-disclosure layers: [references/transcript-schemas.md](references/transcript-schemas.md)
