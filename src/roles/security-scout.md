@@ -1,16 +1,8 @@
 ---
 name: security-scout
 description: Fast read-only security surface and threat-vector scout for /security-audit. Maps trust boundaries, untrusted inputs, protocol state transitions, permission checks, secrets/privacy hygiene, and CI/workflow risks for a focused slice with exact file:line citations.
-model: sonnet
-tools:
-  - Read
-  - Grep
-  - Glob
-disallowedTools:
-  - Write
-  - Edit
-  - NotebookEdit
-  - Bash
+access: read-only
+tier: readOnly
 maxTurns: 12
 ---
 

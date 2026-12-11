@@ -6,13 +6,13 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import * as auditScan from '../skills/security-audit/scripts/audit-scan.mjs';
+import * as auditScan from '../src/skills/security-audit/scripts/audit-scan.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
-const AUDIT_CLI = path.join(REPO_ROOT, 'skills', 'security-audit', 'scripts', 'audit-scan.mjs');
-const GATE_CLI = path.join(REPO_ROOT, 'skills', 'proofstack', 'scripts', 'gate.mjs');
+const AUDIT_CLI = path.join(REPO_ROOT, 'src', 'skills', 'security-audit', 'scripts', 'audit-scan.mjs');
+const GATE_CLI = path.join(REPO_ROOT, 'src', 'skills', 'proofstack', 'scripts', 'gate.mjs');
 
 /** @type {string[]} */
 const tempDirs = [];
@@ -763,7 +763,7 @@ describe('Security Audit Facts Pipeline — Extractors, Bundler, Verdict Validat
     // SEC-01 remediated: all Protocol v1 gate files use symlink-aware ops (lstatSync / symlink_metadata)
     const fsByFile = Object.fromEntries(facts.fsOps.map((f) => [f.file, f]));
     for (const gateFile of [
-      'skills/proofstack/scripts/gate.mjs',
+      'src/skills/proofstack/scripts/gate.mjs',
       'engines/ts/gate.ts',
       'engines/rust/src/main.rs',
       'engines/rust/src/protocol.rs'
@@ -776,7 +776,7 @@ describe('Security Audit Facts Pipeline — Extractors, Bundler, Verdict Validat
     // SEC-02 remediated: parity matrix shows zero scanMode / scan-mode / target drift on engines/ts/gate.ts
     assert.ok(facts.parityMatrix.length >= 1);
     const gateGroup = facts.parityMatrix.find(
-      (g) => g.files.includes('engines/ts/gate.ts') && g.files.includes('skills/proofstack/scripts/gate.mjs')
+      (g) => g.files.includes('engines/ts/gate.ts') && g.files.includes('src/skills/proofstack/scripts/gate.mjs')
     );
     assert.ok(gateGroup, 'Expected auto-detected multi-engine parity group');
     const missingInTs = gateGroup.divergences
@@ -789,10 +789,10 @@ describe('Security Audit Facts Pipeline — Extractors, Bundler, Verdict Validat
     // SEC-03 remediated: no unguarded dictionary lookups remain in CLI tools
     const dictFiles = new Set(facts.dictLookups.map((d) => d.file));
     for (const targetFile of [
-      'adapters/install.mjs',
-      'skills/proofstack/scripts/gate.mjs',
+      'build/build.mjs',
+      'src/skills/proofstack/scripts/gate.mjs',
       'engines/ts/gate.ts',
-      'skills/telemetry/scripts/telemetry.mjs',
+      'src/skills/telemetry/scripts/telemetry.mjs',
       'packaging/homebrew/render-formula.mjs'
     ]) {
       assert.equal(dictFiles.has(targetFile), false, `Unexpected unguarded dictLookups in ${targetFile}`);

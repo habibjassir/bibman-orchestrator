@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '../..');
-const DEFAULT_NODE_GATE = path.join(REPO_ROOT, 'skills/proofstack/scripts/gate.mjs');
+const DEFAULT_NODE_GATE = path.join(REPO_ROOT, 'src/skills/proofstack/scripts/gate.mjs');
 const CUSTOM_ENGINE_CMD = process.env.PROOFSTACK_ENGINE_CMD || '';
 
 /**
@@ -1154,7 +1154,7 @@ describe('Proofstack Protocol v1 — CLI Conformance', () => {
 });
 
 if (!CUSTOM_ENGINE_CMD) {
-  const gate = await import('../../skills/proofstack/scripts/gate.mjs');
+  const gate = await import('../../src/skills/proofstack/scripts/gate.mjs');
 
   describe('Node.js 18+ Engine — Pure Function Unit Tests', () => {
     it('normalizeRelPath normalizes slashes and rejects absolute/escaping paths', () => {

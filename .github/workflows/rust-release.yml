@@ -96,7 +96,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist-plugin
-          node adapters/install.mjs install --dest dist-plugin/bibman-orchestrator --target antigravity --preset antigravity --engine node
+          node build/build.mjs bundle --target antigravity --out dist-plugin/bibman-orchestrator --preset antigravity --engine node
           (cd dist-plugin/bibman-orchestrator && zip -r -q ../bibman-orchestrator-antigravity-plugin.zip .)
           rm -rf dist-plugin/bibman-orchestrator
           (cd dist-plugin && sha256sum bibman-orchestrator-antigravity-plugin.zip > bibman-orchestrator-antigravity-plugin.zip.sha256)

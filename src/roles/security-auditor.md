@@ -1,16 +1,8 @@
 ---
 name: security-auditor
 description: High-Tier strictly read-only adversarial verifier for /security-audit. Attempts to disprove every candidate security hypothesis against real code paths, upstream guards, and exact file:line evidence before admitting any Confirmed Finding.
-model: inherit
-tools:
-  - Read
-  - Grep
-  - Glob
-  - Bash
-disallowedTools:
-  - Write
-  - Edit
-  - NotebookEdit
+access: read-only-exec
+tier: highTier
 maxTurns: 10
 ---
 

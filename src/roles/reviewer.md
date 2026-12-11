@@ -1,16 +1,8 @@
 ---
 name: reviewer
 description: Independent read-only code reviewer. Audits git diffs against the approved plan, interface contracts, edge cases, security, and scope discipline, returning severity-ranked findings with exact file and line citations.
-model: sonnet
-tools:
-  - Read
-  - Grep
-  - Glob
-  - Bash
-disallowedTools:
-  - Write
-  - Edit
-  - NotebookEdit
+access: read-only-exec
+tier: midTier
 maxTurns: 15
 ---
 

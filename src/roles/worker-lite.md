@@ -1,14 +1,8 @@
 ---
 name: worker-lite
 description: Low-Tier bounded implementer for Proofstack. Edits strictly ownedFiles against a frozen .laws.json manifest and iterates against gate.mjs verify up to 3 attempts, escalating immediately on blockers or frozen-law conflicts.
-model: haiku
-tools:
-  - Read
-  - Write
-  - Edit
-  - Glob
-  - Grep
-  - Bash
+access: owned-write
+tier: lowTier
 maxTurns: 25
 ---
 

@@ -1,6 +1,6 @@
 # Installation & Provider Setup
 
-Bibman Orchestrator keeps canonical `skills/` and `agents/` at the repository root following the open `agentskills.io` standard, plus native plugin manifests (`plugin.json` and `.claude-plugin/plugin.json`) and a zero-dependency portable installer (`adapters/install.mjs`).
+Bibman Orchestrator keeps a neutral source in `src/` and builds one bundle per harness with the zero-dependency `build/build.mjs`. The repository root is not an installable plugin: install a bundle built for your harness.
 
 ---
 
@@ -27,27 +27,36 @@ npx skills add habibjassir/bibman-orchestrator
 
 ## 3. Claude Code (Plugin or Project Copy)
 
-The repository ships `.claude-plugin/plugin.json` at the root for native plugin loading, or you can install project-scoped files into `.claude/` using the portable installer:
+Build the Claude Code plugin bundle and load it (a release zip for Claude Code is planned in [ADR 001](decisiones/001-harness-specific-bundles.md)):
 
 ```bash
-node adapters/install.mjs install --dest /path/to/your-project --target claude --preset default
+node build/build.mjs bundle --target claude
+claude --plugin-dir dist/claude
 ```
+
+Or install project-scoped files into `.claude/`:
+
+```bash
+node build/build.mjs install --dest /path/to/your-project --target claude --preset default
+```
+
+Do not load the Antigravity bundle in Claude Code: its agents declare Antigravity tool names, so Claude Code launches them without tools.
 
 ---
 
-## 4. Portable Multi-Provider Installer (`adapters/install.mjs`)
+## 4. Portable Multi-Provider Installer (`build/build.mjs`)
 
-Use [adapters/install.mjs](../adapters/install.mjs) to package skills, `.gitignore` rules (`.proofstack/`), model-tier presets, rewritten gate commands, and gate engine bindings (`node`, `ts`, `rust`) for any target layout:
+Use [build/build.mjs](../build/build.mjs) to package skills, `.gitignore` rules (`.proofstack/`), model-tier presets, rewritten gate commands, and gate engine bindings (`node`, `ts`, `rust`) for any target layout:
 
 ```bash
 # List all built-in model presets
-node adapters/install.mjs list-presets --json
+node build/build.mjs list-presets --json
 
 # Install dual layout (.claude/ + .agents/skills/) with OpenAI tiers and TypeScript gate engine
-node adapters/install.mjs install --dest /path/to/your-project --target dual --preset openai --engine ts
+node build/build.mjs install --dest /path/to/your-project --target dual --preset openai --engine ts
 
 # Generate a standalone Antigravity plugin bundle locally
-node adapters/install.mjs install --dest ~/.gemini/config/plugins/bibman-orchestrator --target antigravity
+node build/build.mjs install --dest ~/.gemini/config/plugins/bibman-orchestrator --target antigravity
 ```
 
 ### Supported Targets & Engines
@@ -58,4 +67,4 @@ node adapters/install.mjs install --dest ~/.gemini/config/plugins/bibman-orchest
 | `--engine` | `node`, `ts`, `rust` | `skills/proofstack/scripts/gate.mjs`, `gate.ts`, or `proofstack-gate` |
 | `--preset` | `default`, `antigravity`, `tiered-strict`, `openai`, `local-oss`, `open-weights`, `abstract` | Maps `highTier`, `lowTier`, and `readOnly` models across agents |
 
-See [adapters/README.md](../adapters/README.md) and [harness-adapters.md](../skills/proofstack/references/harness-adapters.md) for full CLI flags, per-tier model overrides (`--high-model`, `--low-model`, `--readonly-model`), and `.agents/roles.json` schema details.
+See [build/README.md](../build/README.md) and [harness-adapters.md](../src/skills/proofstack/references/harness-adapters.md) for full CLI flags, per-tier model overrides (`--high-model`, `--low-model`, `--readonly-model`), and `.agents/roles.json` schema details.

@@ -25,10 +25,10 @@ Follow [Conventional Commits](https://www.conventionalcommits.org/) in English w
 - Examples: `feat(adapters): add cursor preset`, `fix(rust): handle quoted rename paths`, `docs(readme): clarify quick start`
 
 ### Engineering & Zero-Dependency Rules
-1. **Zero external runtime dependencies:** Gate engines (`skills/proofstack/scripts/gate.mjs`, `engines/ts/gate.ts`, `engines/rust/`) and `adapters/install.mjs` must rely strictly on Node.js built-ins or Rust `std` — no `npm` packages or external crates.
+1. **Zero external runtime dependencies:** Gate engines (`src/skills/proofstack/scripts/gate.mjs`, `engines/ts/gate.ts`, `engines/rust/`) and `build/build.mjs` must rely strictly on Node.js built-ins or Rust `std` — no `npm` packages or external crates.
 2. **Protocol v1 cross-engine parity:** Behavioral changes to `init-laws`, `verify`, `check-receipt`, `profiles`, exit codes, or `workspaceFingerprint` must be reflected consistently across Node.js, TypeScript, and Rust engines and verified by [engines/conformance/run-conformance.mjs](engines/conformance/run-conformance.mjs).
 3. **Strict diff scope:** Keep pull requests focused on one logical change; avoid unrelated formatting or sweeping refactors across untouched files.
-4. **Canonical root layout:** Edit skills under [`skills/`](skills/) and role definitions under [`agents/`](agents/). Keep gate commands using canonical `skills/proofstack/scripts/gate.mjs` so `adapters/install.mjs` can rewrite them cleanly per target.
+4. **Neutral source layout:** Edit skills under [`src/skills/`](src/skills/) and role definitions under [`src/roles/`](src/roles/). Role frontmatter declares `access` and `tier` (matching [`src/roles.json`](src/roles.json)) and never `tools` or `model`; `build/build.mjs` derives them per harness. Inside skills, keep gate commands using the bundle-relative `skills/proofstack/scripts/gate.mjs` so the build can rewrite them per target. Build bundles with `node build/build.mjs bundle --target claude|antigravity|agents` (output in `dist/`, not committed).
 5. **Privacy & clean commits:** Never commit secrets, tokens, personal emails, or local workstation paths (`C:\Users\...`, `/Users/...`, `/home/...`).
 
 ---
@@ -41,7 +41,7 @@ Run all applicable suites from [`.github/workflows/ci.yml`](.github/workflows/ci
 node --test engines/conformance/run-conformance.mjs
 node --test engines/ts/gate.test.ts
 PROOFSTACK_ENGINE_CMD="node engines/ts/gate.ts" node --test engines/conformance/run-conformance.mjs
-node --test adapters/install.test.mjs
+node --test build/build.test.mjs
 node --test tests/telemetry.test.mjs
 node --test tests/security-audit.test.mjs
 node --test packaging/homebrew/render-formula.test.mjs
@@ -63,7 +63,7 @@ Do not skip, delete, or weaken existing conformance checks to make a build pass.
 
 ### Bug Reports
 Open an issue in [GitHub Issues](https://github.com/habibjassir/bibman-orchestrator/issues) with:
-- **Component:** Skill prompt (`skills/`), installer (`adapters/install.mjs`), or gate engine (`node` / `ts` / `rust`)
+- **Component:** Skill prompt (`skills/`), installer (`build/build.mjs`), or gate engine (`node` / `ts` / `rust`)
 - **Environment:** OS, Node.js version, Rust toolchain version (if applicable), and harness (`Antigravity`, `Claude Code`, `Codex`, etc.)
 - **Minimal reproduction:** Exact command run and minimal `.laws.json` / workspace setup
 - **Observed vs. expected output:** Exit code, JSON receipt status, or error message

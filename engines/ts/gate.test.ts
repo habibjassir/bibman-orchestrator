@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import * as tsGate from './gate.ts';
-import * as nodeGate from '../../skills/proofstack/scripts/gate.mjs';
+import * as nodeGate from '../../src/skills/proofstack/scripts/gate.mjs';
 
 const tempDirs: string[] = [];
 

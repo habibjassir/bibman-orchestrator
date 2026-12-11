@@ -1,14 +1,8 @@
 ---
 name: implementer
 description: Focused code implementer for a single atomic work unit with strict file ownership and interface contracts. Implements changes, adds or updates targeted tests, runs local checks, and returns a structured completion report.
-model: sonnet
-tools:
-  - Read
-  - Write
-  - Edit
-  - Glob
-  - Grep
-  - Bash
+access: owned-write
+tier: midTier
 maxTurns: 25
 ---
 

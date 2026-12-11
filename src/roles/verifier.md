@@ -1,16 +1,8 @@
 ---
 name: verifier
 description: Independent verification runner. Executes build, typecheck, lint, and test commands against acceptance criteria without modifying source files, reporting raw pass/fail evidence and exact failure diagnostics.
-model: sonnet
-tools:
-  - Read
-  - Grep
-  - Glob
-  - Bash
-disallowedTools:
-  - Write
-  - Edit
-  - NotebookEdit
+access: read-only-exec
+tier: readOnly
 maxTurns: 10
 ---
 
