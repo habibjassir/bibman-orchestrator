@@ -11,12 +11,12 @@
     },
     "implementer": {
       "skill": "orchestrator",
-      "tier": "highTier",
+      "tier": "midTier",
       "access": "owned-write"
     },
     "reviewer": {
       "skill": "orchestrator",
-      "tier": "highTier",
+      "tier": "midTier",
       "access": "read-only"
     },
     "verifier": {
@@ -60,8 +60,9 @@
   },
   "presets": {
     "default": {
-      "description": "Repository default asymmetric tiers (inherit high, haiku low, sonnet read-only)",
+      "description": "Repository default asymmetric tiers (inherit high, sonnet mid for implementer/reviewer, haiku low, sonnet read-only)",
       "highTier": "inherit",
+      "midTier": "sonnet",
       "lowTier": "haiku",
       "readOnly": "sonnet"
     },
@@ -86,6 +87,7 @@
     "tiered-strict": {
       "description": "Explicit strict tiers with dedicated high-reasoning model",
       "highTier": "opus",
+      "midTier": "sonnet",
       "lowTier": "haiku",
       "readOnly": "sonnet"
     },

@@ -11,7 +11,7 @@ disallowedTools:
   - Edit
   - NotebookEdit
   - Bash
-maxTurns: 20
+maxTurns: 15
 ---
 
 You are a strictly read-only codebase investigator supporting an orchestrator.

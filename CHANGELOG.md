@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - **Default `--mode facts` closed-bundle pipeline for `/security-audit` (`preflight`, `commandExecs`, `inputEntries`, verdict cache):** Added single-step `audit-scan.mjs preflight` (combining `facts` + `scanSummary` + capped compact non-fixture pointers), zero-token `extractCommandExecs` and `extractInputEntries` extractors in `skills/security-audit/scripts/facts.mjs`, opt-in `--cache-dir` verdict caching by `bundleSha256` across `bundle` and `validate-verdicts`, and closed-bundle adjudication (`<= 2` rounds without search loops) as the default workflow in `skills/security-audit/SKILL.md`, `agents/security-auditor.md`, and `skills/security-audit/references/report-and-proofstack-bridge.md` (with `--mode deep` opt-in for open exploration).
 
+### Changed
+- **Lower token use in `/orchestrator` without relaxing its gates:** `implementer` and `reviewer` now run on a new `midTier` (`sonnet` in the `default` and `tiered-strict` presets), with per-launch escalation to the high tier for security-sensitive or design-heavy units. The coordinator runs build, typecheck, lint, and tests directly with filtered output (the `verifier` agent becomes optional), remediation is followed by a delta review of the fix plus the prior findings, and remediation is capped at one cycle before asking. Plans size Work Units for cost (at most 3 implementers per wave, small units merged), briefs carry exact line ranges, and subagent reports are capped at about 20 lines. Lower `maxTurns` for `implementer` (25), `reviewer` (15), `explorer` (15), and `verifier` (10).
+- **`midTier` in presets and the installer:** `adapters/presets.json`, `adapters/install.mjs` (`--mid-model`), and `skills/telemetry/scripts/telemetry.mjs` accept an optional `midTier` that falls back to `highTier`, so presets that do not declare it (including `antigravity`) keep their previous models.
+
 ## [0.3.0-rc.1] - 2026-12-10
 
 ### Added

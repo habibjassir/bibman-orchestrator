@@ -11,7 +11,7 @@ Choose the lightest coordination mode that preserves safety and clarity:
 | Complexity Tier | Typical Signals | Recommended Strategy |
 | :--- | :--- | :--- |
 | **Tier 0: Direct** | 1–2 files, obvious root cause, <50 lines changed, single module | **Do not orchestrate.** Execute directly in the main session and verify. |
-| **Tier 1: Standard Waves** | 3–8 files across 2–4 clean modules, clear boundaries, shared repo config | Run full 4-phase orchestration using **shared working tree** with strict disjoint `Owned Files` per wave. |
+| **Tier 1: Standard Waves** | 3–8 files across 2–4 clean modules, clear boundaries, shared repo config | Run full 4-phase orchestration using **shared working tree** with strict disjoint `Owned Files` per wave. Prefer 1–3 Work Units in total; a single implementer plus reviewer is often enough. |
 | **Tier 2: Worktree Waves** | 8+ files, cross-cutting refactors, parallel edits near shared tooling/build outputs, or risky architectural changes | Run full 4-phase orchestration with **`isolation: "worktree"`** per parallel `implementer` so each gets an isolated Git branch and working directory. |
 
 ---
@@ -58,7 +58,7 @@ If `agents/` (or `.claude/agents/`) (`explorer`, `implementer`, `reviewer`, `ver
 | `explorer` | `Explore` | Explicitly enforce read-only investigation and request the Explorer return schema with `path:line` citations. |
 | `implementer` | `general-purpose` | Paste the full Implementer Brief, highlighting strict `Owned Files` and exact Interface Contracts. |
 | `reviewer` | `general-purpose` | Start the prompt with: `"STRICTLY READ-ONLY CODE REVIEW: Do NOT use Write, Edit, or NotebookEdit. Only use Bash for read-only git inspection (git status, git diff, git log)."` |
-| `verifier` | `general-purpose` | Start the prompt with: `"STRICTLY READ-ONLY VERIFICATION: Do NOT modify any source, config, or test files. Only read files and run the listed verification commands via Bash."` |
+| `verifier` (optional; coordinator runs checks by default) | `general-purpose` | Start the prompt with: `"STRICTLY READ-ONLY VERIFICATION: Do NOT modify any source, config, or test files. Only read files and run the listed verification commands via Bash."` |
 
 ---
 
@@ -69,6 +69,21 @@ If `agents/` (or `.claude/agents/`) (`explorer`, `implementer`, `reviewer`, `ver
 | **Missing File Ownership** | Implementer reports `BLOCKED` because an unowned file needs a change | Do **not** let it edit unowned files. Either wait for the current wave to finish and add a follow-up Work Unit, or pause and update the plan if the contract changed. |
 | **Contract Drift** | Wave 1 produces a signature or type different from the frozen Interface Contract | Fix the producer unit to match the contract (preferred) or halt Wave 2, update the contract in the plan, and re-confirm with the user before continuing. |
 | **Local Check Failure** | Implementer fails its unit tests or typecheck | Allow up to **2** targeted retries with exact error output. On a second failure, stop and inspect or re-plan. |
-| **Scope Creep** | Reviewer or diff check spots edits to unrelated files | Revert unauthorized edits or split them out, then re-run `verifier` before approving completion. |
+| **Scope Creep** | Reviewer or diff check spots edits to unrelated files | Revert unauthorized edits or split them out, then re-run the deterministic checks before approving completion. |
 | **Flaky / Environment-Blocked Tests** | Verification fails due to missing network, DB service, or non-deterministic timing | Re-run once to confirm flakiness vs real regression. Never mark `PASS` without a clean pass; report `NOT_TESTED` or `FAIL` with the exact environment gap. |
-| **Remediation Loop Stall** | Phase 4 blockers persist after **2** remediation cycles | Stop autonomous retries and escalate to the user with exact diagnostics and options. |
+| **Remediation Loop Stall** | Phase 4 blockers persist after **1** remediation cycle (checks + delta review) | Stop autonomous retries and escalate to the user with exact diagnostics and options. |
+
+---
+
+## 6. Token Budget Levers
+
+Where orchestration tokens actually go, and the lever that cuts each one without lowering the quality bar:
+
+| Cost Driver | Why It Grows | Lever |
+| :--- | :--- | :--- |
+| **Coordinator context re-reads** | Every coordinator step re-reads the whole conversation; long reports and pasted logs are paid on every later step. | Short structured reports, `git diff --stat` plus targeted hunks, 3–5 line wave summaries, compaction between waves. |
+| **Per-agent startup** | Each subagent loads its system prompt, tools, and brief, then reads files to orient itself. | Fewer, larger Work Units (max 3 implementers per wave); skip explorers when a few targeted reads suffice. |
+| **Subagent exploration** | Agents without precise context rediscover the codebase. | Briefs with exact paths, line ranges, and contracts; `BLOCKED` instead of sweeping. |
+| **Deterministic checks as agents** | A verifier agent spends a full context to run commands whose result is an exit code. | Coordinator runs checks directly with filtered output. |
+| **Full re-reviews** | Re-auditing the entire increment after a small fix. | Delta review of the remediation diff plus prior findings; one remediation cycle, then escalate. |
+| **Model tier** | Inheriting the flagship model in every role. | Mid tier for `implementer`/`reviewer`, per-launch high-tier escalation for security-sensitive or design-heavy units. |

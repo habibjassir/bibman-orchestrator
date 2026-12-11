@@ -70,8 +70,8 @@ Present this structure to the user and **wait for explicit approval** before edi
 | `WU-3` | `implementer` | `path/index.ts`, `path/integration.test.ts` | `shared` | `WU-1`, `WU-2` | `<cmd>` |
 
 ### Final Verification & Review Plan
-- **Verifier commands:** `<build, typecheck, lint, test commands>`
-- **Reviewer focus:** <contract adherence, security/edge cases, scope discipline>
+- **Deterministic checks (run by the coordinator):** `<single aggregate command, or build, typecheck, lint, test commands>`
+- **Reviewer focus & tier:** <contract adherence, security/edge cases, scope discipline> — `mid` | `high` (high when security-sensitive)
 
 ### Risks & Open Questions
 - <Any assumption, hotspot, or trade-off requiring confirmation>
@@ -97,7 +97,9 @@ You are executing Work Unit `<WU-ID>` as part of an approved multi-agent plan.
   - `<path/to/owned-file-1>`
   - `<path/to/owned-test-file>`
 - **Reference Files (READ-ONLY — do NOT modify):**
-  - `<path/to/reference-file>`
+  - `<path/to/reference-file>:<start>-<end>` — <why it matters>
+
+Read only these paths and ranges plus what the Interface Contracts point to. Do not sweep the repository; if essential context is missing, report `BLOCKED`.
 
 If completing this unit requires modifying any file outside `Owned Files`, STOP immediately without editing unowned files and report it as a `BLOCKER`.
 
@@ -115,7 +117,7 @@ Run before reporting completion:
 - `<exact command(s)>`
 
 ## Required Return Format
-Return only this structured report:
+Return only this structured report (at most ~20 lines; no code, no full logs):
 - **Work Unit:** `<WU-ID>`
 - **Status:** `DONE` | `BLOCKED` | `FAILED`
 - **Files Modified / Created:** `<exact list>`
@@ -156,9 +158,30 @@ You are performing an independent READ-ONLY code review of the integrated change
 - **Summary:** <2–4 concise sentences>
 ```
 
+### Delta Re-Review Template (after remediation)
+
+```markdown
+MODE: DELTA. STRICTLY READ-ONLY. Do not edit any files.
+
+## Scope
+- **Remediation diff:** `git diff <pre-remediation-sha>..HEAD` (or files: <list>)
+- **Prior findings to confirm resolved:**
+  - `[High]` `path:line` — <finding>
+
+## Instructions
+Confirm each prior finding is resolved and the remediation introduced no regression or scope creep. Do not re-audit code outside the remediation diff.
+
+## Required Return Format
+- **Verdict:** `APPROVE` | `CHANGES_REQUESTED`
+- **Prior Findings:** `<finding>` -> `RESOLVED` | `OPEN` (`path:line`, reason)
+- **New Findings (only in the delta):** `[Severity]` `path:line` — <issue>, <fix>
+```
+
 ---
 
 ## 5. Verifier Brief (`verifier` / read-only `general-purpose`)
+
+Optional: by default the coordinator runs the deterministic checks itself. Use this brief only when checks need multi-step environment setup or produce output too large to filter.
 
 ### Prompt Template
 
@@ -205,7 +228,7 @@ You are performing independent verification in READ-ONLY mode. Do not modify any
 - **Wave 1:** `<WU-1>` (`path/a.ts`), `<WU-2>` (`path/b.ts`)
 - **Wave 2:** `<WU-3>` (`path/index.ts`)
 
-### Independent Verification (`verifier`)
+### Independent Verification (deterministic checks)
 | Check | Command | Exit Code | Outcome |
 | :--- | :--- | :--- | :--- |
 | Typecheck | `<cmd>` | `0` | `PASS` |
@@ -216,7 +239,7 @@ You are performing independent verification in READ-ONLY mode. Do not modify any
 - **Resolved Blockers:** <summary or "None">
 - **Non-Blocking Follow-ups:** <Medium/Low items or "None">
 
-### Model & Token Telemetry (`node skills/telemetry/scripts/telemetry.mjs report`)
+### Model & Token Telemetry (only when requested: `node skills/telemetry/scripts/telemetry.mjs report`)
 - **High-Tier Coordinator:** `declared=<model>` | `observed=<model | UNVERIFIED_BY_HARNESS>`
 - **Subagents Executed:** `<role>: declared=<model> | observed=<model | UNVERIFIED_BY_HARNESS>`
 - **Token Usage:** `<observed coordinator + subagent tokens when transcript is available, or estimated offline overhead>`
