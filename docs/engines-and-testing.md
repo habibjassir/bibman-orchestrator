@@ -1,6 +1,6 @@
 # Gate Engines, Repository Layout & Testing
 
-Every Proofstack gate engine implements the exact same CLI contract and deterministic `workspaceFingerprint` specification defined in [protocol-v1.md](../skills/proofstack/references/protocol-v1.md).
+Every Proofstack gate engine implements the exact same CLI contract and deterministic `workspaceFingerprint` specification defined in [protocol-v1.md](../src/skills/proofstack/references/protocol-v1.md).
 
 ---
 
@@ -8,7 +8,7 @@ Every Proofstack gate engine implements the exact same CLI contract and determin
 
 | Engine | Location | Runtime / Dependencies | Highlights |
 | :--- | :--- | :--- | :--- |
-| **Node.js 18+** (default) | [`skills/proofstack/scripts/gate.mjs`](../skills/proofstack/scripts/gate.mjs) | Node.js 18+, zero npm dependencies | Drop-in default (`// @ts-check`); 7 anti-cheat profiles (`generic`, `typescript`, `javascript`, `python`, `rust`, `go`, `java`) and `--scan-mode code-aware` multi-language lexical projection |
+| **Node.js 18+** (default) | [`src/skills/proofstack/scripts/gate.mjs`](../src/skills/proofstack/scripts/gate.mjs) | Node.js 18+, zero npm dependencies | Drop-in default (`// @ts-check`); 7 anti-cheat profiles (`generic`, `typescript`, `javascript`, `python`, `rust`, `go`, `java`) and `--scan-mode code-aware` multi-language lexical projection |
 | **Native TypeScript** | [`engines/ts/gate.ts`](../engines/ts/gate.ts) | Node.js 22.6+, Bun, or Deno; zero deps | Strictly erasable TypeScript with `--scan-mode code-aware` parity and cross-engine unit/conformance tests (`engines/ts/gate.test.ts`) |
 | **Rust CLI** | [`engines/rust/`](../engines/rust/README.md) | Compiled `proofstack-gate`, `std`-only | Zero Cargo dependencies; adds `--scan-mode code-aware` multi-language lexical projection (`lexer.rs`) |
 
@@ -19,11 +19,13 @@ See [architecture.md](architecture.md) for the four deterministic shields (`laws
 ## 2. Repository Directory Layout
 
 ```text
-plugin.json                      # Antigravity native plugin manifest (logo + prompts)
-.claude-plugin/plugin.json         # Claude Code native plugin manifest
 CONTRIBUTING.md                  # Contribution workflow, conventions & issue reporting
 
-skills/                          # Canonical Agent Skills source (agentskills.io layout)
+src/                             # Neutral source (ADR 001); not an installable plugin
+├── roles.json                   # Role catalog: skill, tier, access, budget
+├── presets.json                 # Model presets per tier
+├── manifests/                   # claude.plugin.json, antigravity.plugin.json templates
+skills/  (src/skills/)           # Agent Skills (agentskills.io layout)
 ├── orchestrator/
 │   ├── SKILL.md
 │   └── references/
@@ -58,7 +60,7 @@ skills/                          # Canonical Agent Skills source (agentskills.io
     └── scripts/
         └── telemetry.mjs        # Zero-dependency Node.js 18+ model & token telemetry CLI
 
-agents/                          # Role definitions mapped to high/low/read-only tiers
+roles/  (src/roles/)             # Neutral role prompts: frontmatter declares access + tier
 ├── explorer.md                  # Read-only codebase investigator
 ├── implementer.md               # Scoped Work Unit implementer
 ├── reviewer.md                  # Read-only diff & contract auditor
@@ -69,11 +71,12 @@ agents/                          # Role definitions mapped to high/low/read-only
 ├── security-scout.md            # Read-only security surface & threat-vector scout
 └── security-auditor.md          # High-Tier read-only adversarial disproof auditor
 
-adapters/
-├── README.md                    # Portable packaging & preset usage
-├── presets.json                 # Multi-provider tier presets
-├── install.mjs                  # Zero-dependency installer (claude, open-skills, dual, antigravity)
-└── install.test.mjs             # Unit & CLI integration tests
+build/
+├── README.md                    # Bundles, project installs & preset usage
+├── build.mjs                    # Zero-dependency build: bundle (claude, antigravity, agents) and install
+└── build.test.mjs               # Unit, parity & CLI integration tests
+
+dist/                            # Generated bundles (git-ignored): claude/, antigravity/, agents/
 
 assets/
 ├── BibmanOrchestratorBanner.jpg # Web-optimized README banner
@@ -143,7 +146,7 @@ node --test engines/ts/gate.test.ts
 PROOFSTACK_ENGINE_CMD="node engines/ts/gate.ts" node --test engines/conformance/run-conformance.mjs
 
 # Multi-provider installer & manifest validation tests
-node --test adapters/install.test.mjs
+node --test build/build.test.mjs
 
 # Multi-harness model visibility & token telemetry tests
 node --test tests/telemetry.test.mjs

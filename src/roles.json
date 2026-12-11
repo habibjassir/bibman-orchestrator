@@ -1,0 +1,61 @@
+{
+  "schemaVersion": "1.0",
+  "coordinatorBudget": {
+    "maxAvgContextTokens": 60000
+  },
+  "roles": {
+    "explorer": {
+      "skill": "orchestrator",
+      "tier": "readOnly",
+      "access": "read-only"
+    },
+    "implementer": {
+      "skill": "orchestrator",
+      "tier": "midTier",
+      "access": "owned-write"
+    },
+    "reviewer": {
+      "skill": "orchestrator",
+      "tier": "midTier",
+      "access": "read-only-exec"
+    },
+    "verifier": {
+      "skill": "orchestrator",
+      "tier": "readOnly",
+      "access": "read-only-exec"
+    },
+    "lawgiver": {
+      "skill": "proofstack",
+      "tier": "highTier",
+      "access": "law-write"
+    },
+    "worker-lite": {
+      "skill": "proofstack",
+      "tier": "lowTier",
+      "access": "owned-write"
+    },
+    "formal-auditor": {
+      "skill": "proofstack",
+      "tier": "highTier",
+      "access": "read-only-exec"
+    },
+    "security-scout": {
+      "skill": "security-audit",
+      "tier": "readOnly",
+      "access": "read-only",
+      "budget": {
+        "maxSteps": 12,
+        "maxTotalTokens": 200000
+      }
+    },
+    "security-auditor": {
+      "skill": "security-audit",
+      "tier": "highTier",
+      "access": "read-only-exec",
+      "budget": {
+        "maxSteps": 10,
+        "maxTotalTokens": 250000
+      }
+    }
+  }
+}

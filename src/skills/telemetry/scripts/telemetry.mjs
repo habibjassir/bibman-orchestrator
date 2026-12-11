@@ -75,19 +75,20 @@ const SYNTHETIC_MODEL = '<synthetic>';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const REPO_ROOT_CANDIDATE = path.resolve(__dirname, '..', '..', '..');
+// In the repository this is src/ (src/skills/telemetry/scripts → src); in an installed bundle it is the bundle root.
+const SRC_ROOT_CANDIDATE = path.resolve(__dirname, '..', '..', '..');
 
 /** @type {Record<string, { skill: string, tier: TierName, access: string }>} */
 const DEFAULT_ROLE_SPECS = {
   explorer: { skill: 'orchestrator', tier: 'readOnly', access: 'read-only' },
   implementer: { skill: 'orchestrator', tier: 'midTier', access: 'owned-write' },
-  reviewer: { skill: 'orchestrator', tier: 'midTier', access: 'read-only' },
+  reviewer: { skill: 'orchestrator', tier: 'midTier', access: 'read-only-exec' },
   verifier: { skill: 'orchestrator', tier: 'readOnly', access: 'read-only-exec' },
   lawgiver: { skill: 'proofstack', tier: 'highTier', access: 'law-write' },
   'worker-lite': { skill: 'proofstack', tier: 'lowTier', access: 'owned-write' },
-  'formal-auditor': { skill: 'proofstack', tier: 'highTier', access: 'read-only' },
+  'formal-auditor': { skill: 'proofstack', tier: 'highTier', access: 'read-only-exec' },
   'security-scout': { skill: 'security-audit', tier: 'readOnly', access: 'read-only' },
-  'security-auditor': { skill: 'security-audit', tier: 'highTier', access: 'read-only' }
+  'security-auditor': { skill: 'security-audit', tier: 'highTier', access: 'read-only-exec' }
 };
 
 /** @type {Record<string, { highTier: string, midTier?: string, lowTier: string, readOnly: string }>} */
@@ -323,7 +324,7 @@ export function analyzeOfflineOverhead(workspaceDir, opts = {}) {
   ];
 
   for (const { base, prefix } of scanRoots) {
-    for (const relSkillsRoot of ['skills', '.claude/skills', '.agents/skills']) {
+    for (const relSkillsRoot of ['skills', 'src/skills', '.claude/skills', '.agents/skills']) {
       const skillsRoot = path.join(base, relSkillsRoot);
       if (!fs.existsSync(skillsRoot)) continue;
 
@@ -361,7 +362,7 @@ export function analyzeOfflineOverhead(workspaceDir, opts = {}) {
   }
 
   for (const { base, prefix } of scanRoots) {
-    for (const relAgentsRoot of ['agents', '.claude/agents']) {
+    for (const relAgentsRoot of ['agents', 'src/roles', '.claude/agents']) {
       const agentsRoot = path.join(base, relAgentsRoot);
       if (!fs.existsSync(agentsRoot)) continue;
       for (const file of walkFiles(agentsRoot)) {
@@ -485,26 +486,32 @@ export function evaluateBudget(budget, run) {
 }
 
 function loadCatalogWithFallback(workspaceDir) {
+  // Source layout keeps roles and presets apart (src/roles.json + src/presets.json);
+  // the former combined adapters/presets.json is still accepted.
+  /** @type {Array<{ roles: string, presets: string }>} */
   const candidates = [
-    path.join(workspaceDir, 'adapters', 'presets.json'),
-    path.join(REPO_ROOT_CANDIDATE, 'adapters', 'presets.json')
+    { roles: path.join(workspaceDir, 'src', 'roles.json'), presets: path.join(workspaceDir, 'src', 'presets.json') },
+    { roles: path.join(workspaceDir, 'adapters', 'presets.json'), presets: path.join(workspaceDir, 'adapters', 'presets.json') },
+    { roles: path.join(SRC_ROOT_CANDIDATE, 'roles.json'), presets: path.join(SRC_ROOT_CANDIDATE, 'presets.json') }
   ];
-  for (const p of candidates) {
-    if (fs.existsSync(p)) {
-      /** @type {any} */
-      let parsed;
-      try {
-        parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
-      } catch {
-        continue; // Fall back cleanly if invalid JSON
-      }
-      if (parsed && parsed.roles && parsed.presets) {
-        return {
-          roles: { ...DEFAULT_ROLE_SPECS, ...parsed.roles },
-          presets: { ...BUILTIN_PRESETS, ...parsed.presets },
-          coordinatorBudget: normalizeBudget(parsed.coordinatorBudget, 'presets.json coordinatorBudget')
-        };
-      }
+  /** @param {string} p @returns {any} */
+  const readJson = (p) => {
+    try {
+      return JSON.parse(fs.readFileSync(p, 'utf8'));
+    } catch {
+      return null; // Fall back cleanly if missing or invalid JSON
+    }
+  };
+  for (const c of candidates) {
+    if (!fs.existsSync(c.roles) || !fs.existsSync(c.presets)) continue;
+    const rolesDoc = readJson(c.roles);
+    const presetsDoc = c.presets === c.roles ? rolesDoc : readJson(c.presets);
+    if (rolesDoc && rolesDoc.roles && presetsDoc && presetsDoc.presets) {
+      return {
+        roles: { ...DEFAULT_ROLE_SPECS, ...rolesDoc.roles },
+        presets: { ...BUILTIN_PRESETS, ...presetsDoc.presets },
+        coordinatorBudget: normalizeBudget(rolesDoc.coordinatorBudget, 'roles.json coordinatorBudget')
+      };
     }
   }
   return { roles: { ...DEFAULT_ROLE_SPECS }, presets: { ...BUILTIN_PRESETS }, coordinatorBudget: null };
@@ -543,7 +550,7 @@ export function resolveDeclaredModels(workspaceDir, opts = {}) {
     /** @type {Record<string, DeclaredRoleModel>} */
     const roles = Object.create(null);
     for (const [roleName, spec] of Object.entries(catalog.roles)) {
-      // midTier is optional in presets and falls back to highTier (same rule as adapters/install.mjs).
+      // midTier is optional in presets and falls back to highTier (same rule as build/build.mjs).
       const model = Object.hasOwn(tiers, spec.tier)
         ? tiers[spec.tier]
         : spec.tier === 'midTier'
@@ -638,6 +645,12 @@ export function resolveDeclaredModels(workspaceDir, opts = {}) {
       };
     }
     if (Object.keys(roles).length > 0) break;
+  }
+
+  // Source checkout (src/roles.json + neutral src/roles/*.md): roles declare tiers, not models,
+  // so declared models come from the repository default preset.
+  if (Object.keys(roles).length === 0 && fs.existsSync(path.join(absWs, 'src', 'roles.json'))) {
+    return resolveDeclaredModels(workspaceDir, { ...opts, preset: 'default' });
   }
 
   const highTierModels = Array.from(

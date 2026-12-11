@@ -53,12 +53,12 @@ Every harness invokes the exact same CLI contract (`init-laws`, `verify`, `check
 
 ## 5. Automated Packaging & Provider Presets
 
-Use `adapters/install.mjs` and `adapters/presets.json` to package `claude`, `open-skills`, `dual`, or `antigravity` layouts with provider-specific model tiers:
+Use `build/build.mjs` and `src/presets.json` to package `claude`, `open-skills`, `dual`, or `antigravity` layouts with provider-specific model tiers:
 
 ```bash
-node adapters/install.mjs list-presets --json
-node adapters/install.mjs install --dest /path/to/project --target open-skills --preset openai --engine ts
-node adapters/install.mjs install --dest ~/.gemini/config/plugins/bibman-orchestrator --target antigravity
+node build/build.mjs list-presets --json
+node build/build.mjs install --dest /path/to/project --target open-skills --preset openai --engine ts
+node build/build.mjs install --dest ~/.gemini/config/plugins/bibman-orchestrator --target antigravity
 ```
 
-See `adapters/README.md` for all flags and `.agents/roles.json` schema details.
+See `build/README.md` for all flags and `.agents/roles.json` schema details.

@@ -22,9 +22,16 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
-const DEFAULT_PRESETS_PATH = path.join(__dirname, 'presets.json');
+const SRC_ROOT = path.join(REPO_ROOT, 'src');
+const DEFAULT_PRESETS_PATH = path.join(SRC_ROOT, 'presets.json');
+const DEFAULT_ROLES_PATH = path.join(SRC_ROOT, 'roles.json');
+const DIST_ROOT = path.join(REPO_ROOT, 'dist');
 
 const VALID_TARGETS = new Set(['claude', 'open-skills', 'dual', 'antigravity']);
+/** Bundle targets for `build.mjs bundle`; each maps to one self-contained harness bundle. */
+const VALID_BUNDLE_TARGETS = new Set(['claude', 'antigravity', 'agents']);
+const VALID_ACCESS = new Set(['read-only', 'read-only-exec', 'owned-write', 'law-write']);
+const VALID_TIERS = new Set(['highTier', 'midTier', 'lowTier', 'readOnly']);
 const CANONICAL_SKILLS = ['orchestrator', 'proofstack', 'security-audit', 'telemetry'];
 const VALID_INDIVIDUAL_SKILLS = new Set(CANONICAL_SKILLS);
 const VALID_ENGINES = new Set(['node', 'ts', 'rust']);
@@ -34,10 +41,18 @@ const SEMVER_RE =
 
 /** @type {Record<string, readonly string[]>} */
 const ANTIGRAVITY_TOOLS_BY_ACCESS = {
-  'read-only': ['read_file', 'run_command'],
+  'read-only': ['read_file'],
   'read-only-exec': ['read_file', 'run_command'],
   'owned-write': ['read_file', 'write_file', 'edit_file', 'run_command'],
   'law-write': ['read_file', 'write_file', 'edit_file', 'run_command']
+};
+
+/** @type {Record<string, { tools: readonly string[], disallowedTools: readonly string[] }>} */
+const CLAUDE_TOOLS_BY_ACCESS = {
+  'read-only': { tools: ['Read', 'Grep', 'Glob'], disallowedTools: ['Write', 'Edit', 'NotebookEdit', 'Bash'] },
+  'read-only-exec': { tools: ['Read', 'Grep', 'Glob', 'Bash'], disallowedTools: ['Write', 'Edit', 'NotebookEdit'] },
+  'owned-write': { tools: ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash'], disallowedTools: [] },
+  'law-write': { tools: ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash'], disallowedTools: [] }
 };
 
 class ConfigError extends Error {
@@ -49,26 +64,50 @@ class ConfigError extends Error {
 }
 
 /**
- * Load and validate presets catalog JSON.
- * @param {string} [presetsPath]
- * @returns {PresetsCatalog}
+ * Read and parse a JSON file, turning I/O and syntax errors into ConfigError.
+ * @param {string} filePath
+ * @param {string} label
+ * @returns {any}
  */
-export function loadPresets(presetsPath = DEFAULT_PRESETS_PATH) {
-  if (!fs.existsSync(presetsPath)) {
-    throw new ConfigError(`Presets file not found: ${presetsPath}`);
+function readJsonConfig(filePath, label) {
+  if (!fs.existsSync(filePath)) {
+    throw new ConfigError(`${label} file not found: ${filePath}`);
   }
-  /** @type {any} */
-  let raw;
   try {
-    raw = JSON.parse(fs.readFileSync(presetsPath, 'utf8'));
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    throw new ConfigError(`Invalid JSON in presets file: ${msg}`);
+    throw new ConfigError(`Invalid JSON in ${label} file: ${msg}`);
   }
-  if (!raw || raw.schemaVersion !== '1.0' || !raw.presets || !raw.roles) {
-    throw new ConfigError('Presets file must have schemaVersion "1.0", "roles", and "presets".');
+}
+
+/**
+ * Load the role catalog (`src/roles.json`) and model presets (`src/presets.json`) as one catalog.
+ * A presets file that still carries `roles` (the former combined layout) is accepted on its own.
+ * @param {string} [presetsPath]
+ * @param {string} [rolesPath]
+ * @returns {PresetsCatalog}
+ */
+export function loadPresets(presetsPath = DEFAULT_PRESETS_PATH, rolesPath = DEFAULT_ROLES_PATH) {
+  const presetsRaw = readJsonConfig(presetsPath, 'Presets');
+  const rolesRaw = presetsRaw && presetsRaw.roles ? presetsRaw : readJsonConfig(rolesPath, 'Roles');
+  if (!presetsRaw || presetsRaw.schemaVersion !== '1.0' || !presetsRaw.presets) {
+    throw new ConfigError('Presets file must have schemaVersion "1.0" and "presets".');
   }
-  return raw;
+  if (!rolesRaw || rolesRaw.schemaVersion !== '1.0' || !rolesRaw.roles) {
+    throw new ConfigError('Roles file must have schemaVersion "1.0" and "roles".');
+  }
+  for (const [name, spec] of Object.entries(rolesRaw.roles)) {
+    const r = /** @type {any} */ (spec);
+    if (!VALID_ACCESS.has(r.access)) throw new ConfigError(`Role "${name}" has unknown access "${r.access}".`);
+    if (!VALID_TIERS.has(r.tier)) throw new ConfigError(`Role "${name}" has unknown tier "${r.tier}".`);
+  }
+  return {
+    schemaVersion: '1.0',
+    ...(rolesRaw.coordinatorBudget ? { coordinatorBudget: rolesRaw.coordinatorBudget } : {}),
+    roles: rolesRaw.roles,
+    presets: presetsRaw.presets
+  };
 }
 
 /**
@@ -186,6 +225,65 @@ export function rewriteAgentFrontmatterForAntigravity(markdownContent, access) {
   ];
 
   return ['---', ...filtered, ...antigravityFields, '---', ...body].join(eol);
+}
+
+/**
+ * Render a neutral role definition (`src/roles/<role>.md`) as a harness-specific agent file.
+ * The neutral frontmatter carries `name`, `description`, `access`, `tier`, and optional `maxTurns`;
+ * it must not declare `tools`, `disallowedTools`, or `model`, which are derived here.
+ * When `expected` is given, the frontmatter `access` and `tier` must match the role catalog.
+ * @param {string} neutralMarkdown
+ * @param {{ harness: 'claude' | 'antigravity', model: string, expected?: { access: string, tier: string } }} opts
+ * @returns {string}
+ */
+export function renderRoleAgent(neutralMarkdown, opts) {
+  const { eol, frontmatter, body } = splitAgentFrontmatter(neutralMarkdown);
+  /** @type {Record<string, string>} */
+  const fields = Object.create(null);
+  for (const line of frontmatter) {
+    if (/^\s/.test(line) || !line.trim()) {
+      throw new ConfigError('Neutral role frontmatter must be flat "key: value" lines.');
+    }
+    const idx = line.indexOf(':');
+    if (idx === -1) throw new ConfigError(`Invalid neutral role frontmatter line: "${line}"`);
+    const key = line.slice(0, idx).trim();
+    if (['tools', 'disallowedTools', 'model', 'mainAgent', 'subagent'].includes(key)) {
+      throw new ConfigError(`Neutral role frontmatter must not declare "${key}"; the build derives it.`);
+    }
+    fields[key] = line.slice(idx + 1).trim();
+  }
+  for (const key of ['name', 'description', 'access', 'tier']) {
+    if (!fields[key]) throw new ConfigError(`Neutral role frontmatter is missing "${key}".`);
+  }
+  if (!VALID_ACCESS.has(fields.access)) throw new ConfigError(`Unknown agent access level "${fields.access}".`);
+  if (!VALID_TIERS.has(fields.tier)) throw new ConfigError(`Unknown tier "${fields.tier}".`);
+  if (opts.expected && (opts.expected.access !== fields.access || opts.expected.tier !== fields.tier)) {
+    throw new ConfigError(
+      `Role "${fields.name}" frontmatter (access=${fields.access}, tier=${fields.tier}) does not match the role catalog (access=${opts.expected.access}, tier=${opts.expected.tier}).`
+    );
+  }
+  if (!opts.model || !opts.model.trim()) throw new ConfigError('Agent model cannot be empty.');
+
+  const out = [`name: ${fields.name}`, `description: ${fields.description}`, `model: ${opts.model.trim()}`];
+  if (opts.harness === 'claude') {
+    const spec = Object.hasOwn(CLAUDE_TOOLS_BY_ACCESS, fields.access) ? CLAUDE_TOOLS_BY_ACCESS[fields.access] : null;
+    if (!spec) throw new ConfigError(`Unknown agent access level "${fields.access}".`);
+    out.push('tools:', ...spec.tools.map((t) => `  - ${t}`));
+    if (spec.disallowedTools.length > 0) {
+      out.push('disallowedTools:', ...spec.disallowedTools.map((t) => `  - ${t}`));
+    }
+    if (fields.maxTurns) out.push(`maxTurns: ${fields.maxTurns}`);
+  } else if (opts.harness === 'antigravity') {
+    const agyTools = Object.hasOwn(ANTIGRAVITY_TOOLS_BY_ACCESS, fields.access)
+      ? ANTIGRAVITY_TOOLS_BY_ACCESS[fields.access]
+      : null;
+    if (!agyTools) throw new ConfigError(`Unknown agent access level "${fields.access}".`);
+    out.push('tools:', ...agyTools.map((t) => `  - ${t}`));
+    out.push('mainAgent: false', 'subagent: true');
+  } else {
+    throw new ConfigError(`Unknown agent harness "${String(opts.harness)}".`);
+  }
+  return ['---', ...out, '---', ...body].join(eol);
 }
 
 /**
@@ -529,7 +627,7 @@ function installSkillsInto({
   writtenAbsPaths
 }) {
   for (const skillName of selectedSkills) {
-    const srcSkill = path.join(REPO_ROOT, 'skills', skillName);
+    const srcSkill = path.join(SRC_ROOT, 'skills', skillName);
     const dstSkill = path.join(dstSkillsRoot, skillName);
     /** @type {string[]} */
     const skillFiles = [];
@@ -590,14 +688,15 @@ function installAgentsInto({
 }) {
   for (const [roleName, spec] of Object.entries(catalog.roles)) {
     if (!selectedSkillSet.has(spec.skill)) continue;
-    const srcAgent = path.join(REPO_ROOT, 'agents', `${roleName}.md`);
+    const srcAgent = path.join(SRC_ROOT, 'roles', `${roleName}.md`);
     const dstAgent = path.join(dstAgentsRoot, `${roleName}.md`);
     const rawAgent = fs.readFileSync(srcAgent, 'utf8');
     const tierModel = Object.hasOwn(tiers, spec.tier) ? tiers[spec.tier] : 'inherit';
-    let rewritten = rewriteAgentFrontmatterModel(rawAgent, tierModel);
-    if (agentFormat === 'antigravity') {
-      rewritten = rewriteAgentFrontmatterForAntigravity(rewritten, spec.access);
-    }
+    let rewritten = renderRoleAgent(rawAgent, {
+      harness: agentFormat,
+      model: tierModel,
+      expected: { access: spec.access, tier: spec.tier }
+    });
     rewritten = rewriteGateCommand(rewritten, gateCommand);
     rewritten = rewriteSkillScriptPaths(rewritten, skillRootRel);
     writtenAbsPaths.push(dstAgent);
@@ -618,8 +717,52 @@ function cmdInstall(args) {
   if (!destRaw || !destRaw.trim()) {
     throw new ConfigError('install requires --dest <path>.');
   }
-  const dest = path.resolve(destRaw);
   const target = flags.target || 'claude';
+  if (!VALID_TARGETS.has(target)) {
+    throw new ConfigError(`Invalid --target "${target}". Expected: claude, open-skills, dual, antigravity.`);
+  }
+  return runInstall(flags, path.resolve(destRaw), target, target);
+}
+
+/** @type {Record<string, string>} */
+const BUNDLE_LAYOUTS = { claude: 'claude-plugin', antigravity: 'antigravity', agents: 'agents-bundle' };
+
+/**
+ * Build one self-contained harness bundle into `dist/<target>/` (or `--out`).
+ * An existing non-empty output folder is replaced only when it is inside the repository's `dist/`.
+ * @param {string[]} args
+ * @returns {number}
+ */
+function cmdBundle(args) {
+  const flags = parseArgs(args, new Set(['json', 'dry-run']));
+  const bundleTarget = flags.target;
+  if (!bundleTarget || !VALID_BUNDLE_TARGETS.has(bundleTarget)) {
+    throw new ConfigError(`bundle requires --target claude|antigravity|agents (received "${bundleTarget || ''}").`);
+  }
+  const out = path.resolve(flags.out || path.join(DIST_ROOT, bundleTarget));
+  const dryRun = flags['dry-run'] === 'true';
+  if (fs.existsSync(out) && fs.readdirSync(out).length > 0) {
+    const relToDist = path.relative(DIST_ROOT, out);
+    const insideDist = relToDist && !relToDist.startsWith('..') && !path.isAbsolute(relToDist);
+    if (!insideDist) {
+      throw new ConfigError(`Output folder is not empty and is outside dist/: ${out}`);
+    }
+    if (!dryRun) fs.rmSync(out, { recursive: true, force: true });
+  }
+  const layout = Object.hasOwn(BUNDLE_LAYOUTS, bundleTarget) ? BUNDLE_LAYOUTS[bundleTarget] : null;
+  if (!layout) throw new ConfigError(`Unknown bundle target "${bundleTarget}".`);
+  return runInstall({ ...flags, 'no-gitignore': 'true' }, out, layout, bundleTarget);
+}
+
+/**
+ * Write skills, agents, and manifests for one install layout.
+ * @param {Record<string, string>} flags
+ * @param {string} dest
+ * @param {string} target layout: claude | open-skills | dual | antigravity | claude-plugin | agents-bundle
+ * @param {string} displayTarget target name reported back to the caller
+ * @returns {number}
+ */
+function runInstall(flags, dest, target, displayTarget) {
   const skillsOpt = flags.skills || 'all';
   const defaultPreset = target === 'antigravity' ? 'antigravity' : 'default';
   const preset = flags.preset || defaultPreset;
@@ -628,9 +771,6 @@ function cmdInstall(args) {
   const updateGitignore = flags['no-gitignore'] !== 'true';
   const jsonOut = flags.json === 'true';
 
-  if (!VALID_TARGETS.has(target)) {
-    throw new ConfigError(`Invalid --target "${target}". Expected: claude, open-skills, dual, antigravity.`);
-  }
   const selectedSkills = parseSelectedSkills(skillsOpt);
   if (!VALID_ENGINES.has(engine)) {
     throw new ConfigError(`Invalid --engine "${engine}". Expected: node, ts, rust.`);
@@ -649,8 +789,44 @@ function cmdInstall(args) {
   const writtenAbsPaths = [];
 
   const installClaude = target === 'claude' || target === 'dual';
-  const installOpenSkills = target === 'open-skills' || target === 'dual';
+  const installOpenSkills = target === 'open-skills' || target === 'dual' || target === 'agents-bundle';
   const installAntigravity = target === 'antigravity';
+  const installClaudePlugin = target === 'claude-plugin';
+  const isBundle = installAntigravity || installClaudePlugin || target === 'agents-bundle';
+
+  if (installClaudePlugin) {
+    const manifestData = readJsonConfig(path.join(SRC_ROOT, 'manifests', 'claude.plugin.json'), 'Claude plugin manifest');
+    const manifestCheck = validatePluginManifest(manifestData);
+    if (!manifestCheck.valid) {
+      throw new ConfigError(`Invalid plugin manifest: ${manifestCheck.errors.join('; ')}`);
+    }
+    const pluginGateCmd = resolveGateCommand(engine, 'skills');
+    installSkillsInto({
+      selectedSkills,
+      dstSkillsRoot: path.join(dest, 'skills'),
+      skillRootRel: 'skills',
+      engine,
+      gateCommand: pluginGateCmd,
+      dryRun,
+      writtenAbsPaths
+    });
+    installAgentsInto({
+      catalog,
+      selectedSkillSet,
+      dstAgentsRoot: path.join(dest, 'agents'),
+      skillRootRel: 'skills',
+      tiers,
+      gateCommand: pluginGateCmd,
+      dryRun,
+      writtenAbsPaths
+    });
+    const dstManifest = path.join(dest, '.claude-plugin', 'plugin.json');
+    writtenAbsPaths.push(dstManifest);
+    if (!dryRun) {
+      fs.mkdirSync(path.dirname(dstManifest), { recursive: true });
+      fs.writeFileSync(dstManifest, JSON.stringify(manifestData, null, 2) + '\n', 'utf8');
+    }
+  }
 
   if (installClaude) {
     const claudeGateCmd = resolveGateCommand(engine, '.claude/skills');
@@ -704,7 +880,7 @@ function cmdInstall(args) {
   }
 
   if (installAntigravity) {
-    const srcManifest = path.join(REPO_ROOT, 'plugin.json');
+    const srcManifest = path.join(SRC_ROOT, 'manifests', 'antigravity.plugin.json');
     const dstManifest = path.join(dest, 'plugin.json');
     const manifestData = JSON.parse(fs.readFileSync(srcManifest, 'utf8'));
     manifestData.logo = 'assets/logo.png';
@@ -756,8 +932,19 @@ function cmdInstall(args) {
     }
   }
 
+  if (installClaudePlugin || target === 'agents-bundle') {
+    for (const name of ['README.md', 'LICENSE']) {
+      const dstFile = path.join(dest, name);
+      writtenAbsPaths.push(dstFile);
+      if (!dryRun) {
+        fs.mkdirSync(dest, { recursive: true });
+        fs.copyFileSync(path.join(REPO_ROOT, name), dstFile);
+      }
+    }
+  }
+
   let gitignoreUpdated = false;
-  if (updateGitignore && !installAntigravity && selectedSkillSet.has('proofstack')) {
+  if (updateGitignore && !isBundle && selectedSkillSet.has('proofstack')) {
     const gitignorePath = path.join(dest, '.gitignore');
     const current = fs.existsSync(gitignorePath) ? fs.readFileSync(gitignorePath, 'utf8') : '';
     const next = ensureGitignoreEntry(current, '.proofstack/');
@@ -779,7 +966,7 @@ function cmdInstall(args) {
     schemaVersion: '1.0',
     status: dryRun ? 'DRY_RUN' : 'INSTALLED',
     dest,
-    target,
+    target: displayTarget,
     skills: selectedSkills,
     preset,
     tiers,
@@ -793,7 +980,7 @@ function cmdInstall(args) {
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
   } else {
     process.stdout.write(
-      `[proofstack-installer] ${result.status} target=${target} preset=${preset} engine=${engine} files=${relFiles.length} dest=${dest}\n`
+      `[proofstack-installer] ${result.status} target=${displayTarget} preset=${preset} engine=${engine} files=${relFiles.length} dest=${dest}\n`
     );
   }
   return 0;
@@ -802,11 +989,12 @@ function cmdInstall(args) {
 function printUsage() {
   process.stdout.write(
     [
-      'Proofstack & Orchestrator Portable Multi-Provider Installer',
+      'Bibman Orchestrator build: harness bundles and project installs from the neutral src/',
       '',
       'Usage:',
-      '  install.mjs list-presets [--json]',
-      '  install.mjs install --dest <dir> [--target claude|open-skills|dual|antigravity] [--skills all|proofstack|orchestrator|security-audit|telemetry|<csv>]',
+      '  build.mjs list-presets [--json]',
+      '  build.mjs bundle --target claude|antigravity|agents [--out <dir>] [--skills ...] [--preset <name>] [model overrides] [--engine node|ts|rust] [--dry-run] [--json]',
+      '  build.mjs install --dest <dir> [--target claude|open-skills|dual|antigravity] [--skills all|proofstack|orchestrator|security-audit|telemetry|<csv>]',
       '                      [--preset <name>] [--high-model <id>] [--mid-model <id>] [--low-model <id>] [--readonly-model <id>]',
       '                      [--engine node|ts|rust] [--no-gitignore] [--dry-run] [--json]',
       ''
@@ -827,6 +1015,7 @@ export function main(argv) {
     }
     if (subcommand === 'list-presets') return cmdListPresets(rest);
     if (subcommand === 'install') return cmdInstall(rest);
+    if (subcommand === 'bundle') return cmdBundle(rest);
     throw new ConfigError(`Unknown subcommand "${subcommand}". Run with --help for usage.`);
   } catch (err) {
     if (err instanceof ConfigError) {

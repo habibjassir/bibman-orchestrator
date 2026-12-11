@@ -6,12 +6,12 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import * as telemetry from '../skills/telemetry/scripts/telemetry.mjs';
+import * as telemetry from '../src/skills/telemetry/scripts/telemetry.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
-const TELEMETRY_CLI = path.join(REPO_ROOT, 'skills', 'telemetry', 'scripts', 'telemetry.mjs');
+const TELEMETRY_CLI = path.join(REPO_ROOT, 'src', 'skills', 'telemetry', 'scripts', 'telemetry.mjs');
 
 /** @type {string[]} */
 const tempDirs = [];

@@ -6,11 +6,11 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import * as installer from './install.mjs';
+import * as installer from './build.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const INSTALL_CLI = path.join(__dirname, 'install.mjs');
+const INSTALL_CLI = path.join(__dirname, 'build.mjs');
 
 /** @type {string[]} */
 const tempDirs = [];
@@ -123,15 +123,15 @@ describe('Multi-Provider Installer — Unit Tests', () => {
     assert.match(rustCmd, /`proofstack-gate` directly/);
   });
 
-  it('root plugin.json and .claude-plugin/plugin.json are valid with existing logo asset', () => {
+  it('src/manifests plugin templates are valid with existing logo asset', () => {
     const repoRoot = path.resolve(__dirname, '..');
-    const agyManifest = JSON.parse(fs.readFileSync(path.join(repoRoot, 'plugin.json'), 'utf8'));
+    const agyManifest = JSON.parse(fs.readFileSync(path.join(repoRoot, 'src/manifests/antigravity.plugin.json'), 'utf8'));
     assert.equal(agyManifest.name, 'bibman-orchestrator');
     assert.ok(agyManifest.displayName);
     assert.ok(Array.isArray(agyManifest.suggestedPrompts) && agyManifest.suggestedPrompts.length >= 3);
     assert.ok(fs.existsSync(path.join(repoRoot, agyManifest.logo)), `Missing logo: ${agyManifest.logo}`);
 
-    const claudeManifest = JSON.parse(fs.readFileSync(path.join(repoRoot, '.claude-plugin/plugin.json'), 'utf8'));
+    const claudeManifest = JSON.parse(fs.readFileSync(path.join(repoRoot, 'src/manifests/claude.plugin.json'), 'utf8'));
     assert.equal(claudeManifest.name, 'bibman-orchestrator');
     assert.equal(claudeManifest.license, 'MIT');
   });
@@ -181,7 +181,7 @@ describe('Multi-Provider Installer — Unit Tests', () => {
       'Audit rules.'
     ].join('\n');
 
-    const rewrittenRo = installer.rewriteAgentFrontmatterForAntigravity(roSample, 'read-only');
+    const rewrittenRo = installer.rewriteAgentFrontmatterForAntigravity(roSample, 'read-only-exec');
     assert.match(rewrittenRo, /tools:\n  - read_file\n  - run_command\nmainAgent: false\nsubagent: true/);
     assert.doesNotMatch(rewrittenRo, /\b(write_file|edit_file|disallowedTools|maxTurns|Bash)\b|^\s+-\s+(Read|Write|Edit|Glob|Grep|Bash)$/m);
     assert.ok(rewrittenRo.endsWith('Audit rules.'));
@@ -338,7 +338,13 @@ describe('Multi-Provider Installer — CLI Integration Tests', () => {
       assert.doesNotMatch(md, /^disallowedTools:|^maxTurns:|\s+-\s+(Read|Write|Edit|Glob|Grep|Bash)$/m);
     }
 
-    for (const roRole of ['formal-auditor', 'reviewer', 'verifier', 'explorer', 'security-scout', 'security-auditor']) {
+    for (const roRole of ['explorer', 'security-scout']) {
+      const md = fs.readFileSync(path.join(dest, `agents/${roRole}.md`), 'utf8');
+      assert.match(md, /tools:\r?\n  - read_file\r?\nmainAgent: false/);
+      assert.doesNotMatch(md, /run_command|write_file|edit_file/);
+    }
+
+    for (const roRole of ['formal-auditor', 'reviewer', 'verifier', 'security-auditor']) {
       const md = fs.readFileSync(path.join(dest, `agents/${roRole}.md`), 'utf8');
       assert.match(md, /  - read_file\r?\n  - run_command/);
       assert.doesNotMatch(md, /write_file|edit_file/);
@@ -433,10 +439,10 @@ describe('Proofstack Laws — gemini-cli preset & validatePluginManifest', () =>
     assert.equal(typeof installer.validatePluginManifest, 'function');
 
     const rootManifest = JSON.parse(
-      fs.readFileSync(path.resolve(__dirname, '..', 'plugin.json'), 'utf8')
+      fs.readFileSync(path.resolve(__dirname, '..', 'src', 'manifests', 'antigravity.plugin.json'), 'utf8')
     );
     const claudeManifest = JSON.parse(
-      fs.readFileSync(path.resolve(__dirname, '..', '.claude-plugin', 'plugin.json'), 'utf8')
+      fs.readFileSync(path.resolve(__dirname, '..', 'src', 'manifests', 'claude.plugin.json'), 'utf8')
     );
     const minimalManifest = {
       name: 'my-plugin',
@@ -693,5 +699,142 @@ describe('Telemetry Skill Packaging & Script Path Rewriting', () => {
       assert.match(res.stderr, /Unknown preset/);
       assert.equal(fs.existsSync(path.join(dest, '.agents')), false);
     }
+  });
+});
+
+describe('Neutral source → harness bundles (ADR 001, increment 1)', () => {
+  /** Expected Claude Code frontmatter per role with the default preset (identical to the hand-written agents it replaces). */
+  const OWNED = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash'];
+  const RO = ['Read', 'Grep', 'Glob'];
+  const RO_EXEC = ['Read', 'Grep', 'Glob', 'Bash'];
+  const NO_WRITE = ['Write', 'Edit', 'NotebookEdit'];
+  /** @type {Record<string, { model: string, tools: string[], disallowed: string[], maxTurns: string }>} */
+  const EXPECTED_CLAUDE = {
+    explorer: { model: 'sonnet', tools: RO, disallowed: [...NO_WRITE, 'Bash'], maxTurns: '15' },
+    'security-scout': { model: 'sonnet', tools: RO, disallowed: [...NO_WRITE, 'Bash'], maxTurns: '12' },
+    reviewer: { model: 'sonnet', tools: RO_EXEC, disallowed: NO_WRITE, maxTurns: '15' },
+    verifier: { model: 'sonnet', tools: RO_EXEC, disallowed: NO_WRITE, maxTurns: '10' },
+    'formal-auditor': { model: 'inherit', tools: RO_EXEC, disallowed: NO_WRITE, maxTurns: '20' },
+    'security-auditor': { model: 'inherit', tools: RO_EXEC, disallowed: NO_WRITE, maxTurns: '10' },
+    implementer: { model: 'sonnet', tools: OWNED, disallowed: [], maxTurns: '25' },
+    lawgiver: { model: 'inherit', tools: OWNED, disallowed: [], maxTurns: '25' },
+    'worker-lite': { model: 'haiku', tools: OWNED, disallowed: [], maxTurns: '25' }
+  };
+  const CLAUDE_TOOL_NAMES = /^\s+-\s+(Read|Write|Edit|Glob|Grep|Bash|NotebookEdit)\s*$/m;
+  const AGY_TOOL_NAMES = /^\s+-\s+(read_file|write_file|edit_file|run_command)\s*$/m;
+
+  /** @param {string} md */
+  function parseFrontmatter(md) {
+    const lines = md.split(/\r?\n/);
+    const end = lines.indexOf('---', 1);
+    /** @type {Record<string, string | string[]>} */
+    const out = {};
+    let listKey = '';
+    for (const line of lines.slice(1, end)) {
+      const item = /^\s+-\s+(.+)$/.exec(line);
+      if (item && listKey) {
+        /** @type {string[]} */ (out[listKey]).push(item[1].trim());
+        continue;
+      }
+      const idx = line.indexOf(':');
+      const key = line.slice(0, idx);
+      const value = line.slice(idx + 1).trim();
+      listKey = value ? '' : key;
+      out[key] = value || [];
+    }
+    return out;
+  }
+
+  it('bundle --target claude reproduces the previous Claude agents exactly (model, tools, disallowedTools, maxTurns)', () => {
+    const out = path.join(makeTempDest(), 'claude');
+    const res = runInstaller(['bundle', '--target', 'claude', '--out', out, '--json']);
+    assert.equal(res.status, 0, res.stderr);
+    for (const [role, exp] of Object.entries(EXPECTED_CLAUDE)) {
+      const fm = parseFrontmatter(fs.readFileSync(path.join(out, 'agents', `${role}.md`), 'utf8'));
+      assert.equal(fm.name, role);
+      assert.equal(fm.model, exp.model, `${role} model`);
+      assert.deepEqual(fm.tools, exp.tools, `${role} tools`);
+      assert.deepEqual(fm.disallowedTools || [], exp.disallowed, `${role} disallowedTools`);
+      assert.equal(fm.maxTurns, exp.maxTurns, `${role} maxTurns`);
+      assert.equal(fm.access, undefined);
+      assert.equal(fm.tier, undefined);
+    }
+  });
+
+  it('each bundle carries only its own harness manifest and tool names', () => {
+    const root = makeTempDest();
+    for (const target of ['claude', 'antigravity', 'agents']) {
+      const res = runInstaller(['bundle', '--target', target, '--out', path.join(root, target), '--json']);
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(JSON.parse(res.stdout).target, target);
+    }
+    const claude = path.join(root, 'claude');
+    assert.ok(fs.existsSync(path.join(claude, '.claude-plugin', 'plugin.json')));
+    assert.equal(fs.existsSync(path.join(claude, 'plugin.json')), false);
+    for (const f of fs.readdirSync(path.join(claude, 'agents'))) {
+      assert.doesNotMatch(fs.readFileSync(path.join(claude, 'agents', f), 'utf8'), AGY_TOOL_NAMES, f);
+    }
+
+    const agy = path.join(root, 'antigravity');
+    assert.ok(fs.existsSync(path.join(agy, 'plugin.json')));
+    assert.equal(fs.existsSync(path.join(agy, '.claude-plugin')), false);
+    for (const f of fs.readdirSync(path.join(agy, 'agents'))) {
+      const md = fs.readFileSync(path.join(agy, 'agents', f), 'utf8');
+      assert.doesNotMatch(md, CLAUDE_TOOL_NAMES, f);
+      assert.doesNotMatch(md, /^(maxTurns|disallowedTools|access|tier):/m, f);
+    }
+
+    const agents = path.join(root, 'agents');
+    const roles = JSON.parse(fs.readFileSync(path.join(agents, '.agents', 'roles.json'), 'utf8'));
+    assert.equal(roles.roles.reviewer.model, 'sonnet');
+    assert.equal(roles.roles.reviewer.access, 'read-only-exec');
+    assert.ok(fs.existsSync(path.join(agents, '.agents', 'skills', 'orchestrator', 'SKILL.md')));
+    assert.equal(fs.existsSync(path.join(agents, 'plugin.json')), false);
+    assert.equal(fs.existsSync(path.join(agents, '.claude-plugin')), false);
+  });
+
+  it('bundle refuses a non-empty output folder outside dist/ and an unknown target', () => {
+    const out = makeTempDest();
+    fs.writeFileSync(path.join(out, 'keep.txt'), 'user data');
+    const res = runInstaller(['bundle', '--target', 'claude', '--out', out]);
+    assert.equal(res.status, 2);
+    assert.match(res.stderr, /not empty and is outside dist/);
+    assert.equal(fs.readFileSync(path.join(out, 'keep.txt'), 'utf8'), 'user data');
+
+    assert.equal(runInstaller(['bundle', '--target', 'open-skills']).status, 2);
+    assert.equal(runInstaller(['bundle']).status, 2);
+  });
+
+  it('every src/roles/*.md is neutral and matches src/roles.json', () => {
+    const catalog = installer.loadPresets();
+    const rolesDir = path.resolve(__dirname, '..', 'src', 'roles');
+    const files = fs.readdirSync(rolesDir).filter((f) => f.endsWith('.md'));
+    assert.deepEqual(files.map((f) => f.slice(0, -3)).sort(), Object.keys(catalog.roles).sort());
+    for (const f of files) {
+      const raw = fs.readFileSync(path.join(rolesDir, f), 'utf8');
+      assert.doesNotMatch(raw.split(/^---$/m)[1], /^(tools|disallowedTools|model):/m, f);
+      const spec = catalog.roles[f.slice(0, -3)];
+      assert.doesNotThrow(() =>
+        installer.renderRoleAgent(raw, { harness: 'claude', model: 'x', expected: { access: spec.access, tier: spec.tier } })
+      );
+    }
+  });
+
+  it('renderRoleAgent fails closed on harness keys, catalog drift, and unknown values', () => {
+    const neutral = ['---', 'name: r', 'description: d', 'access: read-only', 'tier: readOnly', '---', 'Body'].join('\n');
+    const agy = installer.renderRoleAgent(neutral, { harness: 'antigravity', model: 'flash_lite' });
+    assert.match(agy, /tools:\n  - read_file\nmainAgent: false\nsubagent: true\n---\nBody$/);
+
+    const withTools = neutral.replace('tier: readOnly', 'tier: readOnly\ntools:\n  - Read');
+    assert.throws(() => installer.renderRoleAgent(withTools, { harness: 'claude', model: 'x' }));
+    const withModel = neutral.replace('tier: readOnly', 'tier: readOnly\nmodel: opus');
+    assert.throws(() => installer.renderRoleAgent(withModel, { harness: 'claude', model: 'x' }), /must not declare "model"/);
+    assert.throws(
+      () => installer.renderRoleAgent(neutral, { harness: 'claude', model: 'x', expected: { access: 'read-only-exec', tier: 'readOnly' } }),
+      /does not match the role catalog/
+    );
+    assert.throws(() => installer.renderRoleAgent(neutral.replace('read-only', 'root'), { harness: 'claude', model: 'x' }));
+    assert.throws(() => installer.renderRoleAgent(neutral, { harness: /** @type {any} */ ('codex'), model: 'x' }));
+    assert.throws(() => installer.renderRoleAgent(neutral, { harness: 'claude', model: ' ' }));
   });
 });

@@ -68,9 +68,9 @@ To guarantee that no post-verification edits or commits occurred before auditing
 
 ## 4. Multi-Engine Boundary & Conformance
 
-Protocol v1 ([protocol-v1.md](../skills/proofstack/references/protocol-v1.md)) decouples the markdown skill workflow from the gate executable:
+Protocol v1 ([protocol-v1.md](../src/skills/proofstack/references/protocol-v1.md)) decouples the markdown skill workflow from the gate executable:
 
-- **Default Drop-In Engine:** `skills/proofstack/scripts/gate.mjs` targets **Node.js 18+** with zero external dependencies and JSDoc type checking (`// @ts-check`).
+- **Default Drop-In Engine:** `src/skills/proofstack/scripts/gate.mjs` targets **Node.js 18+** with zero external dependencies and JSDoc type checking (`// @ts-check`).
 - **Native TypeScript Engine:** `engines/ts/gate.ts` provides a zero-dependency TypeScript implementation using strictly erasable syntax (Node.js 22.6+, Bun, Deno), backed by cross-engine parity tests (`engines/ts/gate.test.ts`).
 - **Compiled Rust CLI Engine:** `engines/rust/` implements `proofstack-gate` with empty `[dependencies]` (`std`-only SHA-256, JSON, regex, and multi-language lexer modules), validated via `cargo test` and CI conformance runs.
 - **Conformance Verification:** `engines/conformance/run-conformance.mjs` runs black-box CLI tests against any engine configured via `PROOFSTACK_ENGINE_CMD`, ensuring identical exit codes, JSON schemas, anti-cheat detection, and `workspaceFingerprint` hashes across Node.js, TypeScript, and Rust engines.
@@ -79,8 +79,9 @@ Protocol v1 ([protocol-v1.md](../skills/proofstack/references/protocol-v1.md)) d
 
 ## 5. Repository Layout & Installation Model
 
-- `skills/` and `agents/` follow the open `agentskills.io` root structure, paired with `plugin.json` (Antigravity) and `.claude-plugin/plugin.json` (Claude Code) so the repository works directly as a native plugin or via `npx skills add`.
-- `adapters/` provides `presets.json` and `install.mjs` to package `claude` (`.claude/`), portable `open-skills` (`.agents/skills/` with `.agents/roles.json`), `dual`, or standalone `antigravity` plugin bundles with customized provider models, rewritten gate commands, and engine bindings (`node`, `ts`, `rust`).
+- `src/` is the neutral source ([ADR 001](decisiones/001-harness-specific-bundles.md)): `src/skills/` (agentskills.io layout), `src/roles/*.md` (role prompts whose frontmatter declares `access` and `tier`, not tools or models), `src/roles.json` (role catalog), `src/presets.json` (model presets per tier), and `src/manifests/` (per-harness manifest templates). The repository root is not an installable plugin.
+- `build/build.mjs bundle --target claude|antigravity|agents` generates one self-contained bundle per harness in `dist/` (git-ignored): `claude` carries `.claude-plugin/plugin.json` and agents with Claude Code tool names; `antigravity` carries `plugin.json` and agents with `read_file`/`write_file`/`edit_file`/`run_command`; `agents` carries `.agents/skills/` and `.agents/roles.json`. Tools come from one `access` table: `read-only` (no command execution), `read-only-exec`, `owned-write`, `law-write`.
+- `build/build.mjs install` also packages `claude` (`.claude/`), portable `open-skills` (`.agents/skills/` with `.agents/roles.json`), `dual`, or standalone `antigravity` plugin bundles with customized provider models, rewritten gate commands, and engine bindings (`node`, `ts`, `rust`).
 - Ephemeral task manifests and proof receipts live under `.proofstack/` and are excluded from version control via `.gitignore`.
 - `engines/` houses shared conformance tests and alternative gate engine implementations without bloating skill or plugin installations.
 
@@ -91,6 +92,6 @@ Protocol v1 ([protocol-v1.md](../skills/proofstack/references/protocol-v1.md)) d
 Automation under `.github/workflows/` minimizes runner consumption while keeping all three engines verified:
 
 - **`ci.yml`:** Triggers on `pull_request` targeting `develop` or `main` and on `push` to `main` (it does not re-run on merges into `develop`).
-  - `conformance-node-ts` runs on `ubuntu-latest` (1x minute cost) executing Node.js 18+ conformance, TypeScript parity tests, TypeScript conformance, multi-provider installer tests (`adapters/install.test.mjs`), model & token telemetry tests (`tests/telemetry.test.mjs`), security audit pre-scanner & bridge tests (`tests/security-audit.test.mjs`), and Homebrew formula renderer tests (`packaging/homebrew/render-formula.test.mjs`).
+  - `conformance-node-ts` runs on `ubuntu-latest` (1x minute cost) executing Node.js 18+ conformance, TypeScript parity tests, TypeScript conformance, multi-provider installer tests (`build/build.test.mjs`), model & token telemetry tests (`tests/telemetry.test.mjs`), security audit pre-scanner & bridge tests (`tests/security-audit.test.mjs`), and Homebrew formula renderer tests (`packaging/homebrew/render-formula.test.mjs`).
   - `conformance-rust` runs on `ubuntu-latest` only when files under `engines/rust/`, `engines/conformance/`, or `.github/workflows/ci.yml` change (or on `push` to `main`).
 - **`rust-release.yml`:** Triggers only on manual `workflow_dispatch` or `v*` tag pushes. It builds and verifies release binaries across `ubuntu-latest`, `windows-latest`, and `macos-arm64`, packages `bibman-orchestrator-antigravity-plugin.zip`, generates per-artifact `.sha256` checksums plus consolidated `SHA256SUMS.txt`, issues free Sigstore/SLSA build provenance attestations (`actions/attest-build-provenance@v2`), and publishes tag releases without compiling release binaries locally.

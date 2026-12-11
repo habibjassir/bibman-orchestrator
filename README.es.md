@@ -35,7 +35,7 @@
 
 ## Qué hace
 
-Bibman Orchestrator es un paquete portable de skills y verificación (`skills/`, `agents/`, `plugin.json`, `.claude-plugin/plugin.json`) que funciona **100 % en local** sin dependencias externas en tiempo de ejecución.
+Bibman Orchestrator es un paquete portable de skills y verificación (fuente neutral en `src/`, empaquetada en un bundle por harness con `build/build.mjs`) que funciona **100 % en local** sin dependencias externas en tiempo de ejecución.
 
 | Skill | Propósito | Flujo principal | Roles |
 | :--- | :--- | :--- | :--- |
@@ -95,7 +95,7 @@ npx skills add habibjassir/bibman-orchestrator
 | Tema | Documento |
 | :--- | :--- |
 | Flujos, diagramas, playbooks y roles de subagentes | [docs/workflows.md](docs/workflows.md) |
-| Instalación por proveedor e instalador portable (`adapters/install.mjs`) | [docs/installation.md](docs/installation.md) |
+| Instalación por proveedor e instalador portable (`build/build.mjs`) | [docs/installation.md](docs/installation.md) |
 | Motores (`Node`, `TS`, `Rust`), estructura del repo y comandos de prueba | [docs/engines-and-testing.md](docs/engines-and-testing.md) |
 | Arquitectura y escudos deterministas | [docs/architecture.md](docs/architecture.md) |
 | Checksums de releases, atestaciones Sigstore y verificación | [docs/signing-and-verification.md](docs/signing-and-verification.md) |

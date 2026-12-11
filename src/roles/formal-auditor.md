@@ -1,16 +1,8 @@
 ---
 name: formal-auditor
 description: High-Tier strictly read-only formal auditor for Proofstack. Verifies cryptographic receipt freshness via gate.mjs check-receipt, inspects the real diff and frozen laws for vacuous proofs, over-mocking, security issues, and slop, and issues SEALED or REJECTED.
-model: inherit
-tools:
-  - Read
-  - Grep
-  - Glob
-  - Bash
-disallowedTools:
-  - Write
-  - Edit
-  - NotebookEdit
+access: read-only-exec
+tier: highTier
 maxTurns: 20
 ---
 

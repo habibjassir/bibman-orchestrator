@@ -35,7 +35,7 @@
 
 ## What It Does
 
-Bibman Orchestrator is a harness-agnostic skills and verification pack (`skills/`, `agents/`, `plugin.json`, `.claude-plugin/plugin.json`) that runs **100% locally** with zero external runtime dependencies.
+Bibman Orchestrator is a harness-agnostic skills and verification pack (neutral source in `src/`, built into one bundle per harness by `build/build.mjs`) that runs **100% locally** with zero external runtime dependencies.
 
 | Skill | Purpose | Core Flow | Roles |
 | :--- | :--- | :--- | :--- |
@@ -95,7 +95,7 @@ npx skills add habibjassir/bibman-orchestrator
 | Topic | Document |
 | :--- | :--- |
 | Workflows, diagrams, playbooks & subagent roles | [docs/workflows.md](docs/workflows.md) |
-| Provider setup & portable installer (`adapters/install.mjs`) | [docs/installation.md](docs/installation.md) |
+| Provider setup & portable installer (`build/build.mjs`) | [docs/installation.md](docs/installation.md) |
 | Gate engines (`Node`, `TS`, `Rust`), repo tree & test commands | [docs/engines-and-testing.md](docs/engines-and-testing.md) |
 | Architecture & deterministic shield internals | [docs/architecture.md](docs/architecture.md) |
 | Release checksums, Sigstore provenance & verification | [docs/signing-and-verification.md](docs/signing-and-verification.md) |

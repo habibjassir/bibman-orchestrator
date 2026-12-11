@@ -7,11 +7,11 @@ This program will not transfer any information to other networked systems unless
 This policy applies to all software components published from `https://github.com/habibjassir/bibman-orchestrator` under the [MIT License](../LICENSE), including:
 
 - `proofstack-gate` (`engines/rust/`), including the Windows binary `proofstack-gate-windows-x86_64.exe`
-- `gate.mjs` (`skills/proofstack/scripts/gate.mjs`)
+- `gate.mjs` (`src/skills/proofstack/scripts/gate.mjs`)
 - `gate.ts` (`engines/ts/gate.ts`)
-- `telemetry.mjs` (`skills/telemetry/scripts/telemetry.mjs`)
-- `audit-scan.mjs` (`skills/security-audit/scripts/audit-scan.mjs`)
-- `adapters/install.mjs`
+- `telemetry.mjs` (`src/skills/telemetry/scripts/telemetry.mjs`)
+- `audit-scan.mjs` (`src/skills/security-audit/scripts/audit-scan.mjs`)
+- `build/build.mjs`
 
 ## Local-Only Operation
 
@@ -24,7 +24,7 @@ All `proofstack-gate` engines and helper scripts execute entirely on the local m
 
 ## Installer and Verification Behavior
 
-Running `adapters/install.mjs` copies preset files solely inside the local workspace specified by the operator. Verification instructions using `sha256sum` or GitHub CLI (`gh attestation verify`) in [docs/signing-and-verification.md](signing-and-verification.md) are optional manual commands invoked explicitly by the person verifying a downloaded release asset.
+Running `build/build.mjs` copies preset files solely inside the local workspace specified by the operator. Verification instructions using `sha256sum` or GitHub CLI (`gh attestation verify`) in [docs/signing-and-verification.md](signing-and-verification.md) are optional manual commands invoked explicitly by the person verifying a downloaded release asset.
 
 ## Related Policies
 
