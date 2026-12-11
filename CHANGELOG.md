@@ -29,6 +29,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Offline overhead no longer reads as zero when unmeasured:** `analyzeOfflineOverhead` reports `measured: false` and the report prints `NOT_MEASURED` when no skills or agents were found. The new repeatable `--plugin-dir <path>` measures a plugin installed outside the workspace.
 
 ### Added
+- **Issue forms:** GitHub Issues now offers a **Bug report** form (component, harness, version and zip, doctor output, reproduction) and a **Feature or requirement** form. Blank issues are disabled, and `CONTRIBUTING.md` describes both forms.
 - **Per-role models with `bibman.config.json` ([ADR 001](docs/decisiones/001-harness-specific-bundles.md), increment 3):**
   - `build.mjs bundle` and `install` accept `--config <path>` to set models per tier or per role on any target.
   - Precedence, highest first: role, then CLI tier flag, then config tier, then preset.

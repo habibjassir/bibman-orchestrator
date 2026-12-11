@@ -61,15 +61,18 @@ Do not skip, delete, or weaken existing conformance checks to make a build pass.
 
 ## 4. Reporting Bugs & Proposing Improvements
 
+[GitHub Issues](https://github.com/habibjassir/bibman-orchestrator/issues/new/choose) has two forms: **Bug report** and **Feature or requirement**. Blank issues are disabled.
+
 ### Bug Reports
-Open an issue in [GitHub Issues](https://github.com/habibjassir/bibman-orchestrator/issues) with:
-- **Component:** Skill prompt (`skills/`), installer (`build/build.mjs`), or gate engine (`node` / `ts` / `rust`)
-- **Environment:** OS, Node.js version, Rust toolchain version (if applicable), and harness (`Antigravity`, `Claude Code`, `Codex`, etc.)
+The bug form asks for:
+- **Component:** Skill prompt (`src/skills/`), roles, bundle build (`build/build.mjs`), doctor, or gate engine (`node` / `ts` / `rust`)
+- **Harness and version:** the harness, the release tag and the zip you installed, plus the output of `node scripts/doctor.mjs` from the installed bundle
+- **Environment:** OS, Node.js version, and Rust toolchain version (if applicable)
 - **Minimal reproduction:** Exact command run and minimal `.laws.json` / workspace setup
 - **Observed vs. expected output:** Exit code, JSON receipt status, or error message
 
 ### Feature Proposals & Anti-Cheat Profiles
-For new presets, harness targets, or language anti-cheat profiles, describe the target directory/config conventions and concrete false-positive or false-negative examples you want covered by unit and conformance tests.
+Use the **Feature or requirement** form: describe the problem, the behavior you want, and how a test would show it works. For new presets, harness targets, or language anti-cheat profiles, describe the target directory/config conventions and concrete false-positive or false-negative examples you want covered by unit and conformance tests.
 
 ### Security or Privacy Issues
 Never post tokens, private data, or personal machine details in public issues or diffs. Review [docs/privacy-policy.md](docs/privacy-policy.md) for the project's strict local-only network guarantees.

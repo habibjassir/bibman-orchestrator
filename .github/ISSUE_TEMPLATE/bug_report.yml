@@ -1,0 +1,72 @@
+name: Bug report
+description: Something in a skill, bundle, build script, doctor, or gate engine does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste tokens, API keys, private code, or paths that contain your user name. Replace them with placeholders such as `<home>`.
+        Do not report security vulnerabilities in a public issue.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - /orchestrator
+        - /proofstack (skill or gate)
+        - /security-audit
+        - /telemetry
+        - Subagent roles
+        - Bundle or build (build/build.mjs)
+        - Doctor (scripts/doctor.mjs)
+        - Gate engine (ts or rust)
+        - Release zip or installation
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: harness
+    attributes:
+      label: Harness
+      options:
+        - Claude Code (CLI)
+        - Claude desktop app
+        - Antigravity
+        - Other harness (.agents bundle)
+        - Not harness-specific
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and zip
+      description: Release tag and the zip you installed, or the commit if you built from source.
+      placeholder: v0.3.0-rc.2, bibman-orchestrator-claude-0.3.0-rc.2.zip
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Doctor output
+      description: Output of `node scripts/doctor.mjs` run inside the installed bundle, if you have it.
+      render: text
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: The exact command or prompt, and the smallest setup that shows the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed vs. expected
+      description: What happened (error, exit code, receipt status) and what you expected.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: OS, Node.js version, Rust toolchain if relevant
