@@ -114,7 +114,7 @@ See [references/bend-laws-guide.md](references/bend-laws-guide.md) for patterns 
 For multi-module tasks spanning multiple waves, `/proofstack` plugs directly into `/orchestrator`:
 - **Phase 2 (Orchestrator Plan):** `lawgiver` freezes per-wave `.laws.json` manifests alongside frozen Interface Contracts and disjoint `ownedFiles`.
 - **Phase 3 (Orchestrator Waves):** Each Work Unit runs as a `worker-lite` bounded by its own `verify --laws` gate (or `worktree` isolation when parallel units share build state).
-- **Phase 4 (Orchestrator Quality Gate):** `formal-auditor` checks `check-receipt` for every Work Unit alongside the integrated `verifier` and `reviewer` checks.
+- **Phase 4 (Orchestrator Quality Gate):** `formal-auditor` checks `check-receipt` for every Work Unit alongside the integrated deterministic checks and `reviewer`.
 
 ---
 

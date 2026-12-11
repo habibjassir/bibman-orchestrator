@@ -37,7 +37,7 @@ node adapters/install.mjs install --dest ~/.gemini/config/plugins/bibman-orchest
 - `--target claude|open-skills|dual|antigravity`: Output layout (`claude` default).
 - `--skills all|proofstack|orchestrator|security-audit|telemetry|<csv>`: Which skills to install (`all` default; comma-separated subsets such as `proofstack,security-audit` are also supported).
 - `--preset <name>`: Model-tier preset from `adapters/presets.json` (`antigravity` default when `--target antigravity`; `default` otherwise).
-- `--high-model <id>`, `--low-model <id>`, `--readonly-model <id>`: Per-tier overrides.
+- `--high-model <id>`, `--mid-model <id>`, `--low-model <id>`, `--readonly-model <id>`: Per-tier overrides. `midTier` falls back to `highTier` when a preset does not declare it.
 - `--engine node|ts|rust`: Gate engine configured for Proofstack (`node` default; `ts` copies `engines/ts/gate.ts` into `proofstack/scripts/gate.ts`).
 - `--no-gitignore`: Skip appending `.proofstack/` to `<dest>/.gitignore`.
 - `--dry-run`: Preview resolved tiers and target file paths without writing files.
@@ -47,16 +47,16 @@ node adapters/install.mjs install --dest ~/.gemini/config/plugins/bibman-orchest
 
 ## Built-In Model Presets
 
-| Preset | `highTier` (`lawgiver`, `formal-auditor`, `implementer`, `reviewer`, `security-auditor`) | `lowTier` (`worker-lite`) | `readOnly` (`explorer`, `verifier`, `security-scout`) |
-| :--- | :--- | :--- | :--- |
-| `default` | `inherit` | `haiku` | `sonnet` |
-| `antigravity` | `inherit` | `flash` | `flash_lite` |
-| `gemini-cli` | `gemini-2.5-pro` | `gemini-2.5-flash` | `gemini-2.5-flash-lite` |
-| `tiered-strict` | `opus` | `haiku` | `sonnet` |
-| `openai` | `gpt-4.1` | `gpt-4.1-mini` | `gpt-4.1-mini` |
-| `local-oss` | `qwen2.5-coder:32b` | `qwen2.5-coder:7b` | `qwen2.5-coder:14b` |
-| `open-weights` | `deepseek-r1:32b` | `deepseek-coder-v2:16b` | `qwen2.5-coder:14b` |
-| `abstract` | `high-tier` | `low-tier` | `read-only` |
+| Preset | `highTier` (`lawgiver`, `formal-auditor`, `security-auditor`) | `midTier` (`implementer`, `reviewer`) | `lowTier` (`worker-lite`) | `readOnly` (`explorer`, `verifier`, `security-scout`) |
+| :--- | :--- | :--- | :--- | :--- |
+| `default` | `inherit` | `sonnet` | `haiku` | `sonnet` |
+| `antigravity` | `inherit` | = high | `flash` | `flash_lite` |
+| `gemini-cli` | `gemini-2.5-pro` | = high | `gemini-2.5-flash` | `gemini-2.5-flash-lite` |
+| `tiered-strict` | `opus` | `sonnet` | `haiku` | `sonnet` |
+| `openai` | `gpt-4.1` | = high | `gpt-4.1-mini` | `gpt-4.1-mini` |
+| `local-oss` | `qwen2.5-coder:32b` | = high | `qwen2.5-coder:7b` | `qwen2.5-coder:14b` |
+| `open-weights` | `deepseek-r1:32b` | = high | `deepseek-coder-v2:16b` | `qwen2.5-coder:14b` |
+| `abstract` | `high-tier` | = high | `low-tier` | `read-only` |
 
 ---
 

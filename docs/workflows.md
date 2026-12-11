@@ -6,7 +6,7 @@ Bibman Orchestrator provides composable workflows: **`/orchestrator`** for wave-
 
 ## 1. `/orchestrator` — Wave-Based Parallel Execution
 
-Turns complex, multi-file engineering tasks into dependency-ordered waves with disjoint `Owned Files`, optional Git worktree isolation, a mandatory Phase 2 approval gate, and independent `verifier` + `reviewer` checks.
+Turns complex, multi-file engineering tasks into dependency-ordered waves with disjoint `Owned Files`, optional Git worktree isolation, a mandatory Phase 2 approval gate, and independent verification (deterministic checks run by the coordinator plus a `reviewer`, with delta re-review after remediation).
 
 ```text
 Request ─▶ [Phase 1: Parallel Explore] ─▶ [Phase 2: Contracts & Waves + Approval Gate]
@@ -59,7 +59,7 @@ Inspired by **Bend 2** (`LAWS`/`PROOF` immutability and low-inference specs) and
 On large tasks spanning multiple modules, `/orchestrator` activates **Law-Guided Waves**:
 1. **Phase 2:** `lawgiver` freezes per-wave `.laws.json` manifests alongside interface contracts and disjoint `ownedFiles`.
 2. **Phase 3:** Each Work Unit runs inside `worker-lite`, bounded by `gate.mjs verify --laws <manifest>` (max 3 attempts).
-3. **Phase 4:** `formal-auditor` validates cryptographic receipt freshness via `check-receipt` alongside `verifier` and `reviewer`.
+3. **Phase 4:** `formal-auditor` validates cryptographic receipt freshness via `check-receipt` alongside the deterministic checks and `reviewer`.
 
 ---
 
@@ -95,9 +95,9 @@ Separates **declared preset/agent configuration** from **observed transcript exe
 | Role | Skill | Tier | Scope & Responsibility | Definition |
 | :--- | :--- | :--- | :--- | :--- |
 | `explorer` | `/orchestrator` | `readOnly` | Maps callers, conventions, tests, and risks | [agents/explorer.md](../agents/explorer.md) |
-| `implementer` | `/orchestrator` | `highTier` | Implements one scoped Work Unit inside `Owned Files` | [agents/implementer.md](../agents/implementer.md) |
-| `reviewer` | `/orchestrator` | `highTier` | Read-only diff, contract, and security audit | [agents/reviewer.md](../agents/reviewer.md) |
-| `verifier` | `/orchestrator` | `readOnly` | Executes build, lint, typecheck, and tests | [agents/verifier.md](../agents/verifier.md) |
+| `implementer` | `/orchestrator` | `midTier` | Implements one scoped Work Unit inside `Owned Files` | [agents/implementer.md](../agents/implementer.md) |
+| `reviewer` | `/orchestrator` | `midTier` | Read-only diff, contract, and security audit (escalated to `highTier` per launch for security-sensitive diffs) | [agents/reviewer.md](../agents/reviewer.md) |
+| `verifier` | `/orchestrator` | `readOnly` | Optional: executes build, lint, typecheck, and tests when the coordinator cannot run them directly | [agents/verifier.md](../agents/verifier.md) |
 | `lawgiver` | `/proofstack` | `highTier` | Authors `lawFiles`, freezes `.laws.json`, writes packets | [agents/lawgiver.md](../agents/lawgiver.md) |
 | `worker-lite` | `/proofstack` | `lowTier` | Edits `ownedFiles` only; loops against `verify` (max 3) | [agents/worker-lite.md](../agents/worker-lite.md) |
 | `formal-auditor` | `/proofstack` | `highTier` | Read-only `check-receipt` + semantic proof audit | [agents/formal-auditor.md](../agents/formal-auditor.md) |

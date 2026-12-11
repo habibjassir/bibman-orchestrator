@@ -52,6 +52,7 @@ describe('Multi-Provider Installer — Unit Tests', () => {
     const catalog = installer.loadPresets();
     assert.deepEqual(installer.resolveModelTiers(catalog, 'openai'), {
       highTier: 'gpt-4.1',
+      midTier: 'gpt-4.1',
       lowTier: 'gpt-4.1-mini',
       readOnly: 'gpt-4.1-mini'
     });
@@ -59,10 +60,14 @@ describe('Multi-Provider Installer — Unit Tests', () => {
       installer.resolveModelTiers(catalog, 'default', { lowTier: 'custom-fast' }),
       {
         highTier: 'inherit',
+        midTier: 'sonnet',
         lowTier: 'custom-fast',
         readOnly: 'sonnet'
       }
     );
+    assert.equal(installer.resolveModelTiers(catalog, 'default', { midTier: 'opus' }).midTier, 'opus');
+    assert.equal(installer.resolveModelTiers(catalog, 'antigravity').midTier, 'inherit');
+    assert.equal(installer.resolveModelTiers(catalog, 'antigravity-eco').midTier, 'pro');
     assert.throws(() => installer.resolveModelTiers(catalog, 'nonexistent-preset'));
   });
 
@@ -380,12 +385,14 @@ describe('Proofstack Laws — gemini-cli preset & validatePluginManifest', () =>
 
     assert.deepEqual(installer.resolveModelTiers(catalog, 'gemini-cli'), {
       highTier: 'gemini-2.5-pro',
+      midTier: 'gemini-2.5-pro',
       lowTier: 'gemini-2.5-flash',
       readOnly: 'gemini-2.5-flash-lite'
     });
 
     assert.deepEqual(installer.resolveModelTiers(catalog, 'gemini-cli', { lowTier: 'custom-flash' }), {
       highTier: 'gemini-2.5-pro',
+      midTier: 'gemini-2.5-pro',
       lowTier: 'custom-flash',
       readOnly: 'gemini-2.5-flash-lite'
     });

@@ -6,11 +6,11 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /**
- * @typedef {'highTier' | 'lowTier' | 'readOnly'} TierName
- * @typedef {{ highTier: string, lowTier: string, readOnly: string }} TierModels
+ * @typedef {'highTier' | 'midTier' | 'lowTier' | 'readOnly'} TierName
+ * @typedef {{ highTier: string, midTier: string, lowTier: string, readOnly: string }} TierModels
  * @typedef {{ maxSteps?: number, maxTotalTokens?: number, maxAvgContextTokens?: number }} RunBudget
  * @typedef {{ skill: string, tier: TierName, access: string, budget?: RunBudget }} RoleSpec
- * @typedef {{ description: string, highTier: string, lowTier: string, readOnly: string }} PresetSpec
+ * @typedef {{ description: string, highTier: string, midTier?: string, lowTier: string, readOnly: string }} PresetSpec
  * @typedef {{
  *   schemaVersion: string,
  *   coordinatorBudget?: RunBudget,
@@ -73,6 +73,8 @@ export function loadPresets(presetsPath = DEFAULT_PRESETS_PATH) {
 
 /**
  * Resolve model tiers from a named preset plus optional per-tier overrides.
+ * `midTier` (implementer, reviewer) is optional in presets and falls back to `highTier`,
+ * so presets that do not declare it keep their previous behavior.
  * @param {PresetsCatalog} catalog
  * @param {string} presetName
  * @param {Partial<TierModels>} [overrides]
@@ -85,9 +87,15 @@ export function resolveModelTiers(catalog, presetName, overrides = {}) {
     throw new ConfigError(`Unknown preset "${presetName}". Available: ${available}`);
   }
   const highTier = overrides.highTier && overrides.highTier.trim() ? overrides.highTier.trim() : base.highTier;
+  const midTier =
+    overrides.midTier && overrides.midTier.trim()
+      ? overrides.midTier.trim()
+      : base.midTier && base.midTier.trim()
+        ? base.midTier.trim()
+        : highTier;
   const lowTier = overrides.lowTier && overrides.lowTier.trim() ? overrides.lowTier.trim() : base.lowTier;
   const readOnly = overrides.readOnly && overrides.readOnly.trim() ? overrides.readOnly.trim() : base.readOnly;
-  return { highTier, lowTier, readOnly };
+  return { highTier, midTier, lowTier, readOnly };
 }
 
 /**
@@ -492,7 +500,7 @@ function cmdListPresets(args) {
   } else {
     for (const [name, p] of Object.entries(catalog.presets)) {
       process.stdout.write(
-        `${name}: high=${p.highTier}, low=${p.lowTier}, readOnly=${p.readOnly} — ${p.description}\n`
+        `${name}: high=${p.highTier}, mid=${p.midTier || p.highTier}, low=${p.lowTier}, readOnly=${p.readOnly} — ${p.description}\n`
       );
     }
   }
@@ -631,6 +639,7 @@ function cmdInstall(args) {
   const catalog = loadPresets();
   const tiers = resolveModelTiers(catalog, preset, {
     highTier: flags['high-model'],
+    midTier: flags['mid-model'],
     lowTier: flags['low-model'],
     readOnly: flags['readonly-model']
   });
@@ -798,7 +807,7 @@ function printUsage() {
       'Usage:',
       '  install.mjs list-presets [--json]',
       '  install.mjs install --dest <dir> [--target claude|open-skills|dual|antigravity] [--skills all|proofstack|orchestrator|security-audit|telemetry|<csv>]',
-      '                      [--preset <name>] [--high-model <id>] [--low-model <id>] [--readonly-model <id>]',
+      '                      [--preset <name>] [--high-model <id>] [--mid-model <id>] [--low-model <id>] [--readonly-model <id>]',
       '                      [--engine node|ts|rust] [--no-gitignore] [--dry-run] [--json]',
       ''
     ].join('\n')

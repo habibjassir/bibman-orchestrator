@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /**
- * @typedef {'highTier' | 'lowTier' | 'readOnly'} TierName
+ * @typedef {'highTier' | 'midTier' | 'lowTier' | 'readOnly'} TierName
  * @typedef {{
  *   inputTokens: number,
  *   cacheReadTokens: number,
@@ -73,8 +73,8 @@ const REPO_ROOT_CANDIDATE = path.resolve(__dirname, '..', '..', '..');
 /** @type {Record<string, { skill: string, tier: TierName, access: string }>} */
 const DEFAULT_ROLE_SPECS = {
   explorer: { skill: 'orchestrator', tier: 'readOnly', access: 'read-only' },
-  implementer: { skill: 'orchestrator', tier: 'highTier', access: 'owned-write' },
-  reviewer: { skill: 'orchestrator', tier: 'highTier', access: 'read-only' },
+  implementer: { skill: 'orchestrator', tier: 'midTier', access: 'owned-write' },
+  reviewer: { skill: 'orchestrator', tier: 'midTier', access: 'read-only' },
   verifier: { skill: 'orchestrator', tier: 'readOnly', access: 'read-only-exec' },
   lawgiver: { skill: 'proofstack', tier: 'highTier', access: 'law-write' },
   'worker-lite': { skill: 'proofstack', tier: 'lowTier', access: 'owned-write' },
@@ -83,12 +83,12 @@ const DEFAULT_ROLE_SPECS = {
   'security-auditor': { skill: 'security-audit', tier: 'highTier', access: 'read-only' }
 };
 
-/** @type {Record<string, { highTier: string, lowTier: string, readOnly: string }>} */
+/** @type {Record<string, { highTier: string, midTier?: string, lowTier: string, readOnly: string }>} */
 const BUILTIN_PRESETS = {
-  default: { highTier: 'inherit', lowTier: 'haiku', readOnly: 'sonnet' },
+  default: { highTier: 'inherit', midTier: 'sonnet', lowTier: 'haiku', readOnly: 'sonnet' },
   antigravity: { highTier: 'inherit', lowTier: 'flash', readOnly: 'flash_lite' },
   'gemini-cli': { highTier: 'gemini-2.5-pro', lowTier: 'gemini-2.5-flash', readOnly: 'gemini-2.5-flash-lite' },
-  'tiered-strict': { highTier: 'opus', lowTier: 'haiku', readOnly: 'sonnet' },
+  'tiered-strict': { highTier: 'opus', midTier: 'sonnet', lowTier: 'haiku', readOnly: 'sonnet' },
   openai: { highTier: 'gpt-4.1', lowTier: 'gpt-4.1-mini', readOnly: 'gpt-4.1-mini' },
   'local-oss': { highTier: 'qwen2.5-coder:32b', lowTier: 'qwen2.5-coder:7b', readOnly: 'qwen2.5-coder:14b' },
   'open-weights': { highTier: 'deepseek-r1:32b', lowTier: 'deepseek-coder-v2:16b', readOnly: 'qwen2.5-coder:14b' },
@@ -393,7 +393,7 @@ export function analyzeOfflineOverhead(workspaceDir, opts = {}) {
 /**
  * Load presets catalog from workspace, repository root, or built-in fallback.
  * @param {string} workspaceDir
- * @returns {{ roles: Record<string, { skill: string, tier: TierName, access: string }>, presets: Record<string, { highTier: string, lowTier: string, readOnly: string }> }}
+ * @returns {{ roles: Record<string, { skill: string, tier: TierName, access: string }>, presets: Record<string, { highTier: string, midTier?: string, lowTier: string, readOnly: string }> }}
  */
 const BUDGET_KEYS = Object.freeze(['maxSteps', 'maxTotalTokens', 'maxAvgContextTokens']);
 
@@ -512,7 +512,12 @@ export function resolveDeclaredModels(workspaceDir, opts = {}) {
     /** @type {Record<string, DeclaredRoleModel>} */
     const roles = Object.create(null);
     for (const [roleName, spec] of Object.entries(catalog.roles)) {
-      const model = Object.hasOwn(tiers, spec.tier) ? tiers[spec.tier] : 'inherit';
+      // midTier is optional in presets and falls back to highTier (same rule as adapters/install.mjs).
+      const model = Object.hasOwn(tiers, spec.tier)
+        ? tiers[spec.tier]
+        : spec.tier === 'midTier'
+          ? tiers.highTier
+          : 'inherit';
       roles[roleName] = {
         skill: spec.skill,
         tier: spec.tier,

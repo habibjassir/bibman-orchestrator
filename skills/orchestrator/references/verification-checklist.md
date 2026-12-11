@@ -29,7 +29,7 @@ Apply these phase gates and evidence standards before transitioning between orch
 - [ ] Wave-boundary smoke check (typecheck or targeted test) passed on the integrated workspace.
 
 ### Gate 4: Phase 4 → Complete (Verify & Review → Done)
-- [ ] `verifier` ran all acceptance checks **after the final edit** and returned `PASS` (or explicitly documented `NOT_TESTED` items with user acknowledgment).
+- [ ] The deterministic checks (run by the coordinator, or by `verifier` when delegated) ran all acceptance checks **after the final edit** and returned `PASS` (or explicitly documented `NOT_TESTED` items with user acknowledgment).
 - [ ] `reviewer` inspected the full integrated diff and returned `APPROVE` with zero unresolved `Critical` or `High` findings.
 - [ ] No unauthorized edits, skipped/weakened tests, leaked secrets, or local machine paths exist in the diff.
 
