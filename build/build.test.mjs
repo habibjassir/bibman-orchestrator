@@ -949,32 +949,79 @@ describe('Bundle guards — harness marker, build validation, doctor (ADR 001, i
   it('planned-bundle validation reports the same errors as validateBundle on disk', async () => {
     const { validateBundle } = await import('../src/doctor/doctor.mjs');
     const root = makeTempDest();
+    /** List a bundle as a dry run would: its files, plus the rendered agent files. */
+    const plannedOf = (bundleRoot) => {
+      const planned = [];
+      const contents = new Map();
+      const walk = (dir) => {
+        for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+          const p = path.join(dir, e.name);
+          if (e.isDirectory()) walk(p);
+          else {
+            planned.push(p);
+            if (path.dirname(p) === path.join(bundleRoot, 'agents')) contents.set(p, fs.readFileSync(p, 'utf8'));
+          }
+        }
+      };
+      walk(bundleRoot);
+      return { planned, contents };
+    };
+    const compare = (bundleRoot, harness) => {
+      const disk = validateBundle(bundleRoot, harness);
+      const { planned, contents } = plannedOf(bundleRoot);
+      assert.deepEqual(installer.validatePlannedBundle(bundleRoot, harness, planned, contents), disk, harness);
+      return disk;
+    };
+
     const claude = bundleInto(root, 'claude');
     fs.writeFileSync(path.join(claude, 'plugin.json'), '{}');
     const impl = path.join(claude, 'agents', 'implementer.md');
     fs.writeFileSync(impl, fs.readFileSync(impl, 'utf8').replace(/^(\s*-\s*)Read\b/m, '$1read_file'));
-    const planned = [];
-    const contents = new Map();
-    const walk = (dir) => {
-      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-        const p = path.join(dir, e.name);
-        if (e.isDirectory()) walk(p);
-        else {
-          planned.push(p);
-          if (path.dirname(p) === path.join(claude, 'agents')) contents.set(p, fs.readFileSync(p, 'utf8'));
-        }
-      }
-    };
-    walk(claude);
-    const disk = validateBundle(claude, 'claude');
-    const plan = installer.validatePlannedBundle(claude, 'claude', planned, contents);
-    assert.ok(disk.errors.length >= 2, disk.errors.join(' | '));
-    assert.deepEqual(plan, disk);
-    assert.ok(plan.errors.some((e) => /Foreign manifest plugin\.json/.test(e)));
+    const claudeErrors = compare(claude, 'claude').errors;
+    assert.ok(claudeErrors.length >= 2, claudeErrors.join(' | '));
+    assert.ok(claudeErrors.some((e) => /Foreign manifest plugin\.json/.test(e)));
+
+    const agy = bundleInto(root, 'antigravity');
+    fs.mkdirSync(path.join(agy, '.claude-plugin'));
+    fs.writeFileSync(path.join(agy, '.claude-plugin', 'plugin.json'), '{}');
+    const scout = path.join(agy, 'agents', 'security-scout.md');
+    fs.writeFileSync(scout, fs.readFileSync(scout, 'utf8').replace('subagent: true', 'subagent: true\nmaxTurns: 12'));
+    const agyErrors = compare(agy, 'antigravity').errors;
+    assert.ok(agyErrors.some((e) => /Foreign folder \.claude-plugin/.test(e)), agyErrors.join(' | '));
+    assert.ok(agyErrors.some((e) => /key "maxTurns"/.test(e)), agyErrors.join(' | '));
+
+    const agents = bundleInto(root, 'agents');
+    fs.writeFileSync(path.join(agents, 'plugin.json'), '{}');
+    const agentsErrors = compare(agents, 'agents').errors;
+    assert.ok(agentsErrors.some((e) => /Harness plugin manifest/.test(e)), agentsErrors.join(' | '));
+
+    // An empty folder counts as absent on disk, as it does in a dry run.
+    const emptyFolder = bundleInto(makeTempDest(), 'antigravity');
+    fs.mkdirSync(path.join(emptyFolder, '.claude-plugin'));
+    assert.deepEqual(compare(emptyFolder, 'antigravity').errors, []);
 
     const only = installer.validatePlannedBundle(claude, 'claude', [path.join(claude, 'plugin.json')], new Map());
     assert.ok(only.errors.some((e) => /Missing \.claude-plugin\/plugin\.json/.test(e)));
     assert.ok(only.errors.some((e) => /Foreign manifest plugin\.json/.test(e)));
+  });
+
+  it('bundle --dry-run exits 2 when the planned bundle would fail validation', () => {
+    // A copy of the build with a foreign tool name in its Claude tool map: the
+    // rendered agents would carry "read_file", so the dry run must stop.
+    const copy = makeTempDest();
+    const repo = path.resolve(__dirname, '..');
+    fs.cpSync(path.join(repo, 'src'), path.join(copy, 'src'), { recursive: true });
+    for (const f of ['README.md', 'LICENSE']) fs.copyFileSync(path.join(repo, f), path.join(copy, f));
+    fs.mkdirSync(path.join(copy, 'build'));
+    const source = fs.readFileSync(INSTALL_CLI, 'utf8');
+    const broken = source.replace("'read-only': { tools: ['Read', 'Grep', 'Glob']", "'read-only': { tools: ['read_file', 'Grep', 'Glob']");
+    assert.notEqual(broken, source);
+    fs.writeFileSync(path.join(copy, 'build', 'build.mjs'), broken);
+    const out = path.join(copy, 'out');
+    const res = spawnSync(process.execPath, [path.join(copy, 'build', 'build.mjs'), 'bundle', '--target', 'claude', '--out', out, '--dry-run'], { encoding: 'utf8' });
+    assert.equal(res.status, 2, res.stdout + res.stderr);
+    assert.match(res.stderr, /\[bibman-build\] CONFIG_ERROR: Bundle claude failed validation: .*tool "read_file" belongs to another harness/);
+    assert.ok(!fs.existsSync(out));
   });
 
   it('build logs use the [bibman-build] prefix', () => {

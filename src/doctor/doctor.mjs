@@ -73,7 +73,9 @@ function listField(fm, key) {
  * @returns {{ errors: string[], agentsChecked: number }}
  */
 export function validateBundle(bundleRoot, harness) {
-  const has = (/** @type {string} */ rel) => fs.existsSync(path.join(bundleRoot, rel));
+  // A path counts when it is a file, or a folder that holds at least one file, so the
+  // on-disk check and the dry-run check over planned files agree on empty folders.
+  const has = (/** @type {string} */ rel) => holdsFile(path.join(bundleRoot, rel));
   /** @type {Array<{ file: string, content: string }>} */
   const agents = [];
   const agentsDir = path.join(bundleRoot, 'agents');
@@ -86,9 +88,20 @@ export function validateBundle(bundleRoot, harness) {
 }
 
 /**
+ * @param {string} p
+ * @returns {boolean}
+ */
+function holdsFile(p) {
+  let st;
+  try { st = fs.statSync(p); } catch { return false; }
+  if (!st.isDirectory()) return true;
+  return fs.readdirSync(p).some((name) => holdsFile(path.join(p, name)));
+}
+
+/**
  * Same checks as `validateBundle`, over an abstract file listing instead of the disk.
  * @param {string} harness
- * @param {(rel: string) => boolean} has true when the bundle holds a file or folder at `rel`
+ * @param {(rel: string) => boolean} has true when `rel` is a file, or a folder holding at least one file
  * @param {Array<{ file: string, content: string }>} agents the `.md` files directly under `agents/`
  * @returns {{ errors: string[], agentsChecked: number }}
  */
