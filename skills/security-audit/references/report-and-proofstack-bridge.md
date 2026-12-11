@@ -69,6 +69,41 @@ For EVERY hypothesis in your group:
 
 ---
 
+## 2b. Closed-Bundle Judge Brief (`--mode facts` Default — No Tool Search Loops)
+
+```markdown
+You are the strictly READ-ONLY Adversarial Security Auditor adjudicating a pre-packaged evidence bundle (`--mode facts`). Apply the Mandatory 4-Proof Rule strictly from the packaged code below.
+
+## Inputs
+- **Audit Scope:** `<full-repo | diff against <baseRef>>`
+- **Packaged Evidence Bundle (`audit-scan.mjs bundle` JSON):**
+  `<paste hypotheses with bundleSha256 and redacted lines>`
+
+## Instructions
+1. Do NOT call `Read`, `Grep`, `Glob`, or `Bash` to explore the repo. Judge strictly from the packaged `lines` above.
+2. For each hypothesis in the bundle, verify all 4 Proofs (`path:line` evidence chain, upstream guard falsification check, static trigger trace, minimal `ownedFiles`/`lawFiles` remediation) using only real `file` and `line` numbers present in the bundle.
+3. If an essential caller/guard range is missing from the bundle, mark that item temporarily under `needRanges` (at most 1 follow-up round).
+
+## Required Compact JSON Return (`validate-verdicts` compatible, <= 800 tokens)
+{
+  "verdicts": [
+    {
+      "id": "HYP-01",
+      "bundleSha256": "<64-hex from bundle>",
+      "status": "CONFIRMED | REFUTED | EXTERNAL_ASSUMPTION",
+      "severity": "Critical | High | Medium | Low",
+      "citations": [{ "file": "path/to/file", "line": 42 }],
+      "summary": "<concise root cause, guard check, and static trigger>"
+    }
+  ],
+  "needRanges": [
+    { "id": "HYP-02", "ranges": [{ "file": "path/to/caller", "startLine": 10, "endLine": 50 }] }
+  ]
+}
+```
+
+---
+
 ## 3. Final Security Audit Report (Phase 4 Output)
 
 ```markdown
