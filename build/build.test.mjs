@@ -935,6 +935,25 @@ describe('Bundle guards — harness marker, build validation, doctor (ADR 001, i
     assert.ok(validateBundle(root, 'codex').errors.length > 0);
   });
 
+  it('doctor accepts block lists without indentation, as the Claude desktop app writes them', async () => {
+    const { parseAgentFrontmatter } = await import('../src/doctor/doctor.mjs');
+    const indented = parseAgentFrontmatter('---\nname: x\ntools:\n  - Read\n  - Grep\nmaxTurns: 5\n---\nbody');
+    const flat = parseAgentFrontmatter('---\nname: x\ntools:\n- Read\n- Grep\nmaxTurns: 5\n---\nbody');
+    assert.deepEqual(flat.tools, ['Read', 'Grep']);
+    assert.deepEqual(flat.tools, indented.tools);
+    assert.equal(flat.maxTurns, '5');
+
+    const claude = bundleInto(makeTempDest(), 'claude');
+    const agentsDir = path.join(claude, 'agents');
+    for (const file of fs.readdirSync(agentsDir)) {
+      const p = path.join(agentsDir, file);
+      fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace(/^ {2}- /gm, '- '));
+    }
+    const res = runDoctor(claude, ['--json'], { CLAUDECODE: '1' });
+    assert.equal(res.status, 0, res.stdout);
+    assert.equal(JSON.parse(res.stdout).status, 'OK');
+  });
+
   it('doctor rejects a folder that is not a generated bundle', () => {
     const notBundle = makeTempDest();
     fs.mkdirSync(path.join(notBundle, 'scripts'));

@@ -37,7 +37,9 @@ export function parseAgentFrontmatter(markdown) {
   const out = Object.create(null);
   let listKey = '';
   for (const line of lines.slice(1, end)) {
-    const item = /^\s+-\s+(.+?)\s*$/.exec(line);
+    // Block lists may be indented or not (`  - Read` or `- Read`): both are valid YAML,
+    // and the Claude desktop app rewrites agent files without the indent on install.
+    const item = /^\s*-\s+(.+?)\s*$/.exec(line);
     if (item && listKey) {
       const list = out[listKey];
       if (Array.isArray(list)) list.push(item[1]);
