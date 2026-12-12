@@ -28,11 +28,17 @@ Planned capabilities and engine implementations for the skills pack.
    - done (increment 1): `/telemetry` reports new tokens and an estimated cost per run, with the budget schema v2;
    - done (increment 2): `/orchestrator` stops after the plan unless the run is explicitly pre-approved, and coordinators save steps;
    - default budgets are calibrated from measured runs.
-3. **Harden `build.mjs`:**
+3. **Coordinator scope, no silent fallback and consumption attribution ([ADR 003](decisiones/003-coordinator-scope-no-silent-fallback-and-attribution.md)):**
+   - `/telemetry` shows steps and new tokens per activity, flags `general-purpose` runs and coordinator edits, and lists zero-token engine calls;
+   - a role that fails to launch stops the run with the error and the fix, instead of falling back to `general-purpose`;
+   - the coordinator only plans, instructs, decides and runs the zero-token scripts plus one check per wave; a new low-tier `integrator` role does git, PR and docs work; subagent reports are capped at about 40 lines;
+   - re-measure the calibration scenarios and recalibrate the coordinator budget.
+   - Later: measure quality (review verdicts, fix rounds, first-pass tests, a side-by-side run on two models) in its own ADR.
+4. **Harden `build.mjs`:**
    - check that no `gate.mjs` or script path is left unrewritten after copying skills;
    - fail clearly when `--engine rust` is used for a bundle that does not ship the `proofstack-gate` binary;
    - remove the legacy `rewriteAgentFrontmatterModel` and `rewriteAgentFrontmatterForAntigravity` exports and the duplicate tool maps;
    - split `runInstall` by layout so a new harness does not touch one 250-line function;
    - present `bundle` and the release zips, not `install`, as the main path in the docs.
-4. **Homebrew Tap Publishing & Optional Windows Authenticode CA:**
+5. **Homebrew Tap Publishing & Optional Windows Authenticode CA:**
    - Publish `packaging/homebrew/proofstack-gate.rb` with tagged tarball checksums and evaluate an Authenticode signing certificate (such as Certum Open Source or Foundation sponsorship) once project adoption grows.
