@@ -7,7 +7,7 @@ Apply these phase gates and evidence standards before transitioning between orch
 ## Phase-Gate Checklists
 
 ### Gate 0: Phase 0 → Phase 1 (Preflight → Explore)
-- [ ] `doctor.mjs --roles <roles this run uses>` returned `OK` or `OK_HARNESS_NOT_DETECTED`, or the script is not available and the output says so.
+- [ ] `doctor.mjs --roles <every role this run uses>` returned `OK` or `OK_HARNESS_NOT_DETECTED`, or the script is not available and the output says so.
 - [ ] On `INVALID_BUNDLE` or `HARNESS_MISMATCH`, the run stopped with the doctor's errors and the fix. It did not continue on built-in agent types.
 
 ### Gate 1: Phase 1 → Phase 2 (Explore → Plan)
@@ -19,6 +19,7 @@ Apply these phase gates and evidence standards before transitioning between orch
 ### Gate 2: Phase 2 → Phase 3 (Plan → Execute — MANDATORY APPROVAL GATE)
 - [ ] Acceptance criteria and explicit non-goals are documented.
 - [ ] Every acceptance criterion has an Acceptance Command with an expected result.
+- [ ] Every role the plan uses passed the doctor (run it again for any role added since Phase 0).
 - [ ] Interface Contracts are explicitly specified for every cross-unit boundary.
 - [ ] Every Work Unit has an explicit `Owned Files` list, `Reference Files` list, and `Local Verification Command`.
 - [ ] `Owned Files` across all Work Units within each wave are strictly disjoint.

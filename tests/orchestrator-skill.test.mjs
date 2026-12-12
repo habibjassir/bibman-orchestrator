@@ -66,6 +66,9 @@ describe('Coordinator scope, preflight and no silent fallback (ADR 003, incremen
   it('runs the doctor with the roles of the run before planning, and stops on a broken install', () => {
     assert.match(skill, /### Phase 0 — Preflight \(Zero Tokens\)/);
     assert.match(skill, /doctor\.mjs --roles explorer,implementer,reviewer --json/);
+    assert.match(skill, /\*\*every role this run will use\*\*\. The example below lists the usual three; it is not a fixed list/);
+    assert.match(skill, /If the plan you write in Phase 2 adds a role that was not checked, run the doctor again with that role before launching it\./);
+    assert.match(checklist, /Every role the plan uses passed the doctor/);
     assert.match(skill, /`INVALID_BUNDLE` or `HARNESS_MISMATCH`.*stop before planning/);
     assert.match(skill, /Doctor preflight: not available/);
     assert.match(checklist, /### Gate 0: Phase 0 → Phase 1/);

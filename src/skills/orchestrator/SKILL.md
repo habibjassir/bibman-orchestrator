@@ -57,12 +57,13 @@ These roles must be installed: there are no built-in fallbacks. If the preflight
 
 ### Phase 0 — Preflight (Zero Tokens)
 
-1. **Run the doctor** with the roles this run will use:
+1. **Run the doctor** with **every role this run will use**. The example below lists the usual three; it is not a fixed list:
    ```bash
    node <bundle root>/scripts/doctor.mjs --roles explorer,implementer,reviewer --json
    ```
    - The bundle root is the plugin folder that holds `skills/`, so this skill's folder is `skills/orchestrator/` inside it. In an `.agents/` install, the script is `.agents/scripts/doctor.mjs`.
-   - Add `verifier`, `lawgiver`, `worker-lite` or `formal-auditor` to `--roles` when the run will use them.
+   - List every role the request or the pre-approved plan names, for example `verifier`, `lawgiver`, `worker-lite` or `formal-auditor`. A role missing from `--roles` is not checked, and its failure only shows up at launch.
+   - If the plan you write in Phase 2 adds a role that was not checked, run the doctor again with that role before launching it.
 2. **If the status is `INVALID_BUNDLE` or `HARNESS_MISMATCH`:** stop before planning. Report the doctor's errors and the fix (install the right bundle, or start a new session after installing), and ask whether to run again.
 3. **If the script does not exist** (a source checkout or a legacy install): state `Doctor preflight: not available` in one line and continue.
 4. **Run guard (Claude Code bundle):** the preflight also starts the bundle's guard hook for this session. Until the run ends, the hook blocks:
