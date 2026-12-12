@@ -33,7 +33,7 @@ Planned capabilities and engine implementations for the skills pack.
    - done (increment 1): `/telemetry` shows steps and new tokens per activity, flags `general-purpose` runs and coordinator edits, lists zero-token engine calls, and reports review verdicts, fix rounds and the first `gate.mjs verify` attempt;
    - done (increment 2): a `doctor.mjs --roles` preflight before planning in the three workflow skills, a role that fails to launch stops the run with the error and the fix instead of falling back to `general-purpose`, the coordinator only plans, instructs, decides from acceptance commands and the reviewer's verdict, and runs the zero-token scripts plus one check per wave, subagent reports are capped at about 40 lines, and every fix goes through a fix brief;
    - first-pass results of acceptance commands: `/telemetry` cannot yet link a command to the plan's criterion;
-   - a zero-token ship script for commits, pushes, PRs and worktree merges;
+   - done (increment 3): a zero-token ship script (`ship.mjs`) for commits, pushes, PRs and worktree merges, with fixed refusals, used by the `/orchestrator` coordinator instead of typing git commands;
    - Claude Code hooks that block undeclared agent types (and, if the hook input allows it, coordinator edits) during an orchestration;
    - re-measure the calibration scenarios and recalibrate the coordinator budget.
 4. **ADR 004 (to write): evaluation and durable runs.** Not decided yet:

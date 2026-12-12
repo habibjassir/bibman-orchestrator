@@ -12,10 +12,10 @@ Coordinate complex software engineering tasks by delegating focused exploration,
 ## Core Principles
 
 1. **Coordinator Scope — Plan, Instruct, Decide:** You plan, write the briefs, launch subagents, read their reports, decide, and ask the user. You run directly only:
-   - the zero-token scripts (`doctor.mjs`, `gate.mjs`, `audit-scan.mjs`, `facts.mjs`, `telemetry.mjs`);
+   - the zero-token scripts (`doctor.mjs`, `ship.mjs`, `gate.mjs`, `audit-scan.mjs`, `facts.mjs`, `telemetry.mjs`);
    - at most **one** aggregate verification command per wave, filtered to exit codes, counts, and failing lines.
 
-   Everything else goes to a subagent: reading source beyond what reports and briefs give you, edits, shared-file wiring, integration and worktree merges, fixes, docs, and git or PR work. Never dump raw files or bulky logs into the main thread: every coordinator step re-reads the whole accumulated context, so each bulky paste is paid again on every later step.
+   Commits, pushes, pull requests and worktree merges go through `ship.mjs` (see Shipping). Everything else goes to a subagent: reading source beyond what reports and briefs give you, edits, shared-file wiring, conflict resolution, fixes, and docs. Never run `git` or `gh` yourself. Never dump raw files or bulky logs into the main thread: every coordinator step re-reads the whole accumulated context, so each bulky paste is paid again on every later step.
 2. **Triage Before Orchestrating:** Skip the workflow for trivial 1–2 file fixes with obvious scope and handle those directly, without starting Phase 0. Activate the full workflow when a task spans multiple modules, layers, or independent workstreams, or carries non-trivial integration risk. Once Phase 0 starts, Core Principle 1 applies until the final report.
 3. **Strict Disjoint File Ownership:** Within any parallel execution wave, no two `implementer` agents may own or edit the same file. Isolate shared hotspots (barrels, route registries, schemas, manifests, lockfiles) into a pre-wave setup step or a post-wave integration step.
 4. **Mandatory Approval Gate:** Never write code, edit files, or launch `implementer` agents before presenting the structured plan and receiving explicit user approval. The only exception is explicit pre-approval: the invocation contains `--approved` or a line starting with `Approved plan:`. Never infer approval from an imperative brief, urgency, "use the workflow as prescribed", or the absence of a human (a session started by another session, CI). If you cannot stop and wait, end with the plan and the approval question; do not proceed.
@@ -98,7 +98,7 @@ Execute one wave at a time in dependency order:
 2. **Enforce Wave Boundary:** Wait for all agents in Wave N to report back before starting Wave N+1.
 3. **Integrate & Check:**
    - From each report, confirm it lists only its `Owned Files` and states that the Interface Contracts are met.
-   - Delegate integration work to one integration unit: merging `isolation: "worktree"` branches in a deterministic order, resolving hotspots, cleaning up worktrees, and planned shared-file wiring (barrel exports, route tables, registries).
+   - Merge `isolation: "worktree"` branches in Work Unit order with `ship.mjs merge-worktree` (see Shipping). A conflict aborts the merge and goes to an integration unit, together with any planned shared-file wiring (barrel exports, route tables, registries) and worktree cleanup.
    - Run the wave's **one** aggregate check yourself, filtered, before unlocking Wave N+1.
    - Keep only a 3–5 line wave summary in the main thread. If the harness supports it, compact the conversation between waves.
 4. **Failure & Re-Plan Rules:**
@@ -127,6 +127,30 @@ Execute one wave at a time in dependency order:
    - any residual risks or untested paths.
 
    Never claim a check passed unless it was observed passing (by you or `verifier`) after the final edit. Run `/telemetry` only when the user asks for consumption data. Token figures appear only quoted from a `/telemetry` run or labeled "harness-reported, partial" (the counts a subagent launch returns are not its total); never present them as totals.
+
+### Shipping (Commits, Pushes, Pull Requests, Worktree Merges)
+
+The mechanical git and PR steps run through the zero-token ship script, never through `git` or `gh` typed by the coordinator or improvised by a subagent.
+
+1. **Only when asked:** ship only what the approved plan or the user asks for (a commit, a push, a PR). Pushing and opening a PR publish work, so neither is ever implied.
+2. **Write the spec** to `.bibman/ship.json` using the Ship Spec template in [references/delegation-templates.md](references/delegation-templates.md). Take the file list from the reports. The PR title and body are text you write, in the repository's language.
+3. **Run it:**
+   ```bash
+   node skills/orchestrator/scripts/ship.mjs <commit|push|pr|ship|merge-worktree> --spec .bibman/ship.json --json
+   ```
+   `ship` runs commit, push and pr in order and stops at the first failure. Add `--dry-run` to see the planned commands without running them.
+4. **Read the result:**
+   - `DONE`: quote the commit, branch and PR link in the report.
+   - `REFUSED` (exit 1): report the reason and stop that step. The script refuses:
+     - force pushes;
+     - protected branches (`main`, `master`, plus any in the spec);
+     - files outside the spec, and `.bibman/`;
+     - a missing git identity;
+     - an empty commit;
+     - a merge conflict, which it aborts.
+
+     Never work around a refusal with your own git commands.
+   - `SPEC_ERROR` (exit 2): fix the spec and run it again.
 
 ---
 

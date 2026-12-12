@@ -258,3 +258,34 @@ You are performing independent verification in READ-ONLY mode. Do not modify any
 ### Untested / Residual Risks
 - <Any manual step, environment constraint, or follow-up item, or "None">
 ```
+
+---
+
+## 7. Ship Spec (`.bibman/ship.json`, for `ship.mjs`)
+
+Write only the keys the step needs. Unknown keys are a spec error.
+
+```json
+{
+  "branch": "feature/012-short-name",
+  "message": "feat(scope): what changed and why, in the repository's language",
+  "files": ["src/a.ts", "src/a.test.ts"],
+  "base": "develop",
+  "title": "Pull request title",
+  "body": "What changes, why, and how it was tested (commands and results from the reports).",
+  "utc": true,
+  "protectedBranches": ["develop"]
+}
+```
+
+| Key | Used by | Meaning |
+| :--- | :--- | :--- |
+| `branch` | `commit`, `push` | Feature branch to commit on. It is created from the current branch if missing. Protected branches are refused. |
+| `message` | `commit` | Commit message. |
+| `files` | `commit` | Exactly the files to commit, from the reports. A folder covers the files under it. `.bibman/` is refused. |
+| `remote` | `push` | Remote name, `origin` by default. |
+| `base`, `title`, `body`, `draft` | `pr` | Pull request target branch, title, body, and draft flag. |
+| `utc` | `commit`, `merge-worktree` | Write commit dates in UTC. |
+| `protectedBranches` | all | Branches never committed to or pushed, added to `main` and `master`. |
+| `mergeBranch` | `merge-worktree` | Worktree branch to merge into the current branch with a merge commit. |
+

@@ -89,7 +89,7 @@ describe('Coordinator scope, preflight and no silent fallback (ADR 003, incremen
   it('limits the coordinator to planning, briefs, zero-token scripts and one check per wave', () => {
     assert.match(skill, /\*\*Coordinator Scope — Plan, Instruct, Decide:\*\*/);
     assert.match(skill, /at most \*\*one\*\* aggregate verification command per wave/);
-    assert.match(skill, /Everything else goes to a subagent:.*git or PR work/);
+    assert.match(skill, /Everything else goes to a subagent:.*conflict resolution, fixes, and docs\. Never run `git` or `gh` yourself\./);
     assert.match(skill, /Once Phase 0 starts, Core Principle 1 applies until the final report\./);
     assert.ok(!/do small shared-file wiring yourself/.test(skill), 'no wiring by the coordinator');
     assert.ok(!/a few targeted `Grep`\/ranged `Read` calls answer/.test(skill), 'no exploring by the coordinator');
@@ -115,5 +115,35 @@ describe('Coordinator scope, preflight and no silent fallback (ADR 003, incremen
     assert.match(skill, /run one remediation wave of fix briefs\. Never fix anything yourself\./);
     assert.match(skill, /put "Fix" in each unit's description/);
     assert.match(checklist, /Any fix was made by a subagent from a fix brief, never by the coordinator\./);
+  });
+});
+
+// Contract tests for ADR 003 increment 3: git and PR work goes through the zero-token ship script.
+describe('Shipping through ship.mjs (ADR 003, increment 3)', () => {
+  const skill = read('SKILL.md');
+  const templates = read('references/delegation-templates.md');
+  const patterns = read('references/coordination-patterns.md');
+  const checklist = read('references/verification-checklist.md');
+
+  it('ships the script inside the skill and lists it among the allowed scripts', () => {
+    assert.ok(fs.existsSync(path.join(SKILL_DIR, 'scripts', 'ship.mjs')));
+    assert.match(skill, /the zero-token scripts \(`doctor\.mjs`, `ship\.mjs`,/);
+    assert.match(skill, /Commits, pushes, pull requests and worktree merges go through `ship\.mjs`/);
+  });
+
+  it('ships only when asked, from a spec, and never works around a refusal', () => {
+    assert.match(skill, /### Shipping \(Commits, Pushes, Pull Requests, Worktree Merges\)/);
+    assert.match(skill, /Pushing and opening a PR publish work, so neither is ever implied\./);
+    assert.match(skill, /node skills\/orchestrator\/scripts\/ship\.mjs <commit\|push\|pr\|ship\|merge-worktree> --spec \.bibman\/ship\.json --json/);
+    assert.match(skill, /Never work around a refusal with your own git commands\./);
+    assert.match(templates, /## 7\. Ship Spec \(`\.bibman\/ship\.json`, for `ship\.mjs`\)/);
+    assert.match(checklist, /went through `ship\.mjs` and its result is quoted; no refusal was worked around/);
+  });
+
+  it('merges worktrees with the script and sends conflicts to an integration unit', () => {
+    assert.match(skill, /`ship\.mjs merge-worktree`/);
+    assert.match(patterns, /run `ship\.mjs merge-worktree` once per worktree branch, in Work Unit order/);
+    assert.match(patterns, /Brief one `implementer` to resolve them against the frozen Interface Contracts/);
+    assert.ok(!/Resolve Conflicts Centrally/.test(patterns), 'the coordinator no longer resolves conflicts');
   });
 });

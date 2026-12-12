@@ -69,7 +69,7 @@ Format the output into two clear sections without leaking unredacted `<HOME>` wo
    - **Scope warnings**, only when `/orchestrator`, `/proofstack` or `/security-audit` ran:
      - `COORDINATOR_EDITS`, `COORDINATOR_GIT` and `COORDINATOR_COMMANDS` (one filtered check per wave is allowed);
      - `UNDECLARED_AGENT_TYPE`, once per agent type, for subagents such as `general-purpose` that are not a declared role and inherit the coordinator's model.
-   - **Zero-token engines:** every `doctor.mjs`, `gate.mjs`, `audit-scan.mjs`, `facts.mjs` and `telemetry.mjs` call, with its subcommand, who ran it and its exit status. A call the skill was expected to make and did not is printed as `MISSING` (`/security-audit`: `audit-scan.mjs preflight`; `/proofstack`: `gate.mjs verify` and `check-receipt`).
+   - **Zero-token engines:** every `doctor.mjs`, `ship.mjs`, `gate.mjs`, `audit-scan.mjs`, `facts.mjs` and `telemetry.mjs` call, with its subcommand, who ran it and its exit status. A call the skill was expected to make and did not is printed as `MISSING` (all three: `doctor.mjs`; `/security-audit`: `audit-scan.mjs preflight`; `/proofstack`: `gate.mjs verify` and `check-receipt`).
    - **Quality signals, not a score:**
      - each review's verdict and findings by severity, read from the subagent's final report;
      - the launch timeline (`work`, `fix`, `review` with its verdict);

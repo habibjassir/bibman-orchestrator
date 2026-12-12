@@ -43,6 +43,9 @@ jobs:
       - name: Run orchestrator skill contract tests
         run: node --test tests/orchestrator-skill.test.mjs
 
+      - name: Run ship script tests
+        run: node --test tests/ship.test.mjs
+
       - name: Run Homebrew formula renderer tests
         run: node --test packaging/homebrew/render-formula.test.mjs
 

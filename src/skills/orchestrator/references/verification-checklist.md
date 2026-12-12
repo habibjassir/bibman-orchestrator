@@ -29,13 +29,14 @@ Apply these phase gates and evidence standards before transitioning between orch
 ### Gate 3: Wave N → Wave N+1 Boundary
 - [ ] All agents in Wave N returned `DONE` (no unresolved `BLOCKED` or `FAILED` units).
 - [ ] Every report lists only its `Owned Files` and states that the contracts are met.
-- [ ] The integration unit (if any) merged worktree branches, cleaned them up, and finished the planned shared-file wiring.
+- [ ] Worktree branches (if any) were merged with `ship.mjs merge-worktree`; conflicts, cleanup and planned shared-file wiring went to an integration unit.
 - [ ] The coordinator's one aggregate check for the wave passed on the integrated workspace.
 - [ ] The coordinator made no edits and ran no commands other than zero-token scripts and that check.
 
 ### Gate 4: Phase 4 → Complete (Verify & Review → Done)
 - [ ] The Acceptance Commands (run by the coordinator as its aggregate check, or by `verifier` when delegated) ran **after the final edit** and matched their expected results, or `NOT_TESTED` items are documented with user acknowledgment.
 - [ ] Any fix was made by a subagent from a fix brief, never by the coordinator.
+- [ ] Commits, pushes and PRs (only if asked for) went through `ship.mjs` and its result is quoted; no refusal was worked around.
 - [ ] `reviewer` inspected the full integrated diff and returned `APPROVE` with zero unresolved `Critical` or `High` findings.
 - [ ] No unauthorized edits, skipped/weakened tests, leaked secrets, or local machine paths exist in the diff.
 
