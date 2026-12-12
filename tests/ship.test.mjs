@@ -180,6 +180,35 @@ describe('ship.mjs — git steps in a temporary repository', () => {
     assert.equal(git(repo, ['status', '--porcelain', '--untracked-files=no'], env), '', 'no half-merged state left');
   });
 
+  it('removes a merged worktree and its branch when asked, and keeps a dirty one with the reason', () => {
+    const { root, repo, env } = makeRepo();
+    git(repo, ['switch', '-q', '-c', 'feature/int'], env);
+    const wt = path.join(root, 'wt-1');
+    git(repo, ['worktree', 'add', '-q', '-b', 'wu-1', wt, 'feature/int'], env);
+    fs.writeFileSync(path.join(wt, 'w.txt'), 'w\n');
+    git(wt, ['add', 'w.txt'], env);
+    git(wt, ['commit', '-q', '-m', 'wu-1'], env);
+    const ok = runShip(repo, env, 'merge-worktree', { mergeBranch: 'wu-1', removeWorktree: true });
+    assert.equal(ok.status, 0, JSON.stringify(ok.out));
+    assert.equal(ok.out.steps[0].cleanup.removed, true);
+    assert.equal(ok.out.steps[0].cleanup.branchDeleted, true);
+    assert.equal(fs.existsSync(wt), false, 'worktree folder removed');
+    assert.equal(spawnSync('git', ['rev-parse', '--verify', '--quiet', 'refs/heads/wu-1'], { cwd: repo, env }).status, 1, 'branch deleted');
+    assert.ok(ok.out.commands.every((c) => !c.args.includes('--force') && !c.args.includes('-D')), 'never forced');
+
+    const wt2 = path.join(root, 'wt-2');
+    git(repo, ['worktree', 'add', '-q', '-b', 'wu-2', wt2, 'feature/int'], env);
+    fs.writeFileSync(path.join(wt2, 'x.txt'), 'x\n');
+    git(wt2, ['add', 'x.txt'], env);
+    git(wt2, ['commit', '-q', '-m', 'wu-2'], env);
+    fs.writeFileSync(path.join(wt2, 'x.txt'), 'uncommitted\n');
+    const dirty = runShip(repo, env, 'merge-worktree', { mergeBranch: 'wu-2', removeWorktree: true });
+    assert.equal(dirty.status, 0, 'the merge itself succeeded');
+    assert.equal(dirty.out.steps[0].cleanup.removed, false);
+    assert.ok(dirty.out.steps[0].cleanup.reason, 'the reason is reported');
+    assert.equal(fs.existsSync(wt2), true, 'a dirty worktree is kept');
+  });
+
   it('plans the PR with gh on a dry run, without running it', () => {
     const { repo, env } = makeRepo();
     git(repo, ['switch', '-q', '-c', 'feature/pr'], env);

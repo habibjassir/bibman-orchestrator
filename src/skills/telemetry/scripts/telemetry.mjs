@@ -980,10 +980,54 @@ const BOOKKEEPING_TOOLS = new Set([
 
 /** Zero-token deterministic scripts shipped with the skills (ADR 003, T3). */
 export const ENGINE_SCRIPTS = Object.freeze(['doctor.mjs', 'ship.mjs', 'gate.mjs', 'audit-scan.mjs', 'facts.mjs', 'telemetry.mjs']);
-const ENGINE_CALL_RE = /\b(doctor|ship|gate|audit-scan|facts|telemetry)\.mjs\b["']?(?:\s+([a-z][a-z-]*))?/g;
+/** Subcommands each zero-token script accepts; any other word after the script name is not a subcommand. */
+const ENGINE_SUBCOMMANDS = Object.freeze({
+  'doctor.mjs': [],
+  'ship.mjs': ['commit', 'push', 'pr', 'ship', 'merge-worktree'],
+  'gate.mjs': ['init-laws', 'verify', 'check-receipt', 'profiles'],
+  'audit-scan.mjs': ['preflight', 'scan', 'facts', 'bundle', 'validate-verdicts', 'blueprint'],
+  'facts.mjs': [],
+  'telemetry.mjs': ['report', 'models', 'tokens']
+});
+const ENGINE_RUN_RE =
+  /^(?:node|node\.exe)\s+(?:"[^"]*?\b(doctor|ship|gate|audit-scan|facts|telemetry)\.mjs"|'[^']*?\b(doctor|ship|gate|audit-scan|facts|telemetry)\.mjs'|\S*?\b(doctor|ship|gate|audit-scan|facts|telemetry)\.mjs)(?=\s|$)(?:\s+(\S+))?/;
 
 /**
- * Zero-token script calls inside one shell command, in order.
+ * Split a shell command into its segments (`&&`, `||`, `;`, `|`, newlines), without variable assignments.
+ * @param {string} command
+ */
+function commandSegments(command) {
+  return command
+    .split(/&&|\|\||;|\||\n/)
+    .map((seg) => seg.trim())
+    .filter(Boolean)
+    .filter((seg) => !/^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)$/.test(seg));
+}
+
+/**
+ * Substitute simple shell variables (`S="…/ship.mjs"; node "$S" commit`) so a script path kept in a variable
+ * is still recognized. Assignments are applied in order, so one variable can build on another.
+ * @param {string} command
+ */
+function expandShellVariables(command) {
+  /** @type {Map<string, string>} */
+  const vars = new Map();
+  const substitute = (/** @type {string} */ text) =>
+    text.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (whole, a, b) => {
+      const name = a || b;
+      return vars.has(name) ? /** @type {string} */ (vars.get(name)) : whole;
+    });
+  for (const m of command.matchAll(/(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|[^\s;&|]+)/g)) {
+    const raw = m[2].replace(/^["']|["']$/g, '');
+    vars.set(m[1], substitute(raw));
+  }
+  return vars.size > 0 ? substitute(command) : command;
+}
+
+/**
+ * Zero-token script runs inside one shell command, in order. Only a segment that runs `node` on the script
+ * counts: a path mentioned in `git diff`, a test file list or a heredoc does not. The subcommand is the next
+ * word only when the script accepts it.
  * @param {string} command
  * @returns {Array<{ script: string, subcommand: string | null }>}
  */
@@ -991,8 +1035,12 @@ export function engineCallsFromCommand(command) {
   /** @type {Array<{ script: string, subcommand: string | null }>} */
   const calls = [];
   if (typeof command !== 'string') return calls;
-  for (const m of command.matchAll(ENGINE_CALL_RE)) {
-    calls.push({ script: `${m[1]}.mjs`, subcommand: m[2] || null });
+  for (const seg of commandSegments(expandShellVariables(command))) {
+    const m = ENGINE_RUN_RE.exec(seg.replace(/^[{(]\s*/, ''));
+    if (!m) continue;
+    const script = `${m[1] || m[2] || m[3]}.mjs`;
+    const known = Object.hasOwn(ENGINE_SUBCOMMANDS, script) ? ENGINE_SUBCOMMANDS[script] : [];
+    calls.push({ script, subcommand: m[4] && known.includes(m[4]) ? m[4] : null });
   }
   return calls;
 }
@@ -1030,12 +1078,10 @@ export function classifyToolCall(toolName, command = null, filePath = null) {
  * @param {string} cmd
  */
 function hasNonEngineCommand(cmd) {
-  const segments = cmd.split(/&&|\|\||;|\n/).map((s) => s.trim()).filter(Boolean);
-  return segments.some((seg) => {
-    const first = seg.split('|')[0].trim();
-    if (/^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)$/.test(first)) return false;
-    if (/^(?:cd|export|set|echo)\b/.test(first)) return false;
-    return !/\b(?:doctor|ship|gate|audit-scan|facts|telemetry)\.mjs\b/.test(first);
+  return commandSegments(cmd).some((seg) => {
+    // Output filters after a pipe (head, tail, grep) and cd/export/set/echo do not count as other commands.
+    if (/^(?:cd|export|set|echo|head|tail|grep|sort|uniq|wc|cat)\b/.test(seg)) return false;
+    return engineCallsFromCommand(seg).length === 0;
   });
 }
 
@@ -1409,7 +1455,11 @@ export function parseSingleTranscript(rawContent, filePath) {
                 if (isProjectRead(target, sessionCwd)) entry.reads.add(blockId);
               }
               if (cmd) {
-                for (const c of engineCallsFromCommand(cmd)) engineCalls.push({ ...c, status: 'unknown', toolUseId: blockId });
+                const found = engineCallsFromCommand(cmd);
+                // The exit status belongs to the whole command: it describes a script only when the command ran
+                // that one script and nothing else (output filters aside).
+                const exact = found.length === 1 && !hasNonEngineCommand(cmd);
+                for (const c of found) engineCalls.push({ ...c, status: 'unknown', toolUseId: exact ? blockId : null });
               }
               if (block.name === 'Skill' && typeof inp.skill === 'string') skillsInvoked.add(bareName(inp.skill));
               // Claude Code subagents can deliver their final report through a hand-back tool instead of text.

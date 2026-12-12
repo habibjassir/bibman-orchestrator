@@ -145,7 +145,7 @@ describe('Shipping through ship.mjs (ADR 003, increment 3)', () => {
 
   it('merges worktrees with the script and sends conflicts to an integration unit', () => {
     assert.match(skill, /`ship\.mjs merge-worktree`/);
-    assert.match(patterns, /run `ship\.mjs merge-worktree` once per worktree branch, in Work Unit order/);
+    assert.match(patterns, /run `ship\.mjs merge-worktree` with `"removeWorktree": true` once per worktree branch, in Work Unit order/);
     assert.match(patterns, /Brief one `implementer` to resolve them against the frozen Interface Contracts/);
     assert.ok(!/Resolve Conflicts Centrally/.test(patterns), 'the coordinator no longer resolves conflicts');
   });
@@ -167,5 +167,24 @@ describe('Run guard hook (ADR 003, increment 4)', () => {
       assert.match(readSkill(name), /the preflight also starts the run guard hook/);
       assert.match(readSkill(name), /doctor\.mjs --end-run/);
     }
+  });
+});
+
+// Contract tests for the multi-wave run findings: worktree base and cleanup.
+describe('Worktree base and cleanup (multi-wave run findings)', () => {
+  const skill = read('SKILL.md');
+  const patterns = read('references/coordination-patterns.md');
+  const templates = read('references/delegation-templates.md');
+
+  it('tells the coordinator that subagent worktrees start from the default branch and must sync first', () => {
+    assert.match(skill, /\*\*Worktree base:\*\* Claude Code creates a subagent's worktree from the repository's default branch/);
+    assert.match(patterns, /\*\*Sync first when the run is not on the default branch\.\*\*/);
+    assert.match(patterns, /`\{ "mergeBranch": "<run branch>", "utc": true \}`/);
+  });
+
+  it('merges worktrees with removeWorktree and reports the ones it keeps', () => {
+    assert.match(skill, /`ship\.mjs merge-worktree` and `"removeWorktree": true`/);
+    assert.match(patterns, /`removeWorktree` removes each merged worktree and deletes its branch, never forced/);
+    assert.match(templates, /\| `removeWorktree` \| `merge-worktree` \|/);
   });
 });

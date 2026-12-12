@@ -94,6 +94,7 @@ These roles must be installed: there are no built-in fallbacks. If the preflight
 3. **Choose Isolation Mode:**
    - Use **shared working tree** when file ownership is cleanly disjoint across 2–4 workstreams.
    - Use **`isolation: "worktree"`** on `Agent` calls when changes are broad, risky, touch overlapping build/test state, or run speculative refactors (see [references/coordination-patterns.md](references/coordination-patterns.md)).
+   - **Worktree base:** Claude Code creates a subagent's worktree from the repository's default branch, not from the branch this run works on. When the run's branch is not the default one, every worktree brief starts with a sync step: the implementer merges the run's branch into its worktree with `ship.mjs merge-worktree` before editing. Otherwise it works on stale code.
 4. **Present the Plan & STOP:** Output the plan using the Approval Gate Plan template in [references/delegation-templates.md](references/delegation-templates.md). Explicitly ask for approval to proceed. **Do not modify files or spawn `implementer` agents until the user approves.**
    - **Pre-approved runs** (`--approved` or `Approved plan:` in the invocation, Core Principle 4): print the plan anyway, state in one line that the run proceeds under explicit pre-approval and which marker was given, then continue to Phase 3.
 
@@ -105,7 +106,7 @@ Execute one wave at a time in dependency order:
 2. **Enforce Wave Boundary:** Wait for all agents in Wave N to report back before starting Wave N+1.
 3. **Integrate & Check:**
    - From each report, confirm it lists only its `Owned Files` and states that the Interface Contracts are met.
-   - Merge `isolation: "worktree"` branches in Work Unit order with `ship.mjs merge-worktree` (see Shipping). A conflict aborts the merge and goes to an integration unit, together with any planned shared-file wiring (barrel exports, route tables, registries) and worktree cleanup.
+   - Merge `isolation: "worktree"` branches in Work Unit order with `ship.mjs merge-worktree` and `"removeWorktree": true`, which removes each merged worktree and its branch (see Shipping). A conflict aborts the merge and goes to an integration unit, together with any planned shared-file wiring (barrel exports, route tables, registries). A worktree the script could not remove (uncommitted changes) is listed in the report.
    - Run the wave's **one** aggregate check yourself, filtered, before unlocking Wave N+1.
    - Keep only a 3–5 line wave summary in the main thread. If the harness supports it, compact the conversation between waves.
 4. **Failure & Re-Plan Rules:**

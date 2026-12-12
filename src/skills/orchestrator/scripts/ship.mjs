@@ -51,7 +51,8 @@ const SPEC_KEYS = Object.freeze([
   'draft',
   'utc',
   'protectedBranches',
-  'mergeBranch'
+  'mergeBranch',
+  'removeWorktree'
 ]);
 const DEFAULT_PROTECTED = Object.freeze(['main', 'master']);
 const BRANCH_RE = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]+(?<![./])$/;
@@ -68,7 +69,8 @@ const BRANCH_RE = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]+(?<![./])$
  *   draft: boolean,
  *   utc: boolean,
  *   protectedBranches: string[],
- *   mergeBranch?: string
+ *   mergeBranch?: string,
+ *   removeWorktree: boolean
  * }} ShipSpec
  */
 
@@ -137,7 +139,8 @@ export function normalizeSpec(raw) {
     draft: bool('draft'),
     utc: bool('utc'),
     protectedBranches,
-    mergeBranch
+    mergeBranch,
+    removeWorktree: bool('removeWorktree')
   };
 }
 
@@ -331,7 +334,41 @@ export function doMergeWorktree(ctx, log, spec) {
         : `git merge ${from} failed: ${res.stderr.trim() || res.stdout.trim()}`
     );
   }
-  return { step: 'merge-worktree', from, into };
+  /** @type {{ worktree: string | null, removed: boolean, branchDeleted: boolean, reason?: string } | undefined} */
+  let cleanup;
+  if (spec.removeWorktree) cleanup = removeMergedWorktree(ctx, log, from);
+  return { step: 'merge-worktree', from, into, ...(cleanup ? { cleanup } : {}) };
+}
+
+/**
+ * After a successful merge, remove the worktree that holds the merged branch, then delete the branch.
+ * Never forced: a worktree with uncommitted changes is kept and the reason is reported, not thrown.
+ * @param {RunContext} ctx
+ * @param {PlannedCommand[]} log
+ * @param {string} branch
+ */
+function removeMergedWorktree(ctx, log, branch) {
+  const listing = gitRead(ctx, log, ['worktree', 'list', '--porcelain']);
+  /** @type {string | null} */
+  let worktree = null;
+  for (const block of listing.split(/\r?\n\r?\n/)) {
+    const lines = block.split(/\r?\n/).map((l) => l.trim());
+    const pathLine = lines.find((l) => l.startsWith('worktree '));
+    if (pathLine && lines.includes(`branch refs/heads/${branch}`)) worktree = pathLine.slice('worktree '.length);
+  }
+  if (worktree) {
+    const res = run(ctx, log, 'git', ['worktree', 'remove', worktree]);
+    if (res.status !== 0) {
+      return { worktree, removed: false, branchDeleted: false, reason: res.stderr.trim() || res.stdout.trim() };
+    }
+  }
+  const del = run(ctx, log, 'git', ['branch', '-d', branch]);
+  return {
+    worktree,
+    removed: worktree !== null,
+    branchDeleted: del.status === 0,
+    ...(del.status !== 0 ? { reason: del.stderr.trim() || del.stdout.trim() } : {})
+  };
 }
 
 /**

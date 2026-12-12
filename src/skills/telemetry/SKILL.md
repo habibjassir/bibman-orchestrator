@@ -71,7 +71,10 @@ Format the output into two clear sections without leaking unredacted `<HOME>` wo
      - `UNDECLARED_AGENT_TYPE`, once per agent type, for subagents such as `general-purpose` that are not a declared role and inherit the coordinator's model;
      - `COORDINATOR_READS`, for coordinator reads of project files. Reads of the plugin's own files and of `.bibman/` are not counted;
      - `BLOCKED_BY_HOOK`, for coordinator calls a `PreToolUse` hook denied, such as the run guard. They were attempted but never executed, so they are not counted as edits or commands. A denied launch is listed as a failed launch with reason `blocked-by-hook`.
-   - **Zero-token engines:** every `doctor.mjs`, `ship.mjs`, `gate.mjs`, `audit-scan.mjs`, `facts.mjs` and `telemetry.mjs` call, with its subcommand, who ran it and its exit status. A call the skill was expected to make and did not is printed as `MISSING` (all three: `doctor.mjs`; `/security-audit`: `audit-scan.mjs preflight`; `/proofstack`: `gate.mjs verify` and `check-receipt`).
+   - **Zero-token engines:** every run of `doctor.mjs`, `ship.mjs`, `gate.mjs`, `audit-scan.mjs`, `facts.mjs` and `telemetry.mjs`, with its subcommand, who ran it and its exit status.
+     - Only a command segment that runs `node` on the script counts, including through a shell variable such as `S=".../ship.mjs"; node "$S" commit`. A path mentioned in `git diff` or a test list does not count.
+     - A subcommand is shown only when the script accepts it.
+     - The exit status belongs to the whole command, so it is `unknown` when the command ran more than that one script. A call the skill was expected to make and did not is printed as `MISSING` (all three: `doctor.mjs`; `/security-audit`: `audit-scan.mjs preflight`; `/proofstack`: `gate.mjs verify` and `check-receipt`).
    - **Quality signals, not a score:**
      - each review's verdict and findings by severity, read from the subagent's final report;
      - the launch timeline (`work`, `fix`, `review` with its verdict);
