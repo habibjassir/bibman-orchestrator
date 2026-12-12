@@ -27,7 +27,8 @@ Planned capabilities and engine implementations for the skills pack.
 2. **Cost-weighted budgets and explicit plan approval ([ADR 002](decisiones/002-cost-weighted-budgets-and-explicit-plan-approval.md)):**
    - done (increment 1): `/telemetry` reports new tokens and an estimated cost per run, with the budget schema v2;
    - done (increment 2): `/orchestrator` stops after the plan unless the run is explicitly pre-approved, and coordinators save steps;
-   - default budgets are calibrated from measured runs.
+   - done (increment 3): default budgets are calibrated from measured runs ([budgets](budgets.md)); most limits are preliminary until more runs exist;
+   - recalibrate with more runs, including two implementers in one wave and the proofstack roles, and add cost limits once runs on the declared models exist.
 3. **Coordinator scope, no silent fallback and consumption attribution ([ADR 003](decisiones/003-coordinator-scope-no-silent-fallback-and-attribution.md)):**
    - `/telemetry` shows steps and new tokens per activity, flags `general-purpose` runs and coordinator edits, lists zero-token engine calls, and reports review verdicts, fix rounds and first-pass results;
    - a `doctor.mjs` preflight before planning, and a role that fails to launch stops the run with the error and the fix, instead of falling back to `general-purpose`;

@@ -566,6 +566,18 @@ describe('Telemetry Budgets — OVER_BUDGET per role and coordinator (schema v2,
     assert.equal(within.overheadAboveBaselineTokens, 40000);
     assert.equal(within.status, 'WITHIN_BUDGET');
 
+    // A first step with no context (compaction boundary, resumed session) is not the baseline.
+    const resumed = telemetry.evaluateBudget(
+      { maxOverheadAboveBaselineTokens: 50000 },
+      { ...run, contextPerStep: [0, 80000, 120000] },
+      { pricing: testPricing }
+    );
+    assert.equal(resumed.baselineContextTokens, 80000);
+    assert.equal(resumed.overheadAboveBaselineTokens, 40000);
+    const noContext = telemetry.runCostFields({ usage, contextPerStep: [0, 0] }, testPricing);
+    assert.equal(noContext.baselineContextTokens, null);
+    assert.equal(noContext.peakContextTokens, null);
+
     const over = telemetry.evaluateBudget(
       { maxNewTokens: 20000, maxEstimatedCostUsd: 0.2, maxOverheadAboveBaselineTokens: 30000 },
       run,
@@ -642,11 +654,14 @@ describe('Telemetry Budgets — OVER_BUDGET per role and coordinator (schema v2,
 
   it('reconcileModels adds budgetStatus beside the unchanged model status, from roles.json budgets', () => {
     const declared = telemetry.resolveDeclaredModels(REPO_ROOT, { preset: 'antigravity' });
-    // The hand-set 60k coordinator context budget was removed until calibration (ADR 002).
-    assert.equal(declared.coordinatorHighTier.budget, null);
-    assert.deepEqual(declared.roles['security-auditor'].budget, { maxSteps: 10, maxTotalTokens: 250000 });
-    assert.deepEqual(declared.roles['security-scout'].budget, { maxSteps: 12, maxTotalTokens: 200000 });
-    assert.equal(declared.roles['explorer'].budget, null);
+    // Calibrated defaults from roles.json (docs/budgets.md).
+    assert.deepEqual(declared.coordinatorHighTier.budget, { maxSteps: 73, maxNewTokens: 570000, maxOverheadAboveBaselineTokens: 155000 });
+    assert.deepEqual(declared.roles['security-scout'].budget, { maxSteps: 7, maxNewTokens: 40000 });
+    assert.equal(declared.roles['lawgiver'].budget, null);
+    // Fixed budgets below keep this test about the verdict, not about the current defaults.
+    declared.coordinatorHighTier.budget = null;
+    declared.roles['security-auditor'].budget = { maxSteps: 10, maxTotalTokens: 250000 };
+    declared.roles['security-scout'].budget = { maxSteps: 12, maxTotalTokens: 200000 };
 
     const observed = {
       transcriptsAnalyzed: [],
@@ -709,7 +724,7 @@ describe('Telemetry Budgets — OVER_BUDGET per role and coordinator (schema v2,
     const declared = telemetry.resolveDeclaredModels(ws);
     assert.deepEqual(declared.coordinatorHighTier.budget, { maxSteps: 30 });
     assert.deepEqual(declared.roles['security-scout'].budget, { maxSteps: 5 });
-    assert.equal(declared.roles['security-auditor'].budget.maxTotalTokens, 250000, 'falls back to roles.json');
+    assert.equal(declared.roles['security-auditor'].budget.maxNewTokens, 50000, 'falls back to roles.json');
 
     manifest.roles['security-scout'].budget = { maxSteps: -1 };
     fs.writeFileSync(path.join(ws, '.agents', 'roles.json'), JSON.stringify(manifest), 'utf8');
@@ -926,6 +941,22 @@ describe('Telemetry Claude Code Attribution — agentId pairing, failed launches
 });
 
 describe('Telemetry Offline Overhead — measured vs NOT_MEASURED', () => {
+  it('counts a skill or agent once when the workspace is the source of the installed plugin', () => {
+    const pluginOnly = telemetry.analyzeOfflineOverhead(makeTempDir(), { pluginDirs: [REPO_ROOT] });
+    const both = telemetry.analyzeOfflineOverhead(REPO_ROOT, { pluginDirs: [REPO_ROOT] });
+    assert.equal(both.summary.totalAllLayersTokens, pluginOnly.summary.totalAllLayersTokens);
+    assert.equal(both.layers.L0_catalogFrontmatter.filesCount, pluginOnly.layers.L0_catalogFrontmatter.filesCount);
+
+    // A copy of the plugin in another folder (the installed bundle next to its source) is the same plugin.
+    const copy = makeTempDir();
+    fs.cpSync(path.join(REPO_ROOT, 'src', 'skills'), path.join(copy, 'skills'), { recursive: true });
+    fs.cpSync(path.join(REPO_ROOT, 'src', 'roles'), path.join(copy, 'agents'), { recursive: true });
+    const sourceAndCopy = telemetry.analyzeOfflineOverhead(REPO_ROOT, { pluginDirs: [copy] });
+    assert.equal(sourceAndCopy.layers.L0_catalogFrontmatter.filesCount, pluginOnly.layers.L0_catalogFrontmatter.filesCount);
+    assert.equal(sourceAndCopy.layers.L3_subagentPrompts.filesCount, pluginOnly.layers.L3_subagentPrompts.filesCount);
+    assert.ok(sourceAndCopy.layers.L1_skillBodies.items.every((i) => i.path.startsWith('plugin:')));
+  });
+
   it('flags an empty workspace as not measured and measures an explicit plugin dir', () => {
     const ws = makeTempDir();
     const empty = telemetry.analyzeOfflineOverhead(ws);

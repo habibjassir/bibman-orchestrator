@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Changed
+- **Default run budgets from measured runs ([ADR 002](docs/decisiones/002-cost-weighted-budgets-and-explicit-plan-approval.md), increment 3):**
+  - `/telemetry` now judges the coordinator and the explorer, implementer, reviewer, verifier, security-scout and security-auditor roles against step and new-token limits measured on real runs. A breach is reported, never enforced.
+  - The coordinator limits flag sessions that run several increments in one go, the main source of cost.
+  - The scout and auditor budgets no longer use the deprecated `maxTotalTokens`.
+  - The runs behind each limit are listed in [docs/budgets.md](docs/budgets.md). Most limits are preliminary until more runs exist.
 - **`/orchestrator` no longer starts implementing without approval ([ADR 002](docs/decisiones/002-cost-weighted-budgets-and-explicit-plan-approval.md), increment 2):**
   - It presents the plan and stops. Only an invocation with `--approved` or a line starting with `Approved plan:` proceeds without waiting, and the plan then says so. An imperative request or an unattended session is not approval.
   - Coordinators save steps (batched tool calls, one message per wave, no polling), since each step re-reads the whole session context.
@@ -20,6 +25,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Doctor and empty folders:** an empty folder in a bundle (for example an empty `.claude-plugin/` in an Antigravity bundle) no longer counts as a foreign manifest. Only folders that hold files are checked, the same rule the dry run uses.
 
 ### Fixed
+- **`/telemetry` baseline after a compaction or a resumed session:** the coordinator's `baseline_context` was 0 when the first record had no context, so `overhead` equaled the whole peak. The baseline is now the first step with context.
+- **`/telemetry` Layer A counted the plugin twice** when run from the plugin's source checkout with `--plugin-dir`: the same skills and agents were measured in `src/` and in the installed folder. Each skill file and agent is now counted once, preferring the installed copy.
 - **Doctor on a bundle installed from the Claude desktop app:** the app rewrites agent frontmatter lists without indentation (`- Read` instead of `  - Read`). `scripts/doctor.mjs` read those lists as empty and reported `INVALID_BUNDLE` ("declares no tools") for every agent. It now accepts both forms.
 
 ## [0.3.0-rc.2] - 2026-12-11

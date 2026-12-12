@@ -346,11 +346,16 @@ export function analyzeOfflineOverhead(workspaceDir, opts = {}) {
     }
     return abs;
   });
+  // Installed plugins are scanned first: they are what the harness loads. A skill or agent with the same
+  // relative path in the workspace (for example the plugin's own source checkout) is the same item and is
+  // counted once.
   /** @type {Array<{ base: string, prefix: string }>} */
   const scanRoots = [
-    { base: absWs, prefix: '' },
-    ...pluginRoots.map((abs) => ({ base: abs, prefix: `plugin:${path.basename(abs)}/` }))
+    ...pluginRoots.map((abs) => ({ base: abs, prefix: `plugin:${path.basename(abs)}/` })),
+    { base: absWs, prefix: '' }
   ];
+  /** @type {Set<string>} Logical identity of each counted item: `skill:<path under skills/>` or `agent:<file name>`. */
+  const seenItems = new Set();
 
   for (const { base, prefix } of scanRoots) {
     for (const relSkillsRoot of ['skills', 'src/skills', '.claude/skills', '.agents/skills']) {
@@ -364,6 +369,8 @@ export function analyzeOfflineOverhead(workspaceDir, opts = {}) {
 
         const relToWs = prefix + path.relative(base, file).replace(/\\/g, '/');
         const relToSkills = path.relative(skillsRoot, file).replace(/\\/g, '/');
+        if (seenItems.has(`skill:${relToSkills}`)) continue;
+        seenItems.add(`skill:${relToSkills}`);
         const segments = relToSkills.split('/');
 
         if (segments.length === 2 && segments[1] === 'SKILL.md') {
@@ -399,6 +406,9 @@ export function analyzeOfflineOverhead(workspaceDir, opts = {}) {
         const realKey = path.normalize(file);
         if (seenFiles.has(realKey)) continue;
         seenFiles.add(realKey);
+        const agentKey = `agent:${path.basename(file)}`;
+        if (seenItems.has(agentKey)) continue;
+        seenItems.add(agentKey);
         const relToWs = prefix + path.relative(base, file).replace(/\\/g, '/');
         recordLayerItem(layers.L3_subagentPrompts, relToWs, fs.readFileSync(file, 'utf8'));
       }
@@ -592,8 +602,9 @@ export function runCostFields(run, pricing) {
   return {
     newTokens: newTokensOf(run.usage),
     ...estimateCostUsd(run.usageByModel, pricing),
-    baselineContextTokens: ctx.length > 0 ? ctx[0] : null,
-    peakContextTokens: ctx.length > 0 ? Math.max(...ctx) : null
+    // Steps with no prompt context (a compaction boundary or a resumed session's first record) are not the baseline.
+    baselineContextTokens: ctx.find((n) => n > 0) ?? null,
+    peakContextTokens: ctx.some((n) => n > 0) ? Math.max(...ctx) : null
   };
 }
 
