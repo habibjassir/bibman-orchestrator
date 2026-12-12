@@ -38,14 +38,15 @@ Use `isolation: "worktree"` on the `Agent` tool when parallel implementers need 
 ### When Calling the Agent Tool
 - Pass `isolation: "worktree"` for each parallel `implementer` in the wave.
 - Remind the agent in its brief to stay inside its worktree and commit or report its exact changed paths and branch/worktree reference.
+- **Sync first when the run is not on the default branch.** Claude Code creates the worktree from the repository's default branch (for example `main`), not from the coordinator's branch (for example `develop` or a feature branch). Start the brief with: write `.bibman/sync.json` as `{ "mergeBranch": "<run branch>", "utc": true }` and run `ship.mjs merge-worktree --spec .bibman/sync.json --json` inside the worktree, then stop with `BLOCKED` if it does not return `DONE`. In a measured run, skipping this cost a full wave: one implementer found no files to change, and the other changed an old version of its file.
 
 ### Wave-Boundary Merge Procedure
 Before unlocking Wave N+1:
 1. **Check Scope From the Reports:** each report lists its changed paths and its branch. A path outside its `Owned Files` goes to the reviewer or a fix brief; the coordinator does not open the diffs.
-2. **Merge in Deterministic Order:** run `ship.mjs merge-worktree` once per worktree branch, in Work Unit order (`WU-1`, then `WU-2`, ...). Each merge is a merge commit.
+2. **Merge in Deterministic Order:** run `ship.mjs merge-worktree` with `"removeWorktree": true` once per worktree branch, in Work Unit order (`WU-1`, then `WU-2`, ...). Each merge is a merge commit.
 3. **Send Conflicts to an Integration Unit:** a conflict makes the script abort the merge and name the conflicted files. Brief one `implementer` to resolve them against the frozen Interface Contracts, then merge again.
 4. **Run Integrated Check:** run the wave's one aggregate check on the merged tree before spawning Wave N+1.
-5. **Clean Up:** the integration unit removes merged temporary worktrees and branches so stale worktrees do not accumulate.
+5. **Clean Up:** `removeWorktree` removes each merged worktree and deletes its branch, never forced. A worktree with uncommitted changes is kept, and the script reports why. List kept worktrees in the final report. A discarded attempt (for example a retry after a wrong base) is never merged; name its worktree in the report so it can be removed.
 
 ---
 

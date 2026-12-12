@@ -1294,3 +1294,36 @@ describe('Telemetry Workflow Signals — hook-blocked calls and project reads (A
     assert.deepEqual(observed.failedLaunches, [{ agentType: 'general-purpose', roleLabel: 'Review', reason: 'blocked-by-hook' }]);
   });
 });
+
+describe('Telemetry engine calls — only real runs, known subcommands, honest status (multi-wave run findings)', () => {
+  it('counts a script only when a segment runs node on it, and keeps only known subcommands', () => {
+    assert.deepEqual(telemetry.engineCallsFromCommand('git diff develop -- src/doctor/doctor.mjs'), []);
+    assert.deepEqual(telemetry.engineCallsFromCommand('node --test tests/ship.test.mjs build/build.test.mjs'), []);
+    assert.deepEqual(telemetry.engineCallsFromCommand("cat <<'EOF'\nrun ship.mjs commit later\nEOF"), []);
+    assert.deepEqual(telemetry.engineCallsFromCommand('node src/doctor/doctor.mjs build/x.json'), [{ script: 'doctor.mjs', subcommand: null }]);
+    assert.deepEqual(telemetry.engineCallsFromCommand('node s/ship.mjs --version'), [{ script: 'ship.mjs', subcommand: null }]);
+    assert.deepEqual(telemetry.engineCallsFromCommand('node s/telemetry.mjs report --json'), [{ script: 'telemetry.mjs', subcommand: 'report' }]);
+  });
+
+  it('follows script paths kept in shell variables and blocks that start a segment', () => {
+    const cmd = 'B="C:/plugin"; S="$B/skills/orchestrator/scripts/ship.mjs"\nnode "$S" commit --spec .bibman/ship.json > out.json; c=$?\n[ $c = 0 ] && { node "${S}" push --spec .bibman/ship.json; }';
+    assert.deepEqual(telemetry.engineCallsFromCommand(cmd), [
+      { script: 'ship.mjs', subcommand: 'commit' },
+      { script: 'ship.mjs', subcommand: 'push' }
+    ]);
+  });
+
+  it('gives an exit status only to a command that ran one script and nothing else', () => {
+    const line = (o) => JSON.stringify(o);
+    const asst = (id, cmd) => line({ type: 'assistant', message: { id, model: 'claude-opus-5-5', usage: { input_tokens: 1, output_tokens: 1 }, content: [{ type: 'tool_use', id: `t-${id}`, name: 'Bash', input: { command: cmd } }] } });
+    const res = (id, isError) => line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t-${id}`, is_error: isError, content: 'x' }] } });
+    const raw = [
+      asst('a', 'node s/ship.mjs commit --spec x.json --json | head -5'),
+      res('a', true),
+      asst('b', 'node s/ship.mjs commit --spec x.json; node s/ship.mjs push --spec x.json; grep -c DONE out.json'),
+      res('b', true)
+    ].join('\n');
+    const parsed = telemetry.parseSingleTranscript(raw, 's.jsonl');
+    assert.deepEqual(parsed.engineCalls.map((c) => c.status), ['error', 'unknown', 'unknown']);
+  });
+});

@@ -97,6 +97,33 @@ What this shows, and what it does not:
 - **The savings ADR 003 targets are in long runs.** In the two-increment build, 118 coordinator steps were git (62), other commands (54) and edits (2), and each re-read about 288k tokens. Those are now delegated, run through `ship.mjs`, or blocked by the hook. No long run has been measured with the new rules yet.
 - **The coordinator limits stay as they are** (73 steps, 570k new tokens, 155k overhead). All three runs are well within them, and a single small task gives no reason to move a limit set by a long build. They are recalibrated after the next measured multi-wave run.
 
+### First multi-wave run under ADR 003 (2026-12-12)
+
+A two-wave task on a development build: `--version` flags for two scripts, then their docs.
+- **Wave 1:** two implementers in parallel worktrees, merged with `ship.mjs merge-worktree`.
+- **Wave 2:** one docs implementer.
+- **Then:** one reviewer, a local commit, a push to a local test remote, and a dry-run PR.
+
+| Run | Model | Steps | New tokens | Est. cost |
+|---|---|---|---|---|
+| coordinator | Opus | 28 | 101,956 | $1.49 |
+| implementer WU-1 (first attempt, wrong worktree base) | Sonnet | 5 | 19,434 | $0.07 |
+| implementer WU-2 (first attempt, wrong worktree base) | Sonnet | 8 | 34,233 | $0.14 |
+| implementer WU-1 (retry) | Sonnet | 6 | 20,701 | $0.09 |
+| implementer WU-2 (retry) | Sonnet | 6 | 24,993 | $0.11 |
+| implementer WU-3 (docs) | Sonnet | 5 | 15,139 | $0.06 |
+| reviewer | Sonnet | 3 | 25,983 | $0.08 |
+| **Total** | | | 242,439 | **$2.03** |
+
+- **Coordinator:**
+  - its overhead above the baseline context was 54,946 tokens;
+  - its steps by activity: delegation 5, commands 4, engine 3, reads 2, bookkeeping 4, answers 10;
+  - its scope warnings: 5 commands, nothing else;
+  - all roles ran on Sonnet, and the reviewer approved with 4 Low findings, with no fix round.
+- **Compared with the two-increment build before ADR 003**, which took 191 coordinator steps and about $49 for about six waves, this is about 14 coordinator steps per wave, against about 30.
+- **Two of the six subagent runs (about $0.20) were lost** because Claude Code creates subagent worktrees from the default branch. The skill now asks worktree briefs to sync with the run's branch first.
+- **The coordinator limits stay:** 28 of 73 steps, 102k of 570k new tokens, and 55k of 155k overhead. One multi-wave run is not enough to move them; with a second one, the 75th percentile becomes meaningful.
+
 ## Recalibrating
 
 1. Run the scenario with the Claude bundle and a pre-approved plan (`--approved`).
