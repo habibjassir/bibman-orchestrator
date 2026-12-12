@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **A run guard in the Claude Code plugin ([ADR 003](docs/decisiones/003-coordinator-scope-no-silent-fallback-and-attribution.md), increment 4).** The plugin installs a `PreToolUse` hook that acts only while an orchestration runs, from the doctor preflight until `doctor.mjs --end-run`, for at most 12 hours. During that time it blocks:
+  - launching an agent type that is not one of the plugin's roles, so a run can no longer fall back to `general-purpose` agents on the coordinator's model;
+  - edits by the coordinator outside `.bibman/`;
+  - `git` or `gh` typed by the coordinator.
+
+  Each block tells the coordinator what to do instead. Subagents are never blocked. The doctor now reports a Claude bundle without its hook.
 - **Commits, pushes, pull requests and worktree merges through a zero-token script ([ADR 003](docs/decisiones/003-coordinator-scope-no-silent-fallback-and-attribution.md), increment 3).** `/orchestrator` ships with `skills/orchestrator/scripts/ship.mjs`. It takes a short JSON spec and runs fixed git and `gh` commands, so no model types git commands. It refuses:
   - force pushes;
   - protected branches (`main`, `master`, plus any listed);

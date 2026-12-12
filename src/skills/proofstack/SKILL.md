@@ -25,6 +25,7 @@ Inspired by two complementary disciplines:
 6. **Coordinator Scope, Preflight, and No Silent Fallback:** The High-Tier coordinator plans, writes briefs, launches roles, runs the zero-token scripts (`doctor.mjs`, `gate.mjs`), reads reports and decides. It writes no `lawFiles` and no `ownedFiles` itself: those belong to `lawgiver` and `worker-lite`.
    - Before Phase 0, run `node <bundle root>/scripts/doctor.mjs --roles lawgiver,worker-lite,formal-auditor --json` (the plugin folder that holds `skills/`; `.agents/scripts/doctor.mjs` in an `.agents/` install). On `INVALID_BUNDLE` or `HARNESS_MISMATCH`, stop with the doctor's errors and the fix. If the script does not exist, state `Doctor preflight: not available`.
    - If a role fails to launch, stop and report the role, the exact error, the likely cause and the fix, then ask whether to run again. Never relaunch the work on `general-purpose` or another agent type or model.
+   - In the Claude Code bundle, the preflight also starts the run guard hook. It blocks undeclared agent types, coordinator edits outside `.bibman/`, and `git` or `gh` typed by the coordinator. End the run after the final report with `node <bundle root>/scripts/doctor.mjs --end-run`.
 
 ---
 

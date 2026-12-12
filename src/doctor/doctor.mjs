@@ -115,9 +115,12 @@ export function validateBundleEntries(harness, has, agents) {
 
   if (harness === 'claude') {
     if (!has(path.join('.claude-plugin', 'plugin.json'))) errors.push('Missing .claude-plugin/plugin.json.');
+    if (!has(path.join('hooks', 'hooks.json'))) errors.push('Missing hooks/hooks.json (the orchestration guard hook).');
+    if (!has(path.join('scripts', 'bibman-hook.mjs'))) errors.push('Missing scripts/bibman-hook.mjs (the orchestration guard hook).');
     if (has('plugin.json')) errors.push('Foreign manifest plugin.json (Antigravity) found in a Claude Code bundle.');
   } else if (harness === 'antigravity') {
     if (!has('plugin.json')) errors.push('Missing plugin.json.');
+    if (has(path.join('hooks', 'hooks.json'))) errors.push('Foreign file hooks/hooks.json (Claude Code) found in an Antigravity bundle.');
     if (has('.claude-plugin')) errors.push('Foreign folder .claude-plugin/ (Claude Code) found in an Antigravity bundle.');
   } else {
     if (!has('roles.json')) errors.push('Missing roles.json in the .agents/ bundle.');
@@ -276,9 +279,11 @@ export function main(argv) {
   let bundleArg;
   /** @type {string[]} */
   let roles = [];
+  let endRun = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') json = true;
+    else if (a === '--end-run') endRun = true;
     else if (a === '--harness' || a === '--bundle' || a === '--roles') {
       const v = argv[i + 1];
       if (v === undefined || v.startsWith('--')) {
@@ -290,12 +295,17 @@ export function main(argv) {
       else bundleArg = v;
       i++;
     } else if (a === '--help' || a === '-h') {
-      process.stdout.write('Usage: doctor.mjs [--harness claude|antigravity|agents] [--bundle <dir>] [--roles <role,role>] [--json]\n');
+      process.stdout.write('Usage: doctor.mjs [--harness claude|antigravity|agents] [--bundle <dir>] [--roles <role,role>] [--end-run] [--json]\n');
       return 0;
     } else {
       process.stderr.write(`[bibman-doctor] CONFIG_ERROR: unknown argument "${a}"\n`);
       return 2;
     }
+  }
+  if (endRun) {
+    // The Claude Code guard hook sees this command and closes the session's orchestration run; nothing else to do.
+    process.stdout.write(json ? JSON.stringify({ schemaVersion: '1.0', status: 'RUN_ENDED' }) + '\n' : 'Bibman orchestration run ended.\n');
+    return 0;
   }
   if (harnessFlag && !VALID_HARNESSES.includes(harnessFlag)) {
     process.stderr.write(`[bibman-doctor] CONFIG_ERROR: --harness must be one of ${VALID_HARNESSES.join(', ')}\n`);

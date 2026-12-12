@@ -887,6 +887,22 @@ function throwIfBundleInvalid(harness, errors) {
 }
 
 /**
+ * `hooks/hooks.json` of the Claude Code bundle: one PreToolUse hook over agent launches, edits and shell commands.
+ * The hook only acts while an orchestration run is active in the session.
+ */
+export const CLAUDE_HOOKS_CONFIG = Object.freeze({
+  description: 'Bibman orchestration guard: during an orchestration run, blocks undeclared agent types, coordinator edits outside .bibman/, and git or gh typed by the coordinator (ADR 003).',
+  hooks: {
+    PreToolUse: [
+      {
+        matcher: 'Agent|Task|Edit|Write|MultiEdit|NotebookEdit|Bash',
+        hooks: [{ type: 'command', command: 'node "${CLAUDE_PLUGIN_ROOT}/scripts/bibman-hook.mjs"', timeout: 10 }]
+      }
+    ]
+  }
+});
+
+/**
  * Write the harness marker and the doctor script into a bundle, then validate it.
  * The build fails (exit 2) when a bundle carries another harness's manifest or tool names.
  * A dry run validates the planned file set instead and writes nothing.
@@ -910,6 +926,10 @@ function writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths, agent
   const markerPath = path.join(bundleRoot, BUNDLE_MARKER_FILE);
   const doctorPath = path.join(bundleRoot, 'scripts', 'doctor.mjs');
   writtenAbsPaths.push(markerPath, doctorPath);
+  // Claude Code only: a PreToolUse hook enforces the coordinator scope at runtime (ADR 003, decision E).
+  const hookConfigPath = path.join(bundleRoot, 'hooks', 'hooks.json');
+  const hookScriptPath = path.join(bundleRoot, 'scripts', 'bibman-hook.mjs');
+  if (harness === 'claude') writtenAbsPaths.push(hookConfigPath, hookScriptPath);
   if (dryRun) {
     throwIfBundleInvalid(harness, validatePlannedBundle(bundleRoot, harness, writtenAbsPaths, agentContents).errors);
     return;
@@ -917,6 +937,11 @@ function writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths, agent
   fs.mkdirSync(path.dirname(doctorPath), { recursive: true });
   fs.writeFileSync(markerPath, JSON.stringify(marker, null, 2) + '\n', 'utf8');
   fs.copyFileSync(path.join(SRC_ROOT, 'doctor', 'doctor.mjs'), doctorPath);
+  if (harness === 'claude') {
+    fs.mkdirSync(path.dirname(hookConfigPath), { recursive: true });
+    fs.writeFileSync(hookConfigPath, JSON.stringify(CLAUDE_HOOKS_CONFIG, null, 2) + '\n', 'utf8');
+    fs.copyFileSync(path.join(SRC_ROOT, 'hooks', 'bibman-hook.mjs'), hookScriptPath);
+  }
   const { errors } = validateBundle(bundleRoot, harness);
   throwIfBundleInvalid(harness, errors);
 }

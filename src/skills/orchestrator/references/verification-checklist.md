@@ -37,6 +37,7 @@ Apply these phase gates and evidence standards before transitioning between orch
 - [ ] The Acceptance Commands (run by the coordinator as its aggregate check, or by `verifier` when delegated) ran **after the final edit** and matched their expected results, or `NOT_TESTED` items are documented with user acknowledgment.
 - [ ] Any fix was made by a subagent from a fix brief, never by the coordinator.
 - [ ] Commits, pushes and PRs (only if asked for) went through `ship.mjs` and its result is quoted; no refusal was worked around.
+- [ ] The run ended with `doctor.mjs --end-run` after the final report.
 - [ ] `reviewer` inspected the full integrated diff and returned `APPROVE` with zero unresolved `Critical` or `High` findings.
 - [ ] No unauthorized edits, skipped/weakened tests, leaked secrets, or local machine paths exist in the diff.
 

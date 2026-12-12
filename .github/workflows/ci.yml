@@ -46,6 +46,9 @@ jobs:
       - name: Run ship script tests
         run: node --test tests/ship.test.mjs
 
+      - name: Run guard hook tests
+        run: node --test tests/hook.test.mjs
+
       - name: Run Homebrew formula renderer tests
         run: node --test packaging/homebrew/render-formula.test.mjs
 
