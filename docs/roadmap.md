@@ -24,7 +24,10 @@ Planned capabilities and engine implementations for the skills pack.
 ## Planned
 
 1. **Verify `npx skills add` with the `src/skills/` layout:** `skills.sh.json` declares `./src/skills` as a custom container for the `skills` CLI (and its recursive fallback also applies, since the repository has no skills in its standard locations). Confirm with a real `npx skills add` run before the next release.
-2. **Calibrate the coordinator budget:** `/telemetry` flags the coordinator as `OVER_BUDGET` (60k average context) in Claude Code sessions whose baseline context, before any work, is already about 78k. Either trim the `/orchestrator` skill body or set the budget from measured sessions. In a measured run with one implementer and one reviewer, the coordinator was about 72% of the estimated cost (about 92k of context re-read per step on the high tier), and the subagents the rest. Budgets should also weigh token types by cost (output and cache writes over cache reads) instead of summing them.
+2. **Cost-weighted budgets and explicit plan approval ([ADR 002](decisiones/002-cost-weighted-budgets-and-explicit-plan-approval.md), proposed):**
+   - `/telemetry` reports new tokens and an estimated cost per run, with the budget schema v2;
+   - `/orchestrator` stops after the plan unless the run is explicitly pre-approved, and coordinators save steps;
+   - default budgets are calibrated from measured runs.
 3. **Harden `build.mjs`:**
    - check that no `gate.mjs` or script path is left unrewritten after copying skills;
    - fail clearly when `--engine rust` is used for a bundle that does not ship the `proofstack-gate` binary;
