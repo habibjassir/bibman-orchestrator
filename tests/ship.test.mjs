@@ -86,6 +86,19 @@ describe('ship.mjs — spec validation', () => {
     assert.throws(() => ship.normalizeSpec({ branch: '-x' }), /not a valid branch name/);
     assert.throws(() => ship.normalizeSpec({ draft: 'yes' }), /must be true or false/);
     assert.throws(() => ship.normalizeSpec([]), /JSON object/);
+    assert.throws(() => ship.normalizeSpec({ remote: '--force' }), /not a valid remote name/, 'a remote cannot look like an option');
+  });
+
+  it('hides credentials that git or gh echo in errors', () => {
+    assert.equal(
+      ship.redactSecrets("fatal: unable to access 'https://user:s3cret@github.com/o/r.git/'"),
+      "fatal: unable to access 'https://***@github.com/o/r.git/'"
+    );
+    // A fake token built at runtime, so no token-shaped literal sits in the repository.
+    const fakeToken = ['gh', 'p_', 'x'.repeat(36)].join('');
+    assert.equal(ship.redactSecrets(`token ${fakeToken} rejected`), 'token *** rejected');
+    assert.equal(ship.redactSecrets('https://github.com/o/r.git'), 'https://github.com/o/r.git');
+    assert.match(new ship.Refusal('push to https://a:b@host/x failed').message, /https:\/\/\*\*\*@host\/x/);
   });
 
   it('keeps main and master protected even when the spec lists other branches', () => {

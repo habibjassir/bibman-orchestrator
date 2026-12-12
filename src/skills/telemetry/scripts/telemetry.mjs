@@ -2209,13 +2209,15 @@ export function analyzeWorkflow(declared, observed) {
     const nextReview = rest.findIndex((x) => x.kind === 'review');
     if ((nextReview < 0 ? rest : rest.slice(0, nextReview)).some((x) => x.kind === 'fix')) fixRounds += 1;
   });
-  // gate.mjs verify: did each runner's first attempt pass? Only meaningful when the harness reports exit status.
+  // gate.mjs verify: did each worker's first attempt pass? Only workers count: a lawgiver runs verify before
+  // the code exists, where failing is expected. Only meaningful when the harness reports exit status.
   /** @type {Map<string, string>} */
   const firstVerifyByRunner = new Map();
-  for (const c of engineCalls) {
-    if (c.script === 'gate.mjs' && c.subcommand === 'verify' && !firstVerifyByRunner.has(c.runner)) {
-      firstVerifyByRunner.set(c.runner, c.status);
-    }
+  for (const sub of observed.subagents) {
+    if (!WORK_ROLES.has(bareName(sub.agentType))) continue;
+    const runner = `${sub.agentType}${sub.roleLabel ? ` [${sub.roleLabel}]` : ''}`;
+    const first = (sub.engineCalls || []).find((c) => c.script === 'gate.mjs' && c.subcommand === 'verify');
+    if (first && !firstVerifyByRunner.has(runner)) firstVerifyByRunner.set(runner, first.status);
   }
   const firstVerify = Array.from(firstVerifyByRunner.values());
 
@@ -2483,7 +2485,7 @@ function renderHumanReport(payload) {
       lines.push(
         obs.totals.estimatedCostUsd !== null && obs.totals.estimatedCostUsd !== undefined
           ? `- Estimated Cost (ESTIMATE, API list prices as of ${obs.totals.pricingAsOf}): $${obs.totals.estimatedCostUsd.toFixed(4)}`
-          : `- Estimated Cost: UNPRICED (no price for: ${(obs.totals.unpricedModels || []).join(', ') || 'unknown'})`
+          : `- Estimated Cost: UNPRICED (no price for: ${(obs.totals.unpricedModels || []).join(', ') || 'unknown'}; models without a reliable per-token price are left out of pricing.json on purpose, see its notes; the priced runs above still show their own estimates)`
       );
       if (obs.failedLaunches && obs.failedLaunches.length > 0) {
         lines.push(`- Failed Subagent Launches (no transcript, 0 tokens): ${obs.failedLaunches.length}`);

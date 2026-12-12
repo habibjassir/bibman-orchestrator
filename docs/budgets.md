@@ -65,11 +65,14 @@ The implementer rows include two remediation units that fixed review findings.
 | verifier | 2 | 57,616 | 60,719 | 80,000 | 22 | 22.5 | 29 | preliminary |
 | explorer | 2 | 30,976 | 31,091 | 40,000 | 5 | 5 | 7 | preliminary |
 | security-scout | 2 | 28,747 | 29,001 | 40,000 | 5 | 5.5 | 7 | preliminary |
-| security-auditor | 2 | 33,956 | 37,981 | 50,000 | 5 | 5.5 | 7 | preliminary |
+| security-auditor | 3 | 42,006 | 50,414 | 65,000 | 4 | 5 | 7 | preliminary; recalibrated after a third run (2026-12-12) |
+| lawgiver | 1 | 72,181 | 72,181 | 95,000 | 14 | 14 | 18 | preliminary, one run |
+| worker-lite | 1 | 34,180 | 34,180 | 45,000 | 4 | 4 | 5 | preliminary, one run that passed on the first attempt |
+| formal-auditor | 1 | 34,191 | 34,191 | 45,000 | 4 | 4 | 5 | preliminary, one run |
 
 The coordinator limits sit between the single-task runs (9 to 14 steps) and the two-increment build (191 steps). A session that runs several increments is expected to exceed them: that is the signal to start a new session per increment, since every coordinator step re-reads the whole session context.
 
-The proofstack roles (`lawgiver`, `worker-lite`, `formal-auditor`) have no budget yet: no run was measured.
+The proofstack limits come from one `/proofstack` run (2026-12-12, below). A `worker-lite` that needs its second or third gate attempt will pass 5 steps: that is expected, and a breach is a report verdict, not a stop.
 
 ## Coordinator steps per wave
 
@@ -123,6 +126,21 @@ A two-wave task on a development build: `--version` flags for two scripts, then 
 - **Compared with the two-increment build before ADR 003**, which took 191 coordinator steps and about $49 for about six waves, this is about 14 coordinator steps per wave, against about 30.
 - **Two of the six subagent runs (about $0.20) were lost** because Claude Code creates subagent worktrees from the default branch. The skill now asks worktree briefs to sync with the run's branch first.
 - **The coordinator limits stay:** 28 of 73 steps, 102k of 570k new tokens, and 55k of 155k overhead. One multi-wave run is not enough to move them; with a second one, the 75th percentile becomes meaningful.
+
+### `/security-audit` and `/proofstack` under ADR 003 (2026-12-12)
+
+Each workflow skill was run once on a development build after ADR 003:
+
+| Run | Model | Steps | New tokens | Est. cost |
+|---|---|---|---|---|
+| `/security-audit` of `ship.mjs` (`--mode facts`): coordinator | Opus | 12 | 54,852 | $0.61 |
+| security-auditor (closed-bundle judge, one round) | Opus | 3 | 58,821 | $0.38 |
+| `/proofstack` refactor of `ship.mjs`: coordinator | Opus | 13 | 63,678 | $0.69 |
+| lawgiver (10 laws, `init-laws`) | Opus | 14 | 72,181 | $0.73 |
+| worker-lite (`verify` passed on the first attempt) | Haiku | 4 | 34,180 | unpriced |
+| formal-auditor (receipt `VALID`, `SEALED`) | Opus | 4 | 34,191 | $0.24 |
+
+The audit ran its doctor preflight, `audit-scan.mjs` preflight, bundle and `validate-verdicts`, and ended `CLEAN`. The proofstack run made every call the skill expects (doctor, `gate.mjs verify`, `check-receipt`). Haiku has no price in `pricing.json` (see its notes), so the proofstack total is reported as unpriced; with Haiku's input and output list prices it would add about one cent.
 
 ## Recalibrating
 

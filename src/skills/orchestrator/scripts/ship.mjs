@@ -31,10 +31,20 @@ export class SpecError extends Error {
   }
 }
 
+/**
+ * Hide credentials that git or gh may echo in their errors: `user:token@` inside URLs, and GitHub tokens.
+ * @param {string} text
+ */
+export function redactSecrets(text) {
+  return String(text)
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi, '$1***@')
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, '***');
+}
+
 export class Refusal extends Error {
   /** @param {string} message */
   constructor(message) {
-    super(message);
+    super(redactSecrets(message));
     this.name = 'Refusal';
   }
 }
@@ -98,7 +108,7 @@ export function normalizeSpec(raw) {
   const base = optString('base');
   if (base !== undefined && !BRANCH_RE.test(base)) throw new SpecError(`"base" is not a valid branch name: ${base}`);
   const remote = optString('remote') || 'origin';
-  if (!/^[A-Za-z0-9._-]+$/.test(remote)) throw new SpecError(`"remote" is not a valid remote name: ${remote}`);
+  if (!/^(?!-)[A-Za-z0-9._-]+$/.test(remote)) throw new SpecError(`"remote" is not a valid remote name: ${remote}`);
 
   /** @type {string[] | undefined} */
   let files;
@@ -359,7 +369,7 @@ function removeMergedWorktree(ctx, log, branch) {
   if (worktree) {
     const res = run(ctx, log, 'git', ['worktree', 'remove', worktree]);
     if (res.status !== 0) {
-      return { worktree, removed: false, branchDeleted: false, reason: res.stderr.trim() || res.stdout.trim() };
+      return { worktree, removed: false, branchDeleted: false, reason: redactSecrets(res.stderr.trim() || res.stdout.trim()) };
     }
   }
   const del = run(ctx, log, 'git', ['branch', '-d', branch]);
@@ -367,7 +377,7 @@ function removeMergedWorktree(ctx, log, branch) {
     worktree,
     removed: worktree !== null,
     branchDeleted: del.status === 0,
-    ...(del.status !== 0 ? { reason: del.stderr.trim() || del.stdout.trim() } : {})
+    ...(del.status !== 0 ? { reason: redactSecrets(del.stderr.trim() || del.stdout.trim()) } : {})
   };
 }
 

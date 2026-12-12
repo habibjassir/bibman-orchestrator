@@ -92,6 +92,15 @@ export function decide(input, ctx) {
   const doctor = isCoordinator && tool === 'Bash' ? doctorInvocation(command) : null;
   if (doctor) {
     if (/\s--end-run(?:\s|$)/.test(doctor)) return { action: 'end' };
+    // The command that starts a run is already inside it: git chained to the preflight is denied too.
+    if (/\s--roles\s/.test(doctor) && runsGit(command)) {
+      return {
+        action: 'deny',
+        reason:
+          'Bibman orchestration: this command starts an orchestration run and also runs git or gh. ' +
+          'Run the doctor preflight on its own; git and PR work during the run goes through `skills/orchestrator/scripts/ship.mjs`.'
+      };
+    }
     const m = /\s--roles\s+["']?([A-Za-z0-9,-]+)/.exec(doctor);
     const sessionId = safeSessionId(String(input.session_id || ''));
     if (m && sessionId) {

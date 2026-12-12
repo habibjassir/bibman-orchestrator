@@ -42,6 +42,12 @@ describe('bibman-hook.mjs — decisions (ADR 003, decision E)', () => {
       hook.decide({ session_id: 's1', tool_name: 'Bash', tool_input: { command: 'P="C:/p"; node "$P/scripts/doctor.mjs" --roles implementer --json 2>&1 | head -5' } }, ctx(null)).action,
       'start'
     );
+    // git chained to the preflight is denied: the run starts with that command.
+    const chained = hook.decide({ session_id: 's1', tool_name: 'Bash', tool_input: { command: 'node d/doctor.mjs --roles implementer; git commit -m x' } }, ctx(null));
+    assert.equal(chained.action, 'deny');
+    assert.match(chained.reason, /starts an orchestration run and also runs git or gh/);
+    // git chained to the end of a run is allowed: the run is over.
+    assert.equal(hook.decide({ session_id: 's1', tool_name: 'Bash', tool_input: { command: 'node d/doctor.mjs --end-run; git status --short' } }, ctx()).action, 'end');
     // An unsafe session id never becomes a file name.
     assert.equal(hook.decide({ session_id: '../x', tool_name: 'Bash', tool_input: { command: 'node doctor.mjs --roles x' } }, ctx(null)).action, 'allow');
   });

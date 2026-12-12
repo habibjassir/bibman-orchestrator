@@ -303,7 +303,8 @@ describe('Multi-Provider Installer — CLI Integration Tests', () => {
     assert.equal(roles.roles['worker-lite'].model, 'custom-l');
     // Calibrated defaults (docs/budgets.md) travel into the installed roles file.
     assert.deepEqual(roles.coordinatorBudget, { maxSteps: 73, maxNewTokens: 570000, maxOverheadAboveBaselineTokens: 155000 });
-    assert.deepEqual(roles.roles['security-auditor'].budget, { maxSteps: 7, maxNewTokens: 50000 });
+    assert.deepEqual(roles.roles['security-auditor'].budget, { maxSteps: 7, maxNewTokens: 65000 });
+    assert.deepEqual(roles.roles['worker-lite'].budget, { maxSteps: 5, maxNewTokens: 45000 });
     assert.deepEqual(roles.roles['implementer'].budget, { maxSteps: 24, maxNewTokens: 155000 });
     for (const role of Object.values(roles.roles)) {
       for (const key of Object.keys(role.budget || {})) {
