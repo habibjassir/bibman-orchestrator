@@ -1,8 +1,5 @@
 {
   "schemaVersion": "1.0",
-  "coordinatorBudget": {
-    "maxAvgContextTokens": 60000
-  },
   "roles": {
     "explorer": {
       "skill": "orchestrator",

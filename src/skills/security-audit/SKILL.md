@@ -46,7 +46,7 @@ These rules bind the coordinator (the top-level workflow running this skill). Th
    - **Audit groups:** at most `4` per run (grouping up to ~3–4 related hypotheses per group). Keep `Critical`/`High` severity hints first, then `Medium`; list anything beyond the cap under `Not Evaluated (Budget)` with its `path:line`.
    - **Concurrency:** in `--mode facts`, bundle-judge groups may run concurrently (up to `3` waves, skipping `cached: true` hits). In `--mode deep`, at most `4` `security-scout` (`readOnly`) at a time, and at most `3` `security-auditor` (`highTier`, `2` after any `429`).
 
-   The share of the context window actually used is measured after the run by telemetry (`coordinatorBudget.maxAvgContextTokens` in `adapters/presets.json`, reported as `budgetStatus: OVER_BUDGET`), not by the coordinator.
+   Steps, new tokens and estimated cost are measured after the run by `/telemetry` against the budgets in `src/roles.json` (`coordinatorBudget` and `roles.<name>.budget`, reported as `budgetStatus`), not by the coordinator.
 
 ---
 

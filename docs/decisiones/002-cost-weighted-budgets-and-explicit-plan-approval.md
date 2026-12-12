@@ -11,7 +11,7 @@ Three measured Claude Code sessions with the `v0.3.0-rc.2` Claude bundle, read f
 
 | Run | Role | Model | Steps | New tokens¹ | Cache reads | Est. cost |
 | --- | --- | --- | --- | --- | --- | --- |
-| Explain a function (no subagent) | coordinator | Sonnet 5.5 | 10 | 120k | 1.50M | ~$0.52 |
+| Explain a function (no subagent) | coordinator | Sonnet 5.5 | 10 | 61k | 838k | ~$0.28 |
 | Explore only | coordinator | Opus 5.5 | 3 | 46k | 199k | ~$0.31 |
 | | explorer | Sonnet 5.5 | 6 | 46k | 111k | ~$0.18 |
 | One implementer + one reviewer | coordinator | Opus 5.5 | 13 | 76k | 1.20M | ~$0.74 |
@@ -111,7 +111,7 @@ For every run (coordinator and each subagent), `/telemetry` reports:
 - `estimatedCostUsd`, labeled as an estimate in both the JSON and the report;
 - the price table entry it used.
 
-The price table lives in `src/pricing.json`. Each model has its input and output prices and its cache-read and cache-write multipliers, and the table carries `asOf` and `source` fields. If a model is missing from the table, `estimatedCostUsd` is `null` with the reason `UNPRICED_MODEL`: it is never guessed.
+The price table lives in `src/skills/telemetry/pricing.json`, inside the skill, so every bundle ships it with `telemetry.mjs`. Each model has its input and output prices and its cache-read and cache-write multipliers, and the table carries `asOf` and `source` fields. If a model is missing from the table, `estimatedCostUsd` is `null` and the model is listed in `unpricedModels`: it is never guessed. One unpriced run makes the session total `null` too, never a partial sum.
 
 For the coordinator, `/telemetry` also reports `baselineContextTokens` (the first step's context) and `peakOverheadTokens` (the highest context minus the baseline).
 
@@ -201,7 +201,7 @@ Every mention of `adapters/presets.json` as the place for budgets is changed to 
 Each increment is its own PR to `develop`, in this order.
 
 1. **Metrics and schema v2 in `/telemetry`:**
-   - `newTokens`, `estimatedCostUsd`, `src/pricing.json`, the coordinator baseline and overhead;
+   - `newTokens`, `estimatedCostUsd`, `src/skills/telemetry/pricing.json`, the coordinator baseline and overhead;
    - schema v2 with the deprecation path;
    - the `SKILL.md` updates for `/telemetry` and `/security-audit`, including the documentation drift;
    - remove the coordinator's `maxAvgContextTokens`;

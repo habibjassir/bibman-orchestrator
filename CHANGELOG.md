@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Changed
+- **`/telemetry` reports cost, not just token counts ([ADR 002](docs/decisiones/002-cost-weighted-budgets-and-explicit-plan-approval.md), increment 1):**
+  - Each run (coordinator and every subagent) shows its new tokens and an estimated cost from API list prices, and the report shows a session total. Prices live in `src/skills/telemetry/pricing.json`, dated, and a model without a price is reported as `UNPRICED` instead of guessed.
+  - The coordinator line adds `baseline_context` (the first step's context, mostly the harness itself) and `overhead` (how much the context grew above it).
+  - Budgets accept `maxNewTokens`, `maxEstimatedCostUsd` and, for the coordinator, `maxOverheadAboveBaselineTokens`. `maxTotalTokens` and `maxAvgContextTokens` are deprecated: they still load, but only print warnings.
+  - The hand-set 60k coordinator context budget is removed: a Claude Code session already starts above it, so every run reported `OVER_BUDGET`. Calibrated budgets come in a later increment.
 - **`bundle --dry-run` validation:** a dry run now reports the same validation errors as a real build, still without writing anything. Build logs use the `[bibman-build]` prefix.
 - **Doctor and empty folders:** an empty folder in a bundle (for example an empty `.claude-plugin/` in an Antigravity bundle) no longer counts as a foreign manifest. Only folders that hold files are checked, the same rule the dry run uses.
 

@@ -497,7 +497,7 @@ describe('Telemetry CLI — End-to-End Subcommands & Privacy Defaults', () => {
   });
 });
 
-describe('Telemetry Budgets — OVER_BUDGET per role and coordinator', () => {
+describe('Telemetry Budgets — OVER_BUDGET per role and coordinator (schema v2, ADR 002)', () => {
   /** Coordinator figures from a real /security-audit run that burned 20.4M tokens. */
   const burnRun = {
     steps: 92,
@@ -508,37 +508,142 @@ describe('Telemetry Budgets — OVER_BUDGET per role and coordinator', () => {
     usage: { inputTokens: 90000, cacheReadTokens: 450000, cacheWriteTokens: 0, outputTokens: 20000, thinkingTokens: 0, totalTokens: 560000 }
   };
 
-  it('evaluateBudget flags the 92-step full-window coordinator and passes a lean one', () => {
+  /** Price table for tests: round numbers so expected costs are easy to check by hand. */
+  const testPricing = telemetry.normalizePriceTable(
+    {
+      asOf: '2026-12-11',
+      source: 'test',
+      currency: 'USD',
+      models: { 'model-a': { input: 2, output: 10, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25 } }
+    },
+    'test pricing'
+  );
+
+  it('evaluateBudget flags the 92-step coordinator on steps; deprecated v1 keys only warn', () => {
     const budget = { maxSteps: 25, maxAvgContextTokens: 60000 };
-    const burn = telemetry.evaluateBudget(budget, burnRun);
+    const burn = telemetry.evaluateBudget(budget, burnRun, { pricing: testPricing });
     assert.equal(burn.status, 'OVER_BUDGET');
     assert.equal(burn.avgContextTokens, 182902);
-    assert.deepEqual(
-      burn.breaches.map((b) => b.metric),
-      ['steps', 'avgContextTokens']
-    );
+    assert.deepEqual(burn.breaches.map((b) => b.metric), ['steps']);
+    assert.deepEqual(burn.warnings, [
+      { metric: 'avgContextTokens', limit: 60000, observed: 182902, deprecatedKey: 'maxAvgContextTokens' }
+    ]);
+    assert.deepEqual(burn.deprecatedKeys, ['maxAvgContextTokens']);
 
-    const lean = telemetry.evaluateBudget(budget, leanRun);
+    // Over the deprecated limit alone is a warning, not OVER_BUDGET.
+    const onlyDeprecated = telemetry.evaluateBudget({ maxAvgContextTokens: 60000 }, burnRun, { pricing: testPricing });
+    assert.equal(onlyDeprecated.status, 'WITHIN_BUDGET');
+    assert.equal(onlyDeprecated.warnings.length, 1);
+
+    const lean = telemetry.evaluateBudget(budget, leanRun, { pricing: testPricing });
     assert.equal(lean.status, 'WITHIN_BUDGET');
     assert.equal(lean.avgContextTokens, 30000);
     assert.deepEqual(lean.breaches, []);
+    assert.deepEqual(lean.warnings, []);
 
-    assert.equal(telemetry.evaluateBudget(null, burnRun).status, 'NO_BUDGET');
-    assert.equal(telemetry.evaluateBudget(budget, null).status, 'UNVERIFIED_BY_HARNESS');
+    assert.equal(telemetry.evaluateBudget(null, burnRun, { pricing: testPricing }).status, 'NO_BUDGET');
+    assert.equal(telemetry.evaluateBudget(budget, null, { pricing: testPricing }).status, 'UNVERIFIED_BY_HARNESS');
   });
 
-  it('normalizeBudget fails closed on unknown keys and non-positive-integer limits', () => {
+  it('evaluateBudget checks new tokens, estimated cost and growth above the baseline', () => {
+    const usage = { inputTokens: 100, cacheReadTokens: 1000000, cacheWriteTokens: 20000, outputTokens: 5000, thinkingTokens: 0, totalTokens: 1025100 };
+    const run = {
+      steps: 4,
+      usage,
+      usageByModel: { 'model-a': usage },
+      contextPerStep: [80000, 90000, 120000, 100000]
+    };
+    // new = 100 + 20000 + 5000; cost = (100*2 + 20000*2*1.25 + 1000000*2*0.05 + 5000*10) / 1e6
+    const within = telemetry.evaluateBudget(
+      { maxNewTokens: 30000, maxEstimatedCostUsd: 0.25, maxOverheadAboveBaselineTokens: 50000 },
+      run,
+      { pricing: testPricing }
+    );
+    assert.equal(within.newTokens, 25100);
+    assert.equal(within.estimatedCostUsd, 0.2002);
+    assert.equal(within.baselineContextTokens, 80000);
+    assert.equal(within.peakContextTokens, 120000);
+    assert.equal(within.overheadAboveBaselineTokens, 40000);
+    assert.equal(within.status, 'WITHIN_BUDGET');
+
+    const over = telemetry.evaluateBudget(
+      { maxNewTokens: 20000, maxEstimatedCostUsd: 0.2, maxOverheadAboveBaselineTokens: 30000 },
+      run,
+      { pricing: testPricing }
+    );
+    assert.equal(over.status, 'OVER_BUDGET');
+    assert.deepEqual(over.breaches, [
+      { metric: 'newTokens', limit: 20000, observed: 25100 },
+      { metric: 'estimatedCostUsd', limit: 0.2, observed: 0.2002 },
+      { metric: 'overheadAboveBaselineTokens', limit: 30000, observed: 40000 }
+    ]);
+  });
+
+  it('evaluateBudget reports UNPRICED when a cost budget meets a model with no price', () => {
+    const usage = { inputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 10, thinkingTokens: 0, totalTokens: 20 };
+    const run = { steps: 1, usage, usageByModel: { 'model-z': usage }, contextPerStep: [10] };
+    const unpriced = telemetry.evaluateBudget({ maxEstimatedCostUsd: 1 }, run, { pricing: testPricing });
+    assert.equal(unpriced.status, 'UNPRICED');
+    assert.equal(unpriced.estimatedCostUsd, null);
+    assert.deepEqual(unpriced.unpricedModels, ['model-z']);
+    // Another breach still wins over UNPRICED.
+    const over = telemetry.evaluateBudget({ maxEstimatedCostUsd: 1, maxSteps: 1 }, { ...run, steps: 3 }, { pricing: testPricing });
+    assert.equal(over.status, 'OVER_BUDGET');
+  });
+
+  it('estimateCostUsd bills thinking as output, skips idle models, and never guesses an unknown model', () => {
+    const a = { inputTokens: 1000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 100, thinkingTokens: 100, totalTokens: 1200 };
+    const idle = { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, thinkingTokens: 0, totalTokens: 0 };
+    assert.deepEqual(telemetry.estimateCostUsd({ 'model-a': a, 'model-z': idle }, testPricing), {
+      estimatedCostUsd: 0.004,
+      unpricedModels: []
+    });
+    assert.deepEqual(telemetry.estimateCostUsd({ 'model-a': a, '': a }, testPricing), {
+      estimatedCostUsd: null,
+      unpricedModels: ['unknown']
+    });
+    assert.deepEqual(telemetry.estimateCostUsd(undefined, testPricing), { estimatedCostUsd: null, unpricedModels: [] });
+  });
+
+  it('normalizeBudget fails closed on unknown keys, coordinator-only keys on roles, and invalid limits', () => {
     assert.deepEqual(telemetry.normalizeBudget({ maxSteps: 20 }, 'b'), { maxSteps: 20 });
+    assert.deepEqual(telemetry.normalizeBudget({ maxEstimatedCostUsd: 0.5, maxNewTokens: 1000 }, 'b'), {
+      maxEstimatedCostUsd: 0.5,
+      maxNewTokens: 1000
+    });
+    assert.deepEqual(
+      telemetry.normalizeBudget({ maxOverheadAboveBaselineTokens: 40000 }, 'c', { scope: 'coordinator' }),
+      { maxOverheadAboveBaselineTokens: 40000 }
+    );
     assert.equal(telemetry.normalizeBudget(undefined, 'b'), null);
+    assert.throws(() => telemetry.normalizeBudget({ maxOverheadAboveBaselineTokens: 40000 }, 'b'), telemetry.ConfigError);
     assert.throws(() => telemetry.normalizeBudget({ maxStep: 20 }, 'b'), telemetry.ConfigError);
     assert.throws(() => telemetry.normalizeBudget({ maxSteps: 0 }, 'b'), telemetry.ConfigError);
     assert.throws(() => telemetry.normalizeBudget({ maxSteps: '20' }, 'b'), telemetry.ConfigError);
+    assert.throws(() => telemetry.normalizeBudget({ maxNewTokens: 1.5 }, 'b'), telemetry.ConfigError);
+    assert.throws(() => telemetry.normalizeBudget({ maxEstimatedCostUsd: 0 }, 'b'), telemetry.ConfigError);
+    assert.throws(() => telemetry.normalizeBudget({ maxEstimatedCostUsd: '1' }, 'b'), telemetry.ConfigError);
     assert.throws(() => telemetry.normalizeBudget([20], 'b'), telemetry.ConfigError);
   });
 
-  it('reconcileModels adds budgetStatus beside the unchanged model status, from presets.json budgets', () => {
+  it('pricing.json ships with the skill, validates fail-closed, and a missing file prices nothing', () => {
+    const shipped = telemetry.loadPricing();
+    assert.ok(shipped.asOf && shipped.source);
+    assert.ok(Object.hasOwn(shipped.models, 'claude-opus-5-5'));
+    assert.ok(Object.hasOwn(shipped.models, 'claude-sonnet-5-5'));
+    const missing = telemetry.loadPricing(path.join(makeTempDir(), 'none.json'));
+    assert.deepEqual(Object.keys(missing.models), []);
+    assert.throws(() => telemetry.normalizePriceTable({ asOf: 'x', source: 'y', currency: 'USD', models: { m: { input: -1, output: 1, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1 } } }, 'p'), telemetry.ConfigError);
+    assert.throws(() => telemetry.normalizePriceTable({ source: 'y', currency: 'USD', models: {} }, 'p'), telemetry.ConfigError);
+    const bad = path.join(makeTempDir(), 'bad.json');
+    fs.writeFileSync(bad, '{not json');
+    assert.throws(() => telemetry.loadPricing(bad), telemetry.ConfigError);
+  });
+
+  it('reconcileModels adds budgetStatus beside the unchanged model status, from roles.json budgets', () => {
     const declared = telemetry.resolveDeclaredModels(REPO_ROOT, { preset: 'antigravity' });
-    assert.deepEqual(declared.coordinatorHighTier.budget, { maxAvgContextTokens: 60000 });
+    // The hand-set 60k coordinator context budget was removed until calibration (ADR 002).
+    assert.equal(declared.coordinatorHighTier.budget, null);
     assert.deepEqual(declared.roles['security-auditor'].budget, { maxSteps: 10, maxTotalTokens: 250000 });
     assert.deepEqual(declared.roles['security-scout'].budget, { maxSteps: 12, maxTotalTokens: 200000 });
     assert.equal(declared.roles['explorer'].budget, null);
@@ -566,18 +671,20 @@ describe('Telemetry Budgets — OVER_BUDGET per role and coordinator', () => {
       ],
       totals: { coordinatorTokens: 0, subagentTokens: 0, grandTotalTokens: 0, cacheHitRatePct: 0, delegatedTokenSharePct: 0 }
     };
-    const rec = telemetry.reconcileModels(declared, /** @type {any} */ (observed));
+    const rec = telemetry.reconcileModels(declared, /** @type {any} */ (observed), { pricing: testPricing });
     assert.equal(rec.coordinator.status, 'INHERITED_RESOLVED');
-    assert.equal(rec.coordinator.budgetStatus, 'OVER_BUDGET');
+    assert.equal(rec.coordinator.budgetStatus, 'NO_BUDGET');
     assert.equal(rec.coordinator.avgContextTokens, 182902);
+    assert.equal(rec.coordinator.newTokens, 990911 + 142325);
 
     const [auditor, scout, odd] = rec.subagentInvocations;
     assert.equal(auditor.status, 'INHERITED_RESOLVED');
     assert.equal(auditor.budgetStatus, 'OVER_BUDGET');
-    assert.deepEqual(auditor.budgetBreaches, [
-      { metric: 'steps', limit: 10, observed: 20 },
-      { metric: 'totalTokens', limit: 250000, observed: 1468236 }
+    assert.deepEqual(auditor.budgetBreaches, [{ metric: 'steps', limit: 10, observed: 20 }]);
+    assert.deepEqual(auditor.budgetWarnings, [
+      { metric: 'totalTokens', limit: 250000, observed: 1468236, deprecatedKey: 'maxTotalTokens' }
     ]);
+    assert.deepEqual(auditor.deprecatedBudgetKeys, ['maxTotalTokens']);
     assert.equal(scout.status, 'MATCH');
     assert.equal(scout.budgetStatus, 'WITHIN_BUDGET');
     assert.equal(odd.declaredModel, null);
@@ -602,13 +709,39 @@ describe('Telemetry Budgets — OVER_BUDGET per role and coordinator', () => {
     const declared = telemetry.resolveDeclaredModels(ws);
     assert.deepEqual(declared.coordinatorHighTier.budget, { maxSteps: 30 });
     assert.deepEqual(declared.roles['security-scout'].budget, { maxSteps: 5 });
-    assert.equal(declared.roles['security-auditor'].budget.maxTotalTokens, 250000, 'falls back to presets.json');
+    assert.equal(declared.roles['security-auditor'].budget.maxTotalTokens, 250000, 'falls back to roles.json');
 
     manifest.roles['security-scout'].budget = { maxSteps: -1 };
     fs.writeFileSync(path.join(ws, '.agents', 'roles.json'), JSON.stringify(manifest), 'utf8');
     assert.throws(() => telemetry.resolveDeclaredModels(ws), telemetry.ConfigError);
     const res = runTelemetryCli(['models', '--workspace', ws, '--json']);
     assert.equal(res.status, 2, res.stderr);
+  });
+
+  it('CLI: a coordinator-only key on a role budget exits 2; the report prints estimates and deprecation notes', () => {
+    const ws = makeTempDir();
+    fs.mkdirSync(path.join(ws, '.agents'), { recursive: true });
+    const manifest = {
+      schemaVersion: '1.0',
+      tiers: { highTier: 'inherit', lowTier: 'haiku', readOnly: 'sonnet' },
+      coordinatorBudget: { maxSteps: 30, maxAvgContextTokens: 60000 },
+      roles: { explorer: { skill: 'orchestrator', tier: 'readOnly', model: 'sonnet', access: 'read-only', budget: { maxOverheadAboveBaselineTokens: 1 } } }
+    };
+    fs.writeFileSync(path.join(ws, '.agents', 'roles.json'), JSON.stringify(manifest));
+    const bad = runTelemetryCli(['models', '--workspace', ws]);
+    assert.equal(bad.status, 2, bad.stderr);
+    assert.match(bad.stderr, /unknown key "maxOverheadAboveBaselineTokens"/);
+
+    delete manifest.roles.explorer.budget;
+    fs.writeFileSync(path.join(ws, '.agents', 'roles.json'), JSON.stringify(manifest));
+    const session = path.join(ws, 'session.jsonl');
+    const line = (id, step) => JSON.stringify({ type: 'assistant', message: { id, model: 'claude-opus-5-5', usage: { input_tokens: 10, cache_read_input_tokens: step, cache_creation_input_tokens: 100, output_tokens: 50 }, content: [] } });
+    fs.writeFileSync(session, [line('m1', 70000), line('m2', 90000)].join('\n') + '\n');
+    const ok = runTelemetryCli(['models', '--workspace', ws, '--transcript', session]);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /new=320 \| est≈\$\d+\.\d{4}/);
+    assert.match(ok.stdout, /baseline_context=70110 overhead=20000/);
+    assert.match(ok.stdout, /DEPRECATED budget keys maxAvgContextTokens \(warning only: avgContextTokens 80110 > 60000\)/);
   });
 
   it('SEC-03: rejects Object.prototype --preset keys (toString, constructor) with ConfigError exit 2', () => {
@@ -743,6 +876,36 @@ describe('Telemetry Claude Code Attribution — agentId pairing, failed launches
     assert.equal(totals.cacheReadTokens, 1000 + 2000 + 300 + 700);
     assert.equal(totals.newTokens, totals.grandTotalTokens - totals.cacheReadTokens);
     assert.equal(totals.newTokens, 10 + 100 + 50 + 5 + 20 + 1 + 30 + 3 + 2 + 70 + 7);
+  });
+
+  it('estimates cost per run and for the session, and makes the session total null when one run is unpriced', () => {
+    const { sessionFile } = writeSession();
+    const pricing = telemetry.normalizePriceTable(
+      {
+        asOf: '2026-12-11', source: 'test', currency: 'USD',
+        models: {
+          'claude-opus-5-5': { input: 4, output: 20, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25 },
+          'claude-sonnet-5-5': { input: 2, output: 10, cacheReadMultiplier: 0.05, cacheWriteMultiplier: 1.25 }
+        }
+      },
+      'p'
+    );
+    const priced = telemetry.parseTranscriptTree([sessionFile], { pricing });
+    const c = priced.coordinator.usage;
+    const expectedCoord = Math.round(((c.inputTokens * 4 + c.cacheWriteTokens * 5 + c.cacheReadTokens * 0.2 + c.outputTokens * 20) / 1e6) * 10000) / 10000;
+    assert.equal(priced.coordinator.estimatedCostUsd, expectedCoord);
+    assert.equal(priced.coordinator.newTokens, c.inputTokens + c.cacheWriteTokens + c.outputTokens);
+    assert.equal(priced.coordinator.baselineContextTokens, priced.coordinator.contextPerStep[0]);
+    for (const sub of priced.subagents) assert.equal(typeof sub.estimatedCostUsd, 'number');
+    const sum = priced.coordinator.estimatedCostUsd + priced.subagents.reduce((t, x) => t + x.estimatedCostUsd, 0);
+    assert.equal(priced.totals.estimatedCostUsd, Math.round(sum * 10000) / 10000);
+    assert.equal(priced.totals.pricingAsOf, '2026-12-11');
+
+    const opusOnly = telemetry.normalizePriceTable({ asOf: 'd', source: 's', currency: 'USD', models: { 'claude-opus-5-5': pricing.models['claude-opus-5-5'] } }, 'p');
+    const partial = telemetry.parseTranscriptTree([sessionFile], { pricing: opusOnly });
+    assert.equal(typeof partial.coordinator.estimatedCostUsd, 'number');
+    assert.equal(partial.totals.estimatedCostUsd, null);
+    assert.deepEqual(partial.totals.unpricedModels, ['claude-sonnet-5-5']);
   });
 
   it('keeps transcripts without a matching launch, labelled from their meta file', () => {

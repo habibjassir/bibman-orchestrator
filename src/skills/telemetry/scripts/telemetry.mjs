@@ -26,7 +26,21 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  *   source: string,
  *   budget?: RunBudget | null
  * }} DeclaredRoleModel
- * @typedef {{ maxSteps?: number, maxTotalTokens?: number, maxAvgContextTokens?: number }} RunBudget
+ * @typedef {{
+ *   maxSteps?: number,
+ *   maxNewTokens?: number,
+ *   maxEstimatedCostUsd?: number,
+ *   maxOverheadAboveBaselineTokens?: number,
+ *   maxTotalTokens?: number,
+ *   maxAvgContextTokens?: number
+ * }} RunBudget
+ * @typedef {{
+ *   input: number,
+ *   output: number,
+ *   cacheReadMultiplier: number,
+ *   cacheWriteMultiplier: number
+ * }} ModelPrice
+ * @typedef {{ asOf: string, source: string, currency: string, models: Record<string, ModelPrice> }} PriceTable
  * @typedef {{
  *   workspace: string,
  *   preset: string | null,
@@ -40,6 +54,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  *   roles: Record<string, DeclaredRoleModel>
  * }} DeclaredModelsConfig
  * @typedef {{
+ *   newTokens: number,
+ *   estimatedCostUsd: number | null,
+ *   unpricedModels: string[],
+ *   baselineContextTokens: number | null,
+ *   peakContextTokens: number | null
+ * }} RunCostFields
+ * @typedef {{
  *   agentType: string,
  *   roleLabel: string | null,
  *   requestedModel: string | null,
@@ -47,16 +68,20 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  *   observedModels: string[],
  *   transcriptPath: string | null,
  *   steps: number,
- *   usage: TokenUsage
- * }} ObservedSubagentRun
+ *   usage: TokenUsage,
+ *   usageByModel?: Record<string, TokenUsage>,
+ *   contextPerStep?: number[]
+ * } & Partial<RunCostFields>} ObservedSubagentRun
  * @typedef {{
  *   transcriptsAnalyzed: string[],
  *   harnessesDetected: string[],
  *   coordinator: {
  *     observedModels: string[],
  *     steps: number,
- *     usage: TokenUsage
- *   },
+ *     usage: TokenUsage,
+ *     usageByModel?: Record<string, TokenUsage>,
+ *     contextPerStep?: number[]
+ *   } & Partial<RunCostFields>,
  *   subagents: ObservedSubagentRun[],
  *   failedLaunches: Array<{ agentType: string, roleLabel: string | null, reason: 'launch-error' | 'no-transcript' }>,
  *   totals: {
@@ -65,6 +90,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  *     grandTotalTokens: number,
  *     newTokens: number,
  *     cacheReadTokens: number,
+ *     estimatedCostUsd: number | null,
+ *     unpricedModels: string[],
+ *     pricingAsOf: string | null,
  *     cacheHitRatePct: number,
  *     delegatedTokenSharePct: number
  *   }
@@ -423,32 +451,39 @@ export function analyzeOfflineOverhead(workspaceDir, opts = {}) {
   };
 }
 
-/**
- * Load presets catalog from workspace, repository root, or built-in fallback.
- * @param {string} workspaceDir
- * @returns {{ roles: Record<string, { skill: string, tier: TierName, access: string }>, presets: Record<string, { highTier: string, midTier?: string, lowTier: string, readOnly: string }> }}
- */
-const BUDGET_KEYS = Object.freeze(['maxSteps', 'maxTotalTokens', 'maxAvgContextTokens']);
+/** Budget keys for subagent roles (schema v2). */
+const ROLE_BUDGET_KEYS = Object.freeze(['maxSteps', 'maxNewTokens', 'maxEstimatedCostUsd']);
+/** Budget keys for the coordinator: the role keys plus growth above the session baseline. */
+const COORDINATOR_BUDGET_KEYS = Object.freeze([...ROLE_BUDGET_KEYS, 'maxOverheadAboveBaselineTokens']);
+/** Schema v1 keys, still read for one release: their breaches are warnings, never the verdict. */
+const DEPRECATED_BUDGET_KEYS = Object.freeze(['maxTotalTokens', 'maxAvgContextTokens']);
 
 /**
- * Validate an optional run budget (`{ maxSteps?, maxTotalTokens?, maxAvgContextTokens? }`).
- * Fails closed: an unknown key or a non-positive-integer limit is a ConfigError, never silently ignored.
+ * Validate an optional run budget (ADR 002, schema v2).
+ * Fails closed: an unknown key, a coordinator-only key on a role, or an invalid limit is a ConfigError.
+ * `maxEstimatedCostUsd` is a positive number; every other limit is a positive integer.
  * @param {unknown} raw
  * @param {string} label
+ * @param {{ scope?: 'role' | 'coordinator' }} [opts]
  * @returns {RunBudget | null}
  */
-export function normalizeBudget(raw, label) {
+export function normalizeBudget(raw, label, opts = {}) {
   if (raw === undefined || raw === null) return null;
+  const allowed = [...(opts.scope === 'coordinator' ? COORDINATOR_BUDGET_KEYS : ROLE_BUDGET_KEYS), ...DEPRECATED_BUDGET_KEYS];
   if (typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new ConfigError(`${label} must be an object with ${BUDGET_KEYS.join(', ')}.`);
+    throw new ConfigError(`${label} must be an object with ${allowed.join(', ')}.`);
   }
   /** @type {RunBudget} */
   const out = {};
   for (const [key, value] of Object.entries(raw)) {
-    if (!BUDGET_KEYS.includes(key)) {
-      throw new ConfigError(`${label} has unknown key "${key}". Allowed: ${BUDGET_KEYS.join(', ')}.`);
+    if (!allowed.includes(key)) {
+      throw new ConfigError(`${label} has unknown key "${key}". Allowed: ${allowed.join(', ')}.`);
     }
-    if (!Number.isInteger(value) || /** @type {number} */ (value) < 1) {
+    if (key === 'maxEstimatedCostUsd') {
+      if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+        throw new ConfigError(`${label}.${key} must be a positive number (US dollars).`);
+      }
+    } else if (!Number.isInteger(value) || /** @type {number} */ (value) < 1) {
       throw new ConfigError(`${label}.${key} must be a positive integer.`);
     }
     out[/** @type {keyof RunBudget} */ (key)] = /** @type {number} */ (value);
@@ -457,35 +492,192 @@ export function normalizeBudget(raw, label) {
 }
 
 /**
- * Compare one observed run (coordinator or subagent) against its budget.
- * Average context per step = (input + cache_read + cache_write) / steps: what the run re-sent each step.
- * @param {RunBudget | null | undefined} budget
- * @param {{ steps: number, usage: TokenUsage } | null} run
- * @returns {{ status: 'WITHIN_BUDGET' | 'OVER_BUDGET' | 'NO_BUDGET' | 'UNVERIFIED_BY_HARNESS', avgContextTokens: number | null, breaches: Array<{ metric: string, limit: number, observed: number }> }}
+ * Validate a price table (`pricing.json`). Fails closed on a malformed entry.
+ * @param {unknown} raw
+ * @param {string} label
+ * @returns {PriceTable}
  */
-export function evaluateBudget(budget, run) {
+export function normalizePriceTable(raw, label) {
+  const doc = /** @type {any} */ (raw);
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new ConfigError(`${label} must be an object.`);
+  for (const key of ['asOf', 'source', 'currency']) {
+    const value = Object.hasOwn(doc, key) ? doc[key] : undefined;
+    if (typeof value !== 'string' || !value.trim()) throw new ConfigError(`${label}.${key} must be a non-empty string.`);
+  }
+  if (!doc.models || typeof doc.models !== 'object' || Array.isArray(doc.models)) {
+    throw new ConfigError(`${label}.models must be an object keyed by model id.`);
+  }
+  /** @type {Record<string, ModelPrice>} */
+  const models = Object.create(null);
+  for (const [id, entry] of Object.entries(doc.models)) {
+    const e = /** @type {any} */ (entry);
+    if (!e || typeof e !== 'object') throw new ConfigError(`${label}.models.${id} must be an object.`);
+    for (const key of ['input', 'output', 'cacheReadMultiplier', 'cacheWriteMultiplier']) {
+      const value = Object.hasOwn(e, key) ? e[key] : undefined;
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+        throw new ConfigError(`${label}.models.${id}.${key} must be a non-negative number.`);
+      }
+    }
+    models[id] = { input: e.input, output: e.output, cacheReadMultiplier: e.cacheReadMultiplier, cacheWriteMultiplier: e.cacheWriteMultiplier };
+  }
+  return { asOf: doc.asOf, source: doc.source, currency: doc.currency, models };
+}
+
+/** Price table shipped with the skill: `<skill>/pricing.json`, next to `scripts/`. */
+const DEFAULT_PRICING_PATH = path.resolve(__dirname, '..', 'pricing.json');
+
+/**
+ * Load the price table. A missing file yields an empty table (every model UNPRICED); a malformed one is a ConfigError.
+ * @param {string} [filePath]
+ * @returns {PriceTable}
+ */
+export function loadPricing(filePath = DEFAULT_PRICING_PATH) {
+  if (!fs.existsSync(filePath)) return { asOf: '', source: '', currency: 'USD', models: Object.create(null) };
+  /** @type {unknown} */
+  let raw;
+  try {
+    raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch (err) {
+    throw new ConfigError(`pricing.json is not valid JSON: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  return normalizePriceTable(raw, 'pricing.json');
+}
+
+/**
+ * New tokens of a run: input + cache writes + output + thinking. Cache re-reads are left out.
+ * @param {TokenUsage} usage
+ * @returns {number}
+ */
+export function newTokensOf(usage) {
+  return usage.inputTokens + usage.cacheWriteTokens + usage.outputTokens + usage.thinkingTokens;
+}
+
+/**
+ * Estimated cost of a run in US dollars from per-model usage. Thinking tokens bill as output.
+ * Returns null (never a guess) when any model with usage has no price, listing it in `unpricedModels`.
+ * @param {Record<string, TokenUsage> | undefined} usageByModel
+ * @param {PriceTable} pricing
+ * @returns {{ estimatedCostUsd: number | null, unpricedModels: string[] }}
+ */
+export function estimateCostUsd(usageByModel, pricing) {
+  /** @type {string[]} */
+  const unpricedModels = [];
+  let cost = 0;
+  for (const [model, u] of Object.entries(usageByModel || {})) {
+    if (u.totalTokens === 0) continue;
+    const price = model && Object.hasOwn(pricing.models, model) ? pricing.models[model] : null;
+    if (!price) {
+      unpricedModels.push(model || 'unknown');
+      continue;
+    }
+    cost +=
+      (u.inputTokens * price.input +
+        u.cacheWriteTokens * price.input * price.cacheWriteMultiplier +
+        u.cacheReadTokens * price.input * price.cacheReadMultiplier +
+        (u.outputTokens + u.thinkingTokens) * price.output) /
+      1e6;
+  }
+  if (unpricedModels.length > 0 || !usageByModel) return { estimatedCostUsd: null, unpricedModels };
+  return { estimatedCostUsd: Math.round(cost * 10000) / 10000, unpricedModels };
+}
+
+/**
+ * Cost fields of one run: new tokens, estimated cost, and context baseline and peak.
+ * @param {{ usage: TokenUsage, usageByModel?: Record<string, TokenUsage>, contextPerStep?: number[] }} run
+ * @param {PriceTable} pricing
+ * @returns {RunCostFields}
+ */
+export function runCostFields(run, pricing) {
+  const ctx = run.contextPerStep || [];
+  return {
+    newTokens: newTokensOf(run.usage),
+    ...estimateCostUsd(run.usageByModel, pricing),
+    baselineContextTokens: ctx.length > 0 ? ctx[0] : null,
+    peakContextTokens: ctx.length > 0 ? Math.max(...ctx) : null
+  };
+}
+
+/**
+ * Compare one observed run (coordinator or subagent) against its budget.
+ * Schema v2 metrics decide the verdict; deprecated v1 metrics only add warnings.
+ * Average context per step = (input + cache_read + cache_write) / steps, kept for reference.
+ * @param {RunBudget | null | undefined} budget
+ * @param {({ steps: number, usage: TokenUsage, usageByModel?: Record<string, TokenUsage>, contextPerStep?: number[] }) | null} run
+ * @param {{ pricing?: PriceTable }} [opts]
+ * @returns {{
+ *   status: 'WITHIN_BUDGET' | 'OVER_BUDGET' | 'NO_BUDGET' | 'UNVERIFIED_BY_HARNESS' | 'UNPRICED',
+ *   avgContextTokens: number | null,
+ *   breaches: Array<{ metric: string, limit: number, observed: number }>,
+ *   warnings: Array<{ metric: string, limit: number, observed: number, deprecatedKey: string }>,
+ *   deprecatedKeys: string[]
+ * } & RunCostFields & { overheadAboveBaselineTokens: number | null }}
+ */
+export function evaluateBudget(budget, run, opts = {}) {
+  const pricing = opts.pricing || loadPricing();
   const avgContextTokens =
     run && run.steps > 0
       ? Math.round((run.usage.inputTokens + run.usage.cacheReadTokens + run.usage.cacheWriteTokens) / run.steps)
       : null;
-  if (!budget) return { status: 'NO_BUDGET', avgContextTokens, breaches: [] };
+  const cost = run
+    ? runCostFields(run, pricing)
+    : { newTokens: 0, estimatedCostUsd: null, unpricedModels: [], baselineContextTokens: null, peakContextTokens: null };
+  const overheadAboveBaselineTokens =
+    cost.baselineContextTokens !== null && cost.peakContextTokens !== null
+      ? cost.peakContextTokens - cost.baselineContextTokens
+      : null;
+  const deprecatedKeys = budget ? DEPRECATED_BUDGET_KEYS.filter((k) => Object.hasOwn(budget, k)) : [];
+  const base = { avgContextTokens, ...cost, overheadAboveBaselineTokens, deprecatedKeys };
+  if (!budget) return { status: 'NO_BUDGET', breaches: [], warnings: [], ...base };
   if (!run || (run.steps === 0 && run.usage.totalTokens === 0)) {
-    return { status: 'UNVERIFIED_BY_HARNESS', avgContextTokens, breaches: [] };
+    return { status: 'UNVERIFIED_BY_HARNESS', breaches: [], warnings: [], ...base };
   }
   /** @type {Array<{ metric: string, limit: number, observed: number }>} */
   const breaches = [];
   if (budget.maxSteps !== undefined && run.steps > budget.maxSteps) {
     breaches.push({ metric: 'steps', limit: budget.maxSteps, observed: run.steps });
   }
+  if (budget.maxNewTokens !== undefined && cost.newTokens > budget.maxNewTokens) {
+    breaches.push({ metric: 'newTokens', limit: budget.maxNewTokens, observed: cost.newTokens });
+  }
+  if (
+    budget.maxEstimatedCostUsd !== undefined &&
+    cost.estimatedCostUsd !== null &&
+    cost.estimatedCostUsd > budget.maxEstimatedCostUsd
+  ) {
+    breaches.push({ metric: 'estimatedCostUsd', limit: budget.maxEstimatedCostUsd, observed: cost.estimatedCostUsd });
+  }
+  if (
+    budget.maxOverheadAboveBaselineTokens !== undefined &&
+    overheadAboveBaselineTokens !== null &&
+    overheadAboveBaselineTokens > budget.maxOverheadAboveBaselineTokens
+  ) {
+    breaches.push({
+      metric: 'overheadAboveBaselineTokens',
+      limit: budget.maxOverheadAboveBaselineTokens,
+      observed: overheadAboveBaselineTokens
+    });
+  }
+  /** @type {Array<{ metric: string, limit: number, observed: number, deprecatedKey: string }>} */
+  const warnings = [];
   if (budget.maxTotalTokens !== undefined && run.usage.totalTokens > budget.maxTotalTokens) {
-    breaches.push({ metric: 'totalTokens', limit: budget.maxTotalTokens, observed: run.usage.totalTokens });
+    warnings.push({ metric: 'totalTokens', limit: budget.maxTotalTokens, observed: run.usage.totalTokens, deprecatedKey: 'maxTotalTokens' });
   }
   if (budget.maxAvgContextTokens !== undefined && avgContextTokens !== null && avgContextTokens > budget.maxAvgContextTokens) {
-    breaches.push({ metric: 'avgContextTokens', limit: budget.maxAvgContextTokens, observed: avgContextTokens });
+    warnings.push({ metric: 'avgContextTokens', limit: budget.maxAvgContextTokens, observed: avgContextTokens, deprecatedKey: 'maxAvgContextTokens' });
   }
-  return { status: breaches.length > 0 ? 'OVER_BUDGET' : 'WITHIN_BUDGET', avgContextTokens, breaches };
+  /** @type {'WITHIN_BUDGET' | 'OVER_BUDGET' | 'UNPRICED'} */
+  let status = breaches.length > 0 ? 'OVER_BUDGET' : 'WITHIN_BUDGET';
+  if (status === 'WITHIN_BUDGET' && budget.maxEstimatedCostUsd !== undefined && cost.estimatedCostUsd === null) {
+    status = 'UNPRICED';
+  }
+  return { status, breaches, warnings, ...base };
 }
 
+/**
+ * Load the role catalog and presets from the workspace, the repository source, or built-in fallbacks.
+ * @param {string} workspaceDir
+ * @returns {{ roles: Record<string, any>, presets: Record<string, { highTier: string, midTier?: string, lowTier: string, readOnly: string }>, coordinatorBudget: RunBudget | null }}
+ */
 function loadCatalogWithFallback(workspaceDir) {
   // Source layout keeps roles and presets apart (src/roles.json + src/presets.json);
   // the former combined adapters/presets.json is still accepted.
@@ -511,7 +703,7 @@ function loadCatalogWithFallback(workspaceDir) {
       return {
         roles: { ...DEFAULT_ROLE_SPECS, ...rolesDoc.roles },
         presets: { ...BUILTIN_PRESETS, ...presetsDoc.presets },
-        coordinatorBudget: normalizeBudget(rolesDoc.coordinatorBudget, 'roles.json coordinatorBudget')
+        coordinatorBudget: normalizeBudget(rolesDoc.coordinatorBudget, 'roles.json coordinatorBudget', { scope: 'coordinator' })
       };
     }
   }
@@ -526,7 +718,7 @@ function loadCatalogWithFallback(workspaceDir) {
  */
 function catalogRoleBudget(catalog, roleName) {
   if (!Object.hasOwn(catalog.roles, roleName)) return null;
-  return normalizeBudget(catalog.roles[roleName].budget, `presets.json roles.${roleName}.budget`);
+  return normalizeBudget(catalog.roles[roleName].budget, `roles.json roles.${roleName}.budget`);
 }
 
 /**
@@ -616,7 +808,7 @@ export function resolveDeclaredModels(workspaceDir, opts = {}) {
         source: '.agents/roles.json',
         budget:
           raw.coordinatorBudget !== undefined
-            ? normalizeBudget(raw.coordinatorBudget, '.agents/roles.json coordinatorBudget')
+            ? normalizeBudget(raw.coordinatorBudget, '.agents/roles.json coordinatorBudget', { scope: 'coordinator' })
             : catalog.coordinatorBudget
       },
       roles
@@ -741,6 +933,8 @@ function unwrapArgString(value) {
  *   observedModels: string[],
  *   steps: number,
  *   usage: TokenUsage,
+ *   usageByModel: Record<string, TokenUsage>,
+ *   contextPerStep: number[],
  *   subagentCalls: Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean }>
  * }}
  */
@@ -749,13 +943,31 @@ export function parseSingleTranscript(rawContent, filePath) {
   /** @type {Set<string>} */
   const models = new Set();
   let steps = 0;
+  /** @type {Record<string, TokenUsage>} Usage per model (unknown model keyed as ""), for cost estimates. */
+  const usageByModel = Object.create(null);
+  /** @type {number[]} Prompt context (input + cache read + cache write) of each step, in order. */
+  const contextPerStep = [];
+  /**
+   * Record one model step: totals, per-model usage, and its context size.
+   * @param {string | null} model
+   * @param {Partial<TokenUsage>} delta
+   */
+  const recordStep = (model, delta) => {
+    addUsage(usage, delta);
+    const key = model || '';
+    if (!Object.hasOwn(usageByModel, key)) usageByModel[key] = emptyUsage();
+    addUsage(usageByModel[key], delta);
+    contextPerStep.push(
+      Number(delta.inputTokens || 0) + Number(delta.cacheReadTokens || 0) + Number(delta.cacheWriteTokens || 0)
+    );
+  };
   let harness = 'unknown';
   /** @type {Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean }>} */
   const subagentCalls = [];
 
   const trimmed = rawContent.trim();
   if (!trimmed) {
-    return { harness, observedModels: [], steps: 0, usage, subagentCalls };
+    return { harness, observedModels: [], steps: 0, usage, usageByModel, contextPerStep, subagentCalls };
   }
 
   // Check full JSON document first (Gemini CLI session-*.json)
@@ -768,11 +980,10 @@ export function parseSingleTranscript(rawContent, filePath) {
           if (!msg || typeof msg !== 'object') continue;
           if (msg.type === 'gemini' || msg.role === 'model') {
             steps += 1;
-            if (typeof msg.model === 'string' && msg.model.trim()) {
-              models.add(msg.model.trim());
-            }
+            const gModel = typeof msg.model === 'string' && msg.model.trim() ? msg.model.trim() : null;
+            if (gModel) models.add(gModel);
             const t = msg.tokens || {};
-            addUsage(usage, {
+            recordStep(gModel, {
               inputTokens: Number(t.input || 0),
               cacheReadTokens: Number(t.cached || 0),
               outputTokens: Number(t.output || 0),
@@ -780,7 +991,7 @@ export function parseSingleTranscript(rawContent, filePath) {
             });
           }
         }
-        return { harness, observedModels: Array.from(models), steps, usage, subagentCalls };
+        return { harness, observedModels: Array.from(models), steps, usage, usageByModel, contextPerStep, subagentCalls };
       }
     } catch {
       // Not a single JSON object; proceed as JSONL
@@ -802,6 +1013,8 @@ export function parseSingleTranscript(rawContent, filePath) {
   const claudeToolResults = new Map();
 
   let prevCodexTotals = { input: 0, cached: 0, output: 0, reasoning: 0 };
+  /** @type {string | null} */
+  let codexModel = null;
 
   for (const line of lines) {
     const clean = line.trim();
@@ -820,10 +1033,9 @@ export function parseSingleTranscript(rawContent, filePath) {
       harness = 'antigravity';
       if (obj.type === 'PLANNER_RESPONSE') {
         steps += 1;
-        if (typeof obj.model === 'string' && obj.model.trim()) {
-          models.add(obj.model.trim());
-        }
-        addUsage(usage, {
+        const aModel = typeof obj.model === 'string' && obj.model.trim() ? obj.model.trim() : null;
+        if (aModel) models.add(aModel);
+        recordStep(aModel, {
           inputTokens: Number(obj.input_tokens || 0),
           cacheReadTokens: Number(obj.cache_read_tokens || 0),
           cacheWriteTokens: Number(obj.cache_creation_tokens || 0),
@@ -912,7 +1124,8 @@ export function parseSingleTranscript(rawContent, filePath) {
     if (obj.type === 'turn_context' && obj.payload && typeof obj.payload === 'object') {
       harness = 'codex';
       if (typeof obj.payload.model === 'string' && obj.payload.model.trim()) {
-        models.add(obj.payload.model.trim());
+        codexModel = obj.payload.model.trim();
+        models.add(codexModel);
       }
       continue;
     }
@@ -922,7 +1135,7 @@ export function parseSingleTranscript(rawContent, filePath) {
       const info = obj.payload.info || {};
       if (info.last_token_usage && typeof info.last_token_usage === 'object') {
         const last = info.last_token_usage;
-        addUsage(usage, {
+        recordStep(codexModel, {
           inputTokens: Number(last.input_tokens || 0),
           cacheReadTokens: Number(last.cached_input_tokens || 0),
           outputTokens: Number(last.output_tokens || 0),
@@ -934,7 +1147,7 @@ export function parseSingleTranscript(rawContent, filePath) {
         const curCached = Number(tot.cached_input_tokens || 0);
         const curOut = Number(tot.output_tokens || 0);
         const curReas = Number(tot.reasoning_output_tokens || 0);
-        addUsage(usage, {
+        recordStep(codexModel, {
           inputTokens: Math.max(0, curIn - prevCodexTotals.input),
           cacheReadTokens: Math.max(0, curCached - prevCodexTotals.cached),
           outputTokens: Math.max(0, curOut - prevCodexTotals.output),
@@ -957,7 +1170,7 @@ export function parseSingleTranscript(rawContent, filePath) {
     steps = claudeMessages.size;
     for (const entry of claudeMessages.values()) {
       if (entry.model) models.add(entry.model);
-      addUsage(usage, {
+      recordStep(entry.model, {
         inputTokens: entry.input,
         cacheReadTokens: entry.cr,
         cacheWriteTokens: entry.cw,
@@ -971,6 +1184,8 @@ export function parseSingleTranscript(rawContent, filePath) {
     observedModels: Array.from(models),
     steps,
     usage,
+    usageByModel,
+    contextPerStep,
     subagentCalls
   };
 }
@@ -1087,12 +1302,27 @@ export function matchClaudeSubagents(calls, childFiles, opts = {}) {
 /**
  * Parse one or more root transcripts and resolve child subagent transcripts when present locally.
  * @param {string[]} transcriptPaths
- * @param {{ followSubagents?: boolean, redact?: boolean, homeDir?: string }} [opts]
+ * @param {{ followSubagents?: boolean, pricing?: PriceTable, redact?: boolean, homeDir?: string }} [opts]
  * @returns {ObservedTranscriptTree}
  */
 export function parseTranscriptTree(transcriptPaths, opts = {}) {
   const followSubagents = opts.followSubagents !== false;
+  const pricing = opts.pricing || loadPricing();
   const coordinatorUsage = emptyUsage();
+  /** @type {Record<string, TokenUsage>} */
+  const coordinatorByModel = Object.create(null);
+  /** @type {number[]} */
+  const coordinatorContext = [];
+  /**
+   * @param {Record<string, TokenUsage>} dst
+   * @param {Record<string, TokenUsage>} src
+   */
+  const mergeByModel = (dst, src) => {
+    for (const [m, u] of Object.entries(src)) {
+      if (!Object.hasOwn(dst, m)) dst[m] = emptyUsage();
+      addUsage(dst[m], u);
+    }
+  };
   let coordinatorSteps = 0;
   /** @type {Set<string>} */
   const coordinatorModels = new Set();
@@ -1116,6 +1346,8 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
     coordinatorSteps += parsed.steps;
     for (const m of parsed.observedModels) coordinatorModels.add(m);
     addUsage(coordinatorUsage, parsed.usage);
+    mergeByModel(coordinatorByModel, parsed.usageByModel);
+    coordinatorContext.push(...parsed.contextPerStep);
 
     if (parsed.harness === 'antigravity') {
       for (const call of parsed.subagentCalls) {
@@ -1146,6 +1378,8 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
             subRun.transcriptPath = formatPath(childPath, opts);
             subRun.steps = childParsed.steps;
             subRun.usage = childParsed.usage;
+            subRun.usageByModel = childParsed.usageByModel;
+            subRun.contextPerStep = childParsed.contextPerStep;
             transcriptsAnalyzed.push(formatPath(childPath, opts));
           }
         }
@@ -1180,6 +1414,8 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
           subRun.transcriptPath = formatPath(childFile, opts);
           subRun.steps = childParsed.steps;
           subRun.usage = childParsed.usage;
+          subRun.usageByModel = childParsed.usageByModel;
+          subRun.contextPerStep = childParsed.contextPerStep;
           transcriptsAnalyzed.push(formatPath(childFile, opts));
         }
         subagents.push(subRun);
@@ -1203,15 +1439,29 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
   // Re-read cached context dominates raw totals; newTokens is what each step actually adds.
   const newTokens = grandTotalTokens - allCacheReads;
 
+  const coordinatorRun = {
+    observedModels: Array.from(coordinatorModels),
+    steps: coordinatorSteps,
+    usage: coordinatorUsage,
+    usageByModel: coordinatorByModel,
+    contextPerStep: coordinatorContext
+  };
+  const coordinator = { ...coordinatorRun, ...runCostFields(coordinatorRun, pricing) };
+  const pricedSubagents = subagents.map((sub) => ({ ...sub, ...runCostFields(sub, pricing) }));
+
+  // Session cost is known only when every run is priced; one unpriced model makes it null, never partial.
+  const allRuns = [coordinator, ...pricedSubagents].filter((r) => r.usage.totalTokens > 0);
+  const unpricedModels = Array.from(new Set(allRuns.flatMap((r) => r.unpricedModels)));
+  const estimatedCostUsd =
+    unpricedModels.length > 0
+      ? null
+      : Math.round(allRuns.reduce((sum, r) => sum + (r.estimatedCostUsd || 0), 0) * 10000) / 10000;
+
   return {
     transcriptsAnalyzed,
     harnessesDetected: Array.from(harnessesDetected),
-    coordinator: {
-      observedModels: Array.from(coordinatorModels),
-      steps: coordinatorSteps,
-      usage: coordinatorUsage
-    },
-    subagents,
+    coordinator,
+    subagents: pricedSubagents,
     failedLaunches,
     totals: {
       coordinatorTokens,
@@ -1219,6 +1469,9 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
       grandTotalTokens,
       newTokens,
       cacheReadTokens: allCacheReads,
+      estimatedCostUsd,
+      unpricedModels,
+      pricingAsOf: pricing.asOf || null,
       cacheHitRatePct: pct(allCacheReads, allPromptInputs),
       delegatedTokenSharePct: pct(subagentTokens, grandTotalTokens)
     }
@@ -1248,15 +1501,23 @@ export function modelsMatch(declaredModel, observedModel) {
 /**
  * Budget verdict fields attached to a reconciled run. Separate from the model `status`, which keeps its meaning.
  * @param {RunBudget | null | undefined} budget
- * @param {{ steps: number, usage: TokenUsage } | null} run
+ * @param {{ steps: number, usage: TokenUsage, usageByModel?: Record<string, TokenUsage>, contextPerStep?: number[] } | null} run
+ * @param {PriceTable} pricing
  */
-function budgetFields(budget, run) {
-  const verdict = evaluateBudget(budget, run);
+function budgetFields(budget, run, pricing) {
+  const verdict = evaluateBudget(budget, run, { pricing });
   return {
     budget: budget || null,
     budgetStatus: verdict.status,
     avgContextTokens: verdict.avgContextTokens,
-    budgetBreaches: verdict.breaches
+    newTokens: verdict.newTokens,
+    estimatedCostUsd: verdict.estimatedCostUsd,
+    unpricedModels: verdict.unpricedModels,
+    baselineContextTokens: verdict.baselineContextTokens,
+    overheadAboveBaselineTokens: verdict.overheadAboveBaselineTokens,
+    budgetBreaches: verdict.breaches,
+    budgetWarnings: verdict.warnings,
+    deprecatedBudgetKeys: verdict.deprecatedKeys
   };
 }
 
@@ -1264,8 +1525,10 @@ function budgetFields(budget, run) {
  * Reconcile declared role/coordinator models against observed transcript execution.
  * @param {DeclaredModelsConfig} declared
  * @param {ObservedTranscriptTree | null} observed
+ * @param {{ pricing?: PriceTable }} [opts]
  */
-export function reconcileModels(declared, observed) {
+export function reconcileModels(declared, observed, opts = {}) {
+  const pricing = opts.pricing || loadPricing();
   const coordDeclared = declared.coordinatorHighTier.declaredModel;
   const coordObserved = observed ? observed.coordinator.observedModels : [];
 
@@ -1317,7 +1580,7 @@ export function reconcileModels(declared, observed) {
       status,
       steps: sub.steps,
       totalTokens: sub.usage.totalTokens,
-      ...budgetFields(roleSpec ? roleSpec.budget : null, sub)
+      ...budgetFields(roleSpec ? roleSpec.budget : null, sub, pricing)
     };
   });
 
@@ -1328,7 +1591,7 @@ export function reconcileModels(declared, observed) {
       observedModels: coordObserved,
       resolvedModel: coordObserved.length > 0 ? coordObserved[0] : null,
       status: coordStatus,
-      ...budgetFields(declared.coordinatorHighTier.budget, observed ? observed.coordinator : null)
+      ...budgetFields(declared.coordinatorHighTier.budget, observed ? observed.coordinator : null, pricing)
     },
     subagentInvocations
   };
@@ -1453,13 +1716,29 @@ function parseArgs(args, booleanFlags, repeatableFlags = new Set()) {
  */
 /**
  * ` | budget=…` suffix for a reconciled run; empty when no budget is declared.
- * @param {{ budgetStatus?: string, avgContextTokens?: number | null, budgetBreaches?: Array<{ metric: string, limit: number, observed: number }> }} run
+ * @param {{ budgetStatus?: string, budgetBreaches?: Array<{ metric: string, limit: number, observed: number }>, budgetWarnings?: Array<{ metric: string, limit: number, observed: number, deprecatedKey: string }>, deprecatedBudgetKeys?: string[] }} run
  */
 function budgetLabel(run) {
   if (!run.budgetStatus || run.budgetStatus === 'NO_BUDGET') return '';
   const breaches = (run.budgetBreaches || []).map((b) => `${b.metric} ${b.observed} > ${b.limit}`).join(', ');
-  const ctx = run.avgContextTokens !== null && run.avgContextTokens !== undefined ? ` (avg_context=${run.avgContextTokens})` : '';
-  return ` | budget=${run.budgetStatus}${breaches ? `: ${breaches}` : ''}${ctx}`;
+  const warnings = (run.budgetWarnings || []).map((w) => `${w.metric} ${w.observed} > ${w.limit}`).join(', ');
+  const deprecated = (run.deprecatedBudgetKeys || []).length > 0
+    ? ` | DEPRECATED budget keys ${(run.deprecatedBudgetKeys || []).join(', ')} (warning only${warnings ? `: ${warnings}` : ''})`
+    : '';
+  return ` | budget=${run.budgetStatus}${breaches ? `: ${breaches}` : ''}${deprecated}`;
+}
+
+/**
+ * ` | new=… | est≈$…` suffix: new tokens and the estimated cost (or UNPRICED with the models).
+ * @param {{ newTokens?: number, estimatedCostUsd?: number | null, unpricedModels?: string[] }} run
+ */
+function costLabel(run) {
+  if (run.newTokens === undefined) return '';
+  const est =
+    run.estimatedCostUsd !== null && run.estimatedCostUsd !== undefined
+      ? `est≈$${run.estimatedCostUsd.toFixed(4)}`
+      : `est=UNPRICED${run.unpricedModels && run.unpricedModels.length > 0 ? ` (${run.unpricedModels.join(', ')})` : ''}`;
+  return ` | new=${run.newTokens} | ${est}`;
 }
 
 function renderHumanReport(payload) {
@@ -1474,7 +1753,11 @@ function renderHumanReport(payload) {
     lines.push(
       `- High-Tier Coordinator: declared=${rec.coordinator.declaredModel} | observed=${
         rec.coordinator.observedModels.join(', ') || 'UNVERIFIED_BY_HARNESS'
-      } | status=${rec.coordinator.status}${budgetLabel(rec.coordinator)}`
+      } | status=${rec.coordinator.status}${costLabel(rec.coordinator)}${
+        rec.coordinator.baselineContextTokens !== null && rec.coordinator.baselineContextTokens !== undefined
+          ? ` | baseline_context=${rec.coordinator.baselineContextTokens} overhead=${rec.coordinator.overheadAboveBaselineTokens}`
+          : ''
+      }${budgetLabel(rec.coordinator)}`
     );
     lines.push('- Declared Subagent Roles:');
     for (const [roleName, spec] of Object.entries(dec.roles)) {
@@ -1489,7 +1772,7 @@ function renderHumanReport(payload) {
         lines.push(
           `  - ${inv.agentType}${inv.roleLabel ? ` [${inv.roleLabel}]` : ''}: declared=${
             inv.declaredModel || 'n/a'
-          } | observed=${obsLabel} | status=${inv.status} | tokens=${inv.totalTokens}${budgetLabel(inv)}`
+          } | observed=${obsLabel} | status=${inv.status} | tokens=${inv.totalTokens}${costLabel(inv)}${budgetLabel(inv)}`
         );
       }
     }
@@ -1529,16 +1812,24 @@ function renderHumanReport(payload) {
       const obs = payload.observedUsage;
       lines.push(`### Observed Session Token Usage (harnesses=${obs.harnessesDetected.join(', ')})`);
       lines.push(
-        `- High-Tier Coordinator (${obs.coordinator.steps} steps): total=${obs.coordinator.usage.totalTokens} (input=${obs.coordinator.usage.inputTokens}, cache_read=${obs.coordinator.usage.cacheReadTokens}, cache_write=${obs.coordinator.usage.cacheWriteTokens}, output=${obs.coordinator.usage.outputTokens}, thinking=${obs.coordinator.usage.thinkingTokens})`
+        `- High-Tier Coordinator (${obs.coordinator.steps} steps): total=${obs.coordinator.usage.totalTokens} (input=${obs.coordinator.usage.inputTokens}, cache_read=${obs.coordinator.usage.cacheReadTokens}, cache_write=${obs.coordinator.usage.cacheWriteTokens}, output=${obs.coordinator.usage.outputTokens}, thinking=${obs.coordinator.usage.thinkingTokens})${costLabel(obs.coordinator)}`
       );
       lines.push(
         `- Subagents (${obs.subagents.length} run(s)): total=${obs.totals.subagentTokens} | delegated_share=${obs.totals.delegatedTokenSharePct}% (derived)`
       );
+      for (const sub of obs.subagents) {
+        lines.push(`  - ${sub.agentType}${sub.roleLabel ? ` [${sub.roleLabel}]` : ''} (${sub.steps} steps): total=${sub.usage.totalTokens}${costLabel(sub)}`);
+      }
       lines.push(
         `- Grand Total: ${obs.totals.grandTotalTokens} tokens | cache_hit_rate=${obs.totals.cacheHitRatePct}% (derived)`
       );
       lines.push(
         `- New Tokens (input + cache_write + output + thinking, excludes cache re-reads): ${obs.totals.newTokens} | cache_read=${obs.totals.cacheReadTokens}`
+      );
+      lines.push(
+        obs.totals.estimatedCostUsd !== null && obs.totals.estimatedCostUsd !== undefined
+          ? `- Estimated Cost (ESTIMATE, API list prices as of ${obs.totals.pricingAsOf}): $${obs.totals.estimatedCostUsd.toFixed(4)}`
+          : `- Estimated Cost: UNPRICED (no price for: ${(obs.totals.unpricedModels || []).join(', ') || 'unknown'})`
       );
       if (obs.failedLaunches && obs.failedLaunches.length > 0) {
         lines.push(`- Failed Subagent Launches (no transcript, 0 tokens): ${obs.failedLaunches.length}`);
@@ -1624,14 +1915,15 @@ export function main(argv) {
       transcriptPaths = discoverLocalTranscripts(workspaceDir);
     }
 
+    const pricing = loadPricing();
     const observed =
       transcriptPaths.length > 0
-        ? parseTranscriptTree(transcriptPaths, { followSubagents, redact })
+        ? parseTranscriptTree(transcriptPaths, { followSubagents, redact, pricing })
         : null;
 
     if (subcommand === 'models') {
       const declared = resolveDeclaredModels(workspaceDir, { preset: flags.preset, redact });
-      const reconciliation = reconcileModels(declared, observed);
+      const reconciliation = reconcileModels(declared, observed, { pricing });
       const out = {
         schemaVersion: '1.0',
         declared,
@@ -1669,7 +1961,7 @@ export function main(argv) {
     }
 
     const declared = resolveDeclaredModels(workspaceDir, { preset: flags.preset, redact });
-    const reconciliation = reconcileModels(declared, observed);
+    const reconciliation = reconcileModels(declared, observed, { pricing });
     const offlineOverhead = analyzeOfflineOverhead(workspaceDir, { contextWindow, redact, pluginDirs });
     const out = {
       schemaVersion: '1.0',
