@@ -145,6 +145,7 @@ The verdicts are:
 - Each limit is the 75th percentile plus 25%.
 - The runs and the resulting limits are recorded in `docs/budgets.md`, with dates, models and the command used to measure them.
 - Until that calibration lands, the coordinator's `maxAvgContextTokens` is removed, since its result is known to be wrong. The scout and auditor budgets stay as they are.
+- **Update (increment 3):** the first calibration used fewer runs than planned: one run of each Claude bundle scenario plus a real two-increment build that supplied 19 implementer runs. Running every scenario three times would spend a subscription quota for little extra signal. The limits backed by fewer than five runs are marked preliminary in `docs/budgets.md`, and cost limits stay unset until runs on the declared models exist.
 
 ### 4. Approval gate in `/orchestrator`
 
