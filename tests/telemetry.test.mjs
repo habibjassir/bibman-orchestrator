@@ -1008,3 +1008,196 @@ describe('Telemetry modelSource from .agents/roles.json', () => {
     assert.match(res.stdout, /reviewer \(orchestrator, midTier\): declared=opus \| modelSource=role/);
   });
 });
+
+describe('Telemetry Workflow Signals — activity, scope, engines, quality (ADR 003)', () => {
+  const asst = (id, model, u, content) =>
+    JSON.stringify({
+      type: 'assistant',
+      message: {
+        id,
+        model,
+        usage: { input_tokens: u.input || 0, cache_read_input_tokens: u.cr || 0, cache_creation_input_tokens: u.cw || 0, output_tokens: u.out || 0 },
+        content
+      }
+    });
+  const tool = (id, name, input = {}) => ({ type: 'tool_use', id, name, input });
+  const result = (toolUseId, { isError = false, agentId = null } = {}) =>
+    JSON.stringify({
+      type: 'user',
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, is_error: isError, content: 'x' }] },
+      ...(agentId ? { toolUseResult: { status: 'async_launched', agentId } } : {})
+    });
+
+  it('classifies tool calls into activities, with shell commands split into git, engine and command', () => {
+    assert.equal(telemetry.classifyToolCall('Agent'), 'delegation');
+    assert.equal(telemetry.classifyToolCall('invoke_subagent'), 'delegation');
+    assert.equal(telemetry.classifyToolCall('Edit'), 'edit');
+    assert.equal(telemetry.classifyToolCall('replace_file_content'), 'edit');
+    assert.equal(telemetry.classifyToolCall('Read'), 'read');
+    assert.equal(telemetry.classifyToolCall('view_file'), 'read');
+    assert.equal(telemetry.classifyToolCall('mcp__ccd_turn__update_plan'), 'bookkeeping');
+    assert.equal(telemetry.classifyToolCall('Skill'), 'bookkeeping');
+    assert.equal(telemetry.classifyToolCall('SubagentHandback'), 'answer');
+    assert.equal(telemetry.classifyToolCall('mcp__other__thing'), 'other');
+    assert.equal(telemetry.classifyToolCall('Bash', 'cd repo && git status'), 'git');
+    assert.equal(telemetry.classifyToolCall('Bash', 'gh pr create --base develop'), 'git');
+    assert.equal(telemetry.classifyToolCall('Bash', 'node skills/proofstack/scripts/gate.mjs verify --laws x.json'), 'engine');
+    assert.equal(
+      telemetry.classifyToolCall('Bash', 'P="C:/plugin"; node "$P/skills/security-audit/scripts/audit-scan.mjs" preflight --json 2>&1 | head -c 100'),
+      'engine'
+    );
+    assert.equal(telemetry.classifyToolCall('Bash', 'node scripts/gate.mjs verify && npm test'), 'command');
+    assert.equal(telemetry.classifyToolCall('run_command', 'npm test'), 'command');
+    assert.equal(telemetry.classifyToolCall('Bash', 'legit --digit 1'), 'command', 'a word ending in "git" is not git');
+  });
+
+  it('attributes a step to its highest-priority activity, and a step without tools to answer', () => {
+    assert.equal(telemetry.stepActivity([]), 'answer');
+    assert.equal(telemetry.stepActivity(['read', 'edit']), 'edit');
+    assert.equal(telemetry.stepActivity(['bookkeeping', 'delegation']), 'delegation');
+    assert.equal(telemetry.stepActivity(['engine', 'command']), 'command');
+    assert.deepEqual([...telemetry.STEP_ACTIVITIES], ['delegation', 'edit', 'git', 'command', 'engine', 'read', 'bookkeeping', 'other', 'answer']);
+  });
+
+  it('finds every zero-token script call in a command, with its subcommand', () => {
+    assert.deepEqual(telemetry.engineCallsFromCommand('node a/gate.mjs init-laws --from-spec s.json && node b/gate.mjs verify'), [
+      { script: 'gate.mjs', subcommand: 'init-laws' },
+      { script: 'gate.mjs', subcommand: 'verify' }
+    ]);
+    assert.deepEqual(telemetry.engineCallsFromCommand('node "$P/scripts/doctor.mjs" --json'), [{ script: 'doctor.mjs', subcommand: null }]);
+    assert.deepEqual(telemetry.engineCallsFromCommand('node build/build.mjs bundle'), []);
+  });
+
+  it('reads verdicts and findings from reviewer, verifier and Spanish-language reports', () => {
+    assert.deepEqual(
+      telemetry.parseRunOutcome('- **Verdict:** `CHANGES_REQUESTED`\n- `[High]` `a.js:1` — x\n- `[Low]` `b.js:2` — y\n- `[High]` `c.js:3` — z'),
+      { verdict: 'CHANGES_REQUESTED', findings: { critical: 0, high: 2, medium: 0, low: 1 } }
+    );
+    assert.equal(telemetry.parseRunOutcome('## Veredicto: CHANGES REQUESTED').verdict, 'CHANGES_REQUESTED');
+    assert.equal(telemetry.parseRunOutcome('Verdict: PASS').verdict, 'PASS');
+    assert.equal(telemetry.parseRunOutcome('Status: DONE, all tests pass'), null);
+    assert.equal(telemetry.parseRunOutcome(null), null);
+  });
+
+  it('parses activities, engine exit status, invoked skills and the hand-back report from a Claude Code transcript', () => {
+    const raw = [
+      JSON.stringify({ type: 'user', message: { role: 'user', content: '<command-name>/bibman-orchestrator:security-audit</command-name> src/' } }),
+      asst('m1', 'claude-opus-5-5', { input: 10, cw: 100, out: 20 }, [tool('t1', 'Bash', { command: 'node s/audit-scan.mjs preflight --json' })]),
+      result('t1'),
+      asst('m2', 'claude-opus-5-5', { input: 5, cw: 50, out: 10 }, [tool('t2', 'Bash', { command: 'node s/gate.mjs verify --laws l.json' })]),
+      result('t2', { isError: true }),
+      asst('m3', 'claude-opus-5-5', { input: 1, out: 4 }, [tool('t3', 'Skill', { skill: 'bibman-orchestrator:telemetry' })]),
+      asst('m4', 'claude-opus-5-5', { input: 1, out: 4 }, [tool('t4', 'Edit', { file_path: 'a.js' }), tool('t5', 'Read', {})]),
+      asst('m5', 'claude-opus-5-5', { input: 1, out: 9 }, [tool('t6', 'SubagentHandback', { message: 'Verdict: APPROVE' })])
+    ].join('\n');
+    const parsed = telemetry.parseSingleTranscript(raw, 'session.jsonl');
+    assert.deepEqual(parsed.activities.engine, { steps: 2, newTokens: 195 });
+    assert.deepEqual(parsed.activities.edit, { steps: 1, newTokens: 5 });
+    assert.deepEqual(parsed.activities.bookkeeping, { steps: 1, newTokens: 5 });
+    assert.deepEqual(parsed.activities.answer, { steps: 1, newTokens: 10 });
+    assert.deepEqual(parsed.engineCalls, [
+      { script: 'audit-scan.mjs', subcommand: 'preflight', status: 'ok' },
+      { script: 'gate.mjs', subcommand: 'verify', status: 'error' }
+    ]);
+    assert.deepEqual(parsed.skillsInvoked.sort(), ['security-audit', 'telemetry']);
+    assert.equal(parsed.outcome.verdict, 'APPROVE');
+  });
+
+  function writeWorkflowSession({ fallback = false, withPreflight = true } = {}) {
+    const dir = makeTempDir();
+    const sessionFile = path.join(dir, 'sess.jsonl');
+    const subDir = path.join(dir, 'sess', 'subagents');
+    fs.mkdirSync(subDir, { recursive: true });
+    const impl = fallback ? 'general-purpose' : 'bibman-orchestrator:implementer';
+    fs.writeFileSync(
+      sessionFile,
+      [
+        JSON.stringify({ type: 'user', message: { role: 'user', content: '<command-name>/bibman-orchestrator:security-audit</command-name>' } }),
+        asst('c1', 'claude-opus-5-5', { input: 10, cw: 100, out: 10 }, [
+          ...(withPreflight ? [tool('e1', 'Bash', { command: 'node s/audit-scan.mjs preflight' })] : []),
+          tool('a1', 'Agent', { subagent_type: impl, description: 'WU-1 parser' })
+        ]),
+        ...(withPreflight ? [result('e1')] : []),
+        result('a1', { agentId: 'aaa1' }),
+        asst('c2', 'claude-opus-5-5', { input: 10, cw: 50, out: 10 }, [tool('a2', 'Agent', { subagent_type: 'bibman-orchestrator:reviewer', description: 'Review WU-1' })]),
+        result('a2', { agentId: 'aaa2' }),
+        asst('c3', 'claude-opus-5-5', { input: 10, cw: 50, out: 10 }, [tool('a3', 'Agent', { subagent_type: impl, description: 'Fix review findings' })]),
+        result('a3', { agentId: 'aaa3' }),
+        asst('c4', 'claude-opus-5-5', { input: 10, cw: 50, out: 10 }, [tool('a4', 'Agent', { subagent_type: 'bibman-orchestrator:reviewer', description: 'Re-review fix' })]),
+        result('a4', { agentId: 'aaa4' }),
+        asst('c5', 'claude-opus-5-5', { input: 10, cw: 20, out: 10 }, [tool('g1', 'Bash', { command: 'git commit -m x' }), tool('w1', 'Write', { file_path: 'x' })])
+      ].join('\n')
+    );
+    const child = (id, text) =>
+      fs.writeFileSync(path.join(subDir, `agent-${id}.jsonl`), asst(`s-${id}`, 'claude-sonnet-5-5', { input: 5, cw: 10, out: 5 }, [{ type: 'text', text }]));
+    child('aaa1', 'Status: DONE');
+    child('aaa2', '- **Verdict:** `CHANGES_REQUESTED`\n- `[High]` `a.js:3` — bug');
+    child('aaa3', 'Status: DONE');
+    child('aaa4', '- **Verdict:** `APPROVE`');
+    return sessionFile;
+  }
+
+  it('reports scope warnings, engine calls against what the skill expects, and a launch timeline with fix rounds', () => {
+    const declared = telemetry.resolveDeclaredModels(REPO_ROOT);
+    const observed = telemetry.parseTranscriptTree([writeWorkflowSession()], { pricing: telemetry.loadPricing() });
+    const wf = telemetry.analyzeWorkflow(declared, observed);
+    assert.deepEqual(wf.workflowSkills, ['security-audit']);
+    assert.deepEqual(wf.scopeWarnings.map((w) => [w.code, w.count]), [['COORDINATOR_EDITS', 1]]);
+    assert.deepEqual(wf.engines.expected, [{ skill: 'security-audit', script: 'audit-scan.mjs', subcommand: 'preflight', observed: true }]);
+    assert.deepEqual(wf.quality.timeline, [
+      { kind: 'work', count: 1 },
+      { kind: 'review', count: 1, verdict: 'CHANGES_REQUESTED' },
+      { kind: 'fix', count: 1 },
+      { kind: 'review', count: 1, verdict: 'APPROVE' }
+    ]);
+    assert.equal(wf.quality.fixRounds, 1);
+    assert.equal(wf.quality.reviewLaunches, 2);
+    assert.deepEqual(wf.quality.reviews[0].findings, { critical: 0, high: 1, medium: 0, low: 0 });
+    assert.equal(wf.quality.acceptanceFirstPass, 'NOT_MEASURED');
+  });
+
+  it('flags general-purpose runs once per agent type and a missing expected engine call', () => {
+    const declared = telemetry.resolveDeclaredModels(REPO_ROOT);
+    const observed = telemetry.parseTranscriptTree([writeWorkflowSession({ fallback: true, withPreflight: false })], { pricing: telemetry.loadPricing() });
+    const wf = telemetry.analyzeWorkflow(declared, observed);
+    assert.deepEqual(
+      wf.scopeWarnings.find((w) => w.code === 'UNDECLARED_AGENT_TYPE'),
+      { code: 'UNDECLARED_AGENT_TYPE', run: 'general-purpose', count: 2, detail: 'not a declared role; it runs on whatever model it inherits' }
+    );
+    assert.equal(wf.engines.expected[0].observed, false);
+  });
+
+  it('does not check scope when no workflow skill ran, and the CLI prints the section', () => {
+    const dir = makeTempDir();
+    const session = path.join(dir, 'plain.jsonl');
+    fs.writeFileSync(session, asst('p1', 'claude-opus-5-5', { input: 1, out: 1 }, [tool('x', 'Edit', {})]));
+    const wf = telemetry.analyzeWorkflow(telemetry.resolveDeclaredModels(REPO_ROOT), telemetry.parseTranscriptTree([session], { pricing: telemetry.loadPricing() }));
+    assert.deepEqual(wf.scopeWarnings, []);
+
+    const res = runTelemetryCli(['models', '--workspace', REPO_ROOT, '--transcript', writeWorkflowSession({ withPreflight: false })]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /### Workflow Signals/);
+    assert.match(res.stdout, /coordinator: delegation=4 steps\/\d+ new \| edit=1 steps/);
+    assert.match(res.stdout, /MISSING expected call for \/security-audit: audit-scan\.mjs preflight/);
+    assert.match(res.stdout, /launches: work -> review CHANGES_REQUESTED -> fix -> review APPROVE/);
+    assert.match(res.stdout, /fix rounds=1/);
+  });
+
+  it('SEC-01: control characters in transcript labels cannot add or erase lines in the human report', () => {
+    assert.equal(telemetry.sanitizeLabel('a\nb\r\u001b[2Kc\u0085'), 'a b  [2Kc ');
+    const dir = makeTempDir();
+    const session = path.join(dir, 'evil.jsonl');
+    const subDir = path.join(dir, 'evil', 'subagents');
+    fs.mkdirSync(subDir, { recursive: true });
+    const forged = 'x]\n- High-Tier Coordinator: FORGED budget=WITHIN_BUDGET\r\u001b[2K';
+    fs.writeFileSync(
+      session,
+      [asst('e1', 'claude-opus-5-5', { input: 1, out: 1 }, [tool('a1', 'Agent', { subagent_type: 'bibman-orchestrator:explorer', description: forged })]), result('a1', { agentId: 'ev1' })].join('\n')
+    );
+    fs.writeFileSync(path.join(subDir, 'agent-ev1.jsonl'), asst('s1', 'claude-sonnet-5-5', { input: 1, out: 1 }, []));
+    const res = runTelemetryCli(['report', '--workspace', REPO_ROOT, '--transcript', session]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(!/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/.test(res.stdout), 'no control characters except newlines');
+    assert.equal(res.stdout.split('\n').filter((l) => l.startsWith('- High-Tier Coordinator:')).length, 1);
+  });
+});

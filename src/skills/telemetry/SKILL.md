@@ -64,6 +64,20 @@ Format the output into two clear sections without leaking unredacted `<HOME>` wo
    - **Layer B — Observed Session Tokens (Exact from Transcript, when available):**
      - High-Tier Coordinator vs. Subagents (`input`, `cache_read`, `cache_write`, `output`, `thinking`, `total`) plus derived `cacheHitRatePct` and `delegatedTokenSharePct`.
      - **New tokens** (`input` + `cache_write` + `output` + `thinking`) next to the raw total: cache re-reads dominate the raw total, while new tokens are what each step actually adds. Harness-generated `<synthetic>` messages are not counted as a model or as steps.
+3. **Workflow Signals (derived from transcripts; ADR 003 in the repository's `docs/decisiones/`):**
+   - **Steps and new tokens per activity**, for the coordinator and each subagent. Each step counts once, under the first activity it touched in this order: `delegation`, `edit`, `git` (git and `gh`), `command`, `engine` (zero-token scripts only), `read`, `bookkeeping` (task lists, skill loading), `other`, `answer` (no tool). Only harnesses that record tool calls per step (Claude Code, Antigravity) have this breakdown.
+   - **Scope warnings**, only when `/orchestrator`, `/proofstack` or `/security-audit` ran:
+     - `COORDINATOR_EDITS`, `COORDINATOR_GIT` and `COORDINATOR_COMMANDS` (one filtered check per wave is allowed);
+     - `UNDECLARED_AGENT_TYPE`, once per agent type, for subagents such as `general-purpose` that are not a declared role and inherit the coordinator's model.
+   - **Zero-token engines:** every `doctor.mjs`, `gate.mjs`, `audit-scan.mjs`, `facts.mjs` and `telemetry.mjs` call, with its subcommand, who ran it and its exit status. A call the skill was expected to make and did not is printed as `MISSING` (`/security-audit`: `audit-scan.mjs preflight`; `/proofstack`: `gate.mjs verify` and `check-receipt`).
+   - **Quality signals, not a score:**
+     - each review's verdict and findings by severity, read from the subagent's final report;
+     - the launch timeline (`work`, `fix`, `review` with its verdict);
+     - fix rounds (reviews that asked for changes and were followed by fixes);
+     - the first attempt of `gate.mjs verify`.
+
+     A launch counts as a fix only when its description says so (`fix`, `remediation`). Acceptance commands are `NOT_MEASURED` until plans declare them.
+   - Labels from transcripts are printed without control characters, so a transcript cannot forge report lines. `--json` carries the full detail.
 
 ---
 
