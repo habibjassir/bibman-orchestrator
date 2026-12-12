@@ -22,6 +22,9 @@ Inspired by two complementary disciplines:
 3. **Zero-Token Deterministic Gate First:** Run `skills/proofstack/scripts/gate.mjs` (or any Protocol v1 engine) to validate law integrity, file ownership, anti-cheat rules, diff budget, and build/test commands *before* spending High-Tier audit tokens.
 4. **Bounded Retry Loop (Max 3 Cycles):** A Low-Tier worker iterates locally against `gate.mjs verify` up to **3** attempts using exact deterministic diagnostics. On the 3rd failure or any scope/law blocker, escalate to the High-Tier coordinator.
 5. **Fresh Receipt Verification ("Prove It Works"):** Audits are valid only when `gate.mjs check-receipt --expected-laws-sha256 <phase1Sha256>` confirms `status === "VALID"`, `anchorStatus === "ANCHORED"`, and `baselineMode === "baseCommit"` after the final file edit.
+6. **Coordinator Scope, Preflight, and No Silent Fallback:** The High-Tier coordinator plans, writes briefs, launches roles, runs the zero-token scripts (`doctor.mjs`, `gate.mjs`), reads reports and decides. It writes no `lawFiles` and no `ownedFiles` itself: those belong to `lawgiver` and `worker-lite`.
+   - Before Phase 0, run `node <bundle root>/scripts/doctor.mjs --roles lawgiver,worker-lite,formal-auditor --json` (the plugin folder that holds `skills/`; `.agents/scripts/doctor.mjs` in an `.agents/` install). On `INVALID_BUNDLE` or `HARNESS_MISMATCH`, stop with the doctor's errors and the fix. If the script does not exist, state `Doctor preflight: not available`.
+   - If a role fails to launch, stop and report the role, the exact error, the likely cause and the fix, then ask whether to run again. Never relaunch the work on `general-purpose` or another agent type or model.
 
 ---
 

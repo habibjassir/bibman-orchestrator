@@ -1032,6 +1032,8 @@ describe('Telemetry Workflow Signals — activity, scope, engines, quality (ADR 
     assert.equal(telemetry.classifyToolCall('Agent'), 'delegation');
     assert.equal(telemetry.classifyToolCall('invoke_subagent'), 'delegation');
     assert.equal(telemetry.classifyToolCall('Edit'), 'edit');
+    assert.equal(telemetry.classifyToolCall('Write', null, 'C:\\repo\\.bibman\\bundle-request.json'), 'engine', 'script inputs under .bibman/');
+    assert.equal(telemetry.classifyToolCall('Write', null, 'src/.bibmanx/a.js'), 'edit');
     assert.equal(telemetry.classifyToolCall('replace_file_content'), 'edit');
     assert.equal(telemetry.classifyToolCall('Read'), 'read');
     assert.equal(telemetry.classifyToolCall('view_file'), 'read');
@@ -1114,7 +1116,7 @@ describe('Telemetry Workflow Signals — activity, scope, engines, quality (ADR 
       [
         JSON.stringify({ type: 'user', message: { role: 'user', content: '<command-name>/bibman-orchestrator:security-audit</command-name>' } }),
         asst('c1', 'claude-opus-5-5', { input: 10, cw: 100, out: 10 }, [
-          ...(withPreflight ? [tool('e1', 'Bash', { command: 'node s/audit-scan.mjs preflight' })] : []),
+          ...(withPreflight ? [tool('e1', 'Bash', { command: 'node p/scripts/doctor.mjs --roles security-auditor --json && node s/audit-scan.mjs preflight' })] : []),
           tool('a1', 'Agent', { subagent_type: impl, description: 'WU-1 parser' })
         ]),
         ...(withPreflight ? [result('e1')] : []),
@@ -1143,7 +1145,10 @@ describe('Telemetry Workflow Signals — activity, scope, engines, quality (ADR 
     const wf = telemetry.analyzeWorkflow(declared, observed);
     assert.deepEqual(wf.workflowSkills, ['security-audit']);
     assert.deepEqual(wf.scopeWarnings.map((w) => [w.code, w.count]), [['COORDINATOR_EDITS', 1]]);
-    assert.deepEqual(wf.engines.expected, [{ skill: 'security-audit', script: 'audit-scan.mjs', subcommand: 'preflight', observed: true }]);
+    assert.deepEqual(wf.engines.expected, [
+      { skill: 'security-audit', script: 'doctor.mjs', subcommand: null, observed: true },
+      { skill: 'security-audit', script: 'audit-scan.mjs', subcommand: 'preflight', observed: true }
+    ]);
     assert.deepEqual(wf.quality.timeline, [
       { kind: 'work', count: 1 },
       { kind: 'review', count: 1, verdict: 'CHANGES_REQUESTED' },
@@ -1164,7 +1169,7 @@ describe('Telemetry Workflow Signals — activity, scope, engines, quality (ADR 
       wf.scopeWarnings.find((w) => w.code === 'UNDECLARED_AGENT_TYPE'),
       { code: 'UNDECLARED_AGENT_TYPE', run: 'general-purpose', count: 2, detail: 'not a declared role; it runs on whatever model it inherits' }
     );
-    assert.equal(wf.engines.expected[0].observed, false);
+    assert.deepEqual(wf.engines.expected.map((e) => e.observed), [false, false]);
   });
 
   it('does not check scope when no workflow skill ran, and the CLI prints the section', () => {
@@ -1178,6 +1183,7 @@ describe('Telemetry Workflow Signals — activity, scope, engines, quality (ADR 
     assert.equal(res.status, 0, res.stderr);
     assert.match(res.stdout, /### Workflow Signals/);
     assert.match(res.stdout, /coordinator: delegation=4 steps\/\d+ new \| edit=1 steps/);
+    assert.match(res.stdout, /MISSING expected call for \/security-audit: doctor\.mjs/);
     assert.match(res.stdout, /MISSING expected call for \/security-audit: audit-scan\.mjs preflight/);
     assert.match(res.stdout, /launches: work -> review CHANGES_REQUESTED -> fix -> review APPROVE/);
     assert.match(res.stdout, /fix rounds=1/);

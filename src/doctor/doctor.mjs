@@ -9,7 +9,8 @@
  * bundle's harness) and that the harness running it is the one the bundle was built for.
  *
  * Exit codes: 0 = OK (harness matches or could not be detected), 1 = invalid bundle or harness
- * mismatch, 2 = usage or configuration error.
+ * mismatch (including a role passed with `--roles` that is missing or has no model), 2 = usage or
+ * configuration error.
  */
 
 import fs from 'node:fs';
@@ -151,6 +152,47 @@ export function validateBundleEntries(harness, has, agents) {
 }
 
 /**
+ * Check that the roles a run is about to use are installed in the bundle and declare a model, so a
+ * coordinator can stop before planning instead of finding a broken role at its first launch (ADR 003).
+ * @param {string} bundleRoot
+ * @param {string} harness
+ * @param {string[]} roles bare role names, for example `implementer`
+ * @returns {string[]} errors
+ */
+export function validateRoles(bundleRoot, harness, roles) {
+  /** @type {string[]} */
+  const errors = [];
+  for (const role of roles) {
+    if (!/^[a-z0-9-]+$/.test(role)) {
+      errors.push(`Role "${role}" is not a valid role name.`);
+      continue;
+    }
+    if (harness === 'agents') {
+      /** @type {any} */
+      let doc = null;
+      try {
+        doc = JSON.parse(fs.readFileSync(path.join(bundleRoot, 'roles.json'), 'utf8'));
+      } catch {
+        doc = null;
+      }
+      const declared = doc && doc.roles && typeof doc.roles === 'object' && Object.hasOwn(doc.roles, role) ? doc.roles[role] : null;
+      if (!declared) errors.push(`Role "${role}" is not declared in roles.json.`);
+      else if (typeof declared.model !== 'string' || !declared.model.trim()) errors.push(`Role "${role}" has no model in roles.json.`);
+      continue;
+    }
+    const file = path.join(bundleRoot, 'agents', `${role}.md`);
+    if (!fs.existsSync(file)) {
+      errors.push(`Role "${role}" is not installed: agents/${role}.md is missing.`);
+      continue;
+    }
+    const fm = parseAgentFrontmatter(fs.readFileSync(file, 'utf8'));
+    const model = fm && Object.hasOwn(fm, 'model') ? fm.model : undefined;
+    if (typeof model !== 'string' || !model.trim()) errors.push(`agents/${role}.md: declares no model.`);
+  }
+  return errors;
+}
+
+/**
  * Detect the harness running this process.
  * @param {{ env?: Record<string, string | undefined>, bundleRoot?: string, flag?: string }} [opts]
  * @returns {{ harness: string | null, detectedFrom: string }}
@@ -168,7 +210,7 @@ export function detectHarness(opts = {}) {
 /**
  * Run all checks for one bundle and summarize them.
  * @param {string} bundleRoot
- * @param {{ env?: Record<string, string | undefined>, harnessFlag?: string }} [opts]
+ * @param {{ env?: Record<string, string | undefined>, harnessFlag?: string, roles?: string[] }} [opts]
  */
 export function diagnoseBundle(bundleRoot, opts = {}) {
   const markerPath = path.join(bundleRoot, BUNDLE_MARKER_FILE);
@@ -201,6 +243,8 @@ export function diagnoseBundle(bundleRoot, opts = {}) {
     };
   }
   const { errors } = validateBundle(bundleRoot, bundleHarness);
+  const rolesChecked = opts.roles || [];
+  errors.push(...validateRoles(bundleRoot, bundleHarness, rolesChecked));
   const notes = Array.isArray(marker.notes) ? marker.notes.filter((n) => typeof n === 'string') : [];
   const detected = detectHarness({ env: opts.env, bundleRoot, flag: opts.harnessFlag });
 
@@ -214,6 +258,7 @@ export function diagnoseBundle(bundleRoot, opts = {}) {
     bundleHarness,
     runningHarness: detected.harness,
     detectedFrom: detected.detectedFrom,
+    rolesChecked,
     errors,
     notes
   };
@@ -229,20 +274,23 @@ export function main(argv) {
   let harnessFlag;
   /** @type {string | undefined} */
   let bundleArg;
+  /** @type {string[]} */
+  let roles = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') json = true;
-    else if (a === '--harness' || a === '--bundle') {
+    else if (a === '--harness' || a === '--bundle' || a === '--roles') {
       const v = argv[i + 1];
       if (v === undefined || v.startsWith('--')) {
         process.stderr.write(`[bibman-doctor] CONFIG_ERROR: missing value for ${a}\n`);
         return 2;
       }
       if (a === '--harness') harnessFlag = v;
+      else if (a === '--roles') roles = v.split(',').map((r) => r.trim()).filter(Boolean);
       else bundleArg = v;
       i++;
     } else if (a === '--help' || a === '-h') {
-      process.stdout.write('Usage: doctor.mjs [--harness claude|antigravity|agents] [--bundle <dir>] [--json]\n');
+      process.stdout.write('Usage: doctor.mjs [--harness claude|antigravity|agents] [--bundle <dir>] [--roles <role,role>] [--json]\n');
       return 0;
     } else {
       process.stderr.write(`[bibman-doctor] CONFIG_ERROR: unknown argument "${a}"\n`);
@@ -255,7 +303,7 @@ export function main(argv) {
   }
   const scriptDir = path.dirname(fileURLToPath(import.meta.url));
   const bundleRoot = path.resolve(bundleArg || path.join(scriptDir, '..'));
-  const result = diagnoseBundle(bundleRoot, { harnessFlag });
+  const result = diagnoseBundle(bundleRoot, { harnessFlag, roles });
 
   if (json) {
     process.stdout.write(JSON.stringify({ schemaVersion: '1.0', ...result }, null, 2) + '\n');
@@ -263,7 +311,8 @@ export function main(argv) {
     const lines = [
       `Bibman bundle doctor: ${result.status}`,
       `- Bundle built for: ${result.bundleHarness || 'unknown'}`,
-      `- Running harness: ${result.runningHarness || 'not detected'} (${result.detectedFrom})`
+      `- Running harness: ${result.runningHarness || 'not detected'} (${result.detectedFrom})`,
+      ...(result.rolesChecked && result.rolesChecked.length > 0 ? [`- Roles checked: ${result.rolesChecked.join(', ')}`] : [])
     ];
     for (const e of result.errors) lines.push(`- ERROR: ${e}`);
     for (const n of result.notes) lines.push(`- NOTE: ${n}`);

@@ -76,7 +76,7 @@ Format the output into two clear sections without leaking unredacted `<HOME>` wo
      - fix rounds (reviews that asked for changes and were followed by fixes);
      - the first attempt of `gate.mjs verify`.
 
-     A launch counts as a fix only when its description says so (`fix`, `remediation`). Acceptance commands are `NOT_MEASURED` until plans declare them.
+     A launch counts as a fix only when its description says so (`fix`, `remediation`). Acceptance commands are `NOT_MEASURED`: plans declare them, but the transcript does not link a command to its criterion.
    - Labels from transcripts are printed without control characters, so a transcript cannot forge report lines. `--json` carries the full detail.
 
 ---

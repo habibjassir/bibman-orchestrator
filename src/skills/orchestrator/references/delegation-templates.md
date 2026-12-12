@@ -4,7 +4,7 @@ Use these templates verbatim when spawning subagents, presenting the approval ga
 
 ---
 
-## 1. Explorer Brief (`explorer` / `Explore`)
+## 1. Explorer Brief (`explorer`)
 
 ### Prompt Template
 
@@ -24,7 +24,7 @@ You are investigating one focused slice of the repository in strictly READ-ONLY 
 3. <Specific risk or edge-case question>
 
 ## Required Return Format
-Keep your response concise and evidence-backed (do not paste entire files):
+At most ~40 lines, evidence-backed, no pasted files. Put anything longer in `.bibman/reports/<slice-id>.md` and name that file here:
 - **Entry Points & Key Symbols:** `path/to/file:line` — role
 - **Existing Conventions & Patterns:** bullets with `path/to/file:line`
 - **Relevant Tests & Commands:** test files and exact runner commands found in config
@@ -46,6 +46,10 @@ Present this structure to the user and **wait for explicit approval** before edi
 - **Acceptance Criteria:**
   1. <observable criterion 1>
   2. <observable criterion 2>
+- **Acceptance Commands** (how the coordinator will decide, without reading code):
+  | Criterion | Command | Expected Result |
+  | :--- | :--- | :--- |
+  | 1 | `<cmd>` | `exit 0` / `<N> passed` / `<output line>` |
 - **Non-Goals / Out of Scope:** <explicit exclusions>
 
 ### Synthesized Context Brief
@@ -70,7 +74,9 @@ Present this structure to the user and **wait for explicit approval** before edi
 | `WU-3` | `implementer` | `path/index.ts`, `path/integration.test.ts` | `shared` | `WU-1`, `WU-2` | `<cmd>` |
 
 ### Final Verification & Review Plan
-- **Deterministic checks (run by the coordinator):** `<single aggregate command, or build, typecheck, lint, test commands>`
+- **Preflight:** `doctor.mjs --roles <roles>` -> `<status>` (or `not available`)
+- **Aggregate check (run by the coordinator, one per wave):** `<single aggregate command running the Acceptance Commands>`
+- **Integration unit (if any):** `<WU-ID>` for worktree merges and shared-file wiring
 - **Reviewer focus & tier:** <contract adherence, security/edge cases, scope discipline> — `mid` | `high` (high when security-sensitive)
 
 ### Risks & Open Questions
@@ -84,7 +90,7 @@ Present this structure to the user and **wait for explicit approval** before edi
 
 ---
 
-## 3. Implementer Brief (`implementer` / `general-purpose`)
+## 3. Implementer Brief (`implementer`)
 
 ### Prompt Template
 
@@ -119,18 +125,21 @@ Run before reporting completion:
 - `<exact command(s)>`
 
 ## Required Return Format
-Return only this structured report (at most ~20 lines; no code, no full logs):
+Return only this structured report (at most ~20 lines; no code, no full logs). Put longer logs in `.bibman/reports/<WU-ID>.md` and name the file. Never commit `.bibman/`:
 - **Work Unit:** `<WU-ID>`
 - **Status:** `DONE` | `BLOCKED` | `FAILED`
 - **Files Modified / Created:** `<exact list>`
 - **Contract Compliance:** `MATCHES` or exact mismatch details
 - **Checks Executed:** `<command>` -> `<exit code>` (`<pass/fail summary>`)
 - **Deviations / Blockers / Notes:** `<concise notes or "None">`
+- **Details File:** `.bibman/reports/<WU-ID>.md` or `None`
+
+If the brief is ambiguous (a file, contract, or expected result is unclear), stop and report `BLOCKED` with the question instead of guessing.
 ```
 
 ---
 
-## 4. Reviewer Brief (`reviewer` / read-only `general-purpose`)
+## 4. Reviewer Brief (`reviewer`)
 
 ### Prompt Template
 
@@ -181,9 +190,9 @@ Confirm each prior finding is resolved and the remediation introduced no regress
 
 ---
 
-## 5. Verifier Brief (`verifier` / read-only `general-purpose`)
+## 5. Verifier Brief (`verifier`)
 
-Optional: by default the coordinator runs the deterministic checks itself. Use this brief only when checks need multi-step environment setup or produce output too large to filter.
+Optional: by default the coordinator runs one filtered aggregate check per wave itself. Use this brief only when checks need multi-step environment setup or produce output too large to filter.
 
 ### Prompt Template
 
@@ -230,11 +239,11 @@ You are performing independent verification in READ-ONLY mode. Do not modify any
 - **Wave 1:** `<WU-1>` (`path/a.ts`), `<WU-2>` (`path/b.ts`)
 - **Wave 2:** `<WU-3>` (`path/index.ts`)
 
-### Independent Verification (deterministic checks)
-| Check | Command | Exit Code | Outcome |
-| :--- | :--- | :--- | :--- |
-| Typecheck | `<cmd>` | `0` | `PASS` |
-| Tests | `<cmd>` | `0` | `PASS (N/N)` |
+### Independent Verification (Acceptance Commands)
+| Criterion | Command | Expected | Observed | Outcome |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | `<cmd>` | `exit 0` | `exit 0` | `PASS` |
+| 2 | `<cmd>` | `<N> passed` | `<N> passed` | `PASS` |
 
 ### Independent Review (`reviewer`)
 - **Verdict:** `APPROVE`

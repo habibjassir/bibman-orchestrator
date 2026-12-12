@@ -6,6 +6,10 @@ Apply these phase gates and evidence standards before transitioning between orch
 
 ## Phase-Gate Checklists
 
+### Gate 0: Phase 0 → Phase 1 (Preflight → Explore)
+- [ ] `doctor.mjs --roles <roles this run uses>` returned `OK` or `OK_HARNESS_NOT_DETECTED`, or the script is not available and the output says so.
+- [ ] On `INVALID_BUNDLE` or `HARNESS_MISMATCH`, the run stopped with the doctor's errors and the fix. It did not continue on built-in agent types.
+
 ### Gate 1: Phase 1 → Phase 2 (Explore → Plan)
 - [ ] All explorer slices returned structured briefs with `path:line` citations.
 - [ ] Existing conventions, test runner commands, and build/typecheck commands are identified.
@@ -14,6 +18,7 @@ Apply these phase gates and evidence standards before transitioning between orch
 
 ### Gate 2: Phase 2 → Phase 3 (Plan → Execute — MANDATORY APPROVAL GATE)
 - [ ] Acceptance criteria and explicit non-goals are documented.
+- [ ] Every acceptance criterion has an Acceptance Command with an expected result.
 - [ ] Interface Contracts are explicitly specified for every cross-unit boundary.
 - [ ] Every Work Unit has an explicit `Owned Files` list, `Reference Files` list, and `Local Verification Command`.
 - [ ] `Owned Files` across all Work Units within each wave are strictly disjoint.
@@ -23,13 +28,14 @@ Apply these phase gates and evidence standards before transitioning between orch
 
 ### Gate 3: Wave N → Wave N+1 Boundary
 - [ ] All agents in Wave N returned `DONE` (no unresolved `BLOCKED` or `FAILED` units).
-- [ ] Diff check confirms every agent edited only its `Owned Files`.
-- [ ] Worktree branches (if used) are inspected, merged cleanly, and cleaned up.
-- [ ] Planned shared-file integration edits for Wave N are complete.
-- [ ] Wave-boundary smoke check (typecheck or targeted test) passed on the integrated workspace.
+- [ ] Every report lists only its `Owned Files` and states that the contracts are met.
+- [ ] The integration unit (if any) merged worktree branches, cleaned them up, and finished the planned shared-file wiring.
+- [ ] The coordinator's one aggregate check for the wave passed on the integrated workspace.
+- [ ] The coordinator made no edits and ran no commands other than zero-token scripts and that check.
 
 ### Gate 4: Phase 4 → Complete (Verify & Review → Done)
-- [ ] The deterministic checks (run by the coordinator, or by `verifier` when delegated) ran all acceptance checks **after the final edit** and returned `PASS` (or explicitly documented `NOT_TESTED` items with user acknowledgment).
+- [ ] The Acceptance Commands (run by the coordinator as its aggregate check, or by `verifier` when delegated) ran **after the final edit** and matched their expected results, or `NOT_TESTED` items are documented with user acknowledgment.
+- [ ] Any fix was made by a subagent from a fix brief, never by the coordinator.
 - [ ] `reviewer` inspected the full integrated diff and returned `APPROVE` with zero unresolved `Critical` or `High` findings.
 - [ ] No unauthorized edits, skipped/weakened tests, leaked secrets, or local machine paths exist in the diff.
 

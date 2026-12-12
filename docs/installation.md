@@ -52,6 +52,8 @@ node <installed-bundle>/scripts/doctor.mjs
 
 Statuses: `OK`, `OK_HARNESS_NOT_DETECTED`, `HARNESS_MISMATCH` (exit 1), or `INVALID_BUNDLE` (exit 1). Pass `--harness claude|antigravity|agents` when detection is not possible.
 
+`--roles explorer,implementer,reviewer` also checks that those roles are installed and declare a model. `/orchestrator`, `/proofstack` and `/security-audit` run it before planning and stop when it fails, instead of running the work on built-in agents.
+
 ---
 
 ## 4. Choosing the Model of Each Role

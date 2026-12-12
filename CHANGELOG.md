@@ -7,6 +7,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **The workflow skills check the install before planning and never fall back silently ([ADR 003](docs/decisiones/003-coordinator-scope-no-silent-fallback-and-attribution.md), increment 2):**
+  - `/orchestrator`, `/proofstack` and `/security-audit` run the bundle doctor with the roles they will use (`doctor.mjs --roles …`) before planning, and stop with the doctor's errors and the fix when a role is missing, has no model, or uses another harness's tool names.
+  - If a role fails to launch later, the run stops and says which role, the exact error, the likely cause and the fix. It no longer reruns the work on `general-purpose` agents, which ran everything on the coordinator's model.
 - **`/telemetry` shows where each run spent its steps ([ADR 003](docs/decisiones/003-coordinator-scope-no-silent-fallback-and-attribution.md), increment 1).** A new "Workflow Signals" section reports:
   - steps and new tokens per activity (delegating, editing, git and PRs, commands, zero-token scripts, reading, bookkeeping, answering) for the coordinator and every subagent;
   - warnings when the coordinator of `/orchestrator`, `/proofstack` or `/security-audit` edits files, runs git or runs commands itself, and when subagents run as `general-purpose` instead of a declared role;
@@ -14,6 +17,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - review verdicts, findings by severity, a launch timeline and fix rounds. These are signals, not a quality score.
 
 ### Changed
+- **The coordinator plans and decides; subagents do the work (ADR 003, increment 2):**
+  - The coordinator of `/orchestrator` runs only the zero-token scripts and one filtered check per wave. Exploring, integration, shared-file wiring, fixes, docs, and git or PR work go to subagents.
+  - Plans write each acceptance criterion as a command with its expected result. The coordinator decides from those results, the reviewer's verdict and the reports, without opening diffs.
+  - Subagent reports are capped at about 40 lines, with details in `.bibman/reports/`. Every fix goes through a fix brief to a subagent.
+  - `/security-audit`'s coordinator writes only the JSON inputs of its scripts, under `.bibman/`, and `/proofstack`'s writes no laws or owned files itself.
+  - `/telemetry` now expects the doctor preflight in the three skills, and counts files written under `.bibman/` as script work rather than coordinator edits.
 - **Default run budgets from measured runs ([ADR 002](docs/decisiones/002-cost-weighted-budgets-and-explicit-plan-approval.md), increment 3):**
   - `/telemetry` now judges the coordinator and the explorer, implementer, reviewer, verifier, security-scout and security-auditor roles against step and new-token limits measured on real runs. A breach is reported, never enforced.
   - The coordinator limits flag sessions that run several increments in one go, the main source of cost.

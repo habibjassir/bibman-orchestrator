@@ -30,6 +30,11 @@ Audit repositories or diffs in **strictly READ-ONLY defensive mode** across arch
 4. **Adversarial Disproof Gate (4-Proof Rule):** Every candidate pointer or scout hypothesis is treated as **false until proven**. `security-auditor` attempts to refute each candidate by checking callers, types, allowlists, and guards. Survivors require all 4 proofs; refuted items are dropped (recording only their count), and external infrastructure assumptions are isolated into `External Trust Assumptions`.
 5. **Approval-Gated Bridge to `/proofstack` (`bugfix`):** Every confirmed finding ships with a structured **Proofstack Bugfix Blueprint**, but remediation starts **only** after explicit operator approval at the end of the report.
 6. **Lean Coordinator (Context Is Paid on Every Step):** Every coordinator step re-sends its whole context, so cost grows with *steps × context size*. The coordinator orchestrates and decides; subagents read code. See [Coordinator Context Discipline](#coordinator-context-discipline-token-budget).
+7. **Preflight and No Silent Fallback:** Before the `audit-scan.mjs` preflight, run the bundle doctor with the roles this run uses: `node <bundle root>/scripts/doctor.mjs --roles security-auditor --json` in `--mode facts`, and `--roles security-scout,security-auditor` in `--mode deep`. The bundle root is the plugin folder that holds `skills/`; in an `.agents/` install, use `.agents/scripts/doctor.mjs`.
+   - On `INVALID_BUNDLE` or `HARNESS_MISMATCH`, stop with the doctor's errors and the fix.
+   - If the script does not exist, state `Doctor preflight: not available` and continue.
+   - If a role fails to launch later, stop and report the role, the exact error, the likely cause and the fix, then ask whether to run again.
+   - Never relaunch the work on `general-purpose` or another agent type or model.
 
 ---
 
@@ -39,9 +44,10 @@ These rules bind the coordinator (the top-level workflow running this skill). Th
 
 1. **Never read source code in the coordinator.** Never open or read source files under the audited slices, and run no full `git diff`. The coordinator reads only this skill's files, the `preflight` (or `scan --summary` / capped compact pointer) JSON output, `bundle` / `validate-verdicts` JSON, and the project's top-level security docs, each at most ~200 lines. Anything deeper goes into a closed `bundle` (or a `--mode deep` brief as `path:line` ranges).
 2. **Never re-verify a subagent's result in the coordinator.** If a verdict looks wrong, launch one new closed-bundle auditor for that hypothesis with the doubt stated; do not open the files yourself.
-3. **Keep subagent returns compact.** Default `--mode facts` judges return only compact verdict JSON matching `validate-verdicts` (about 300–600 tokens per group). In `--mode deep`, briefs demand the structured formats in [references/report-and-proofstack-bridge.md](references/report-and-proofstack-bridge.md), with no code blocks longer than 5 lines and no file contents; any return longer than about 8,000 characters is reduced to its verdict lines before the next step.
-4. **Load references on demand.** Do not open `references/threat-vectors-and-disproof.md` in the coordinator — pass its path when running `--mode deep`; read only the needed brief template from `references/report-and-proofstack-bridge.md`.
-5. **Budget limits you can count.** You cannot see your own token counter, so the run is bounded by counts you can keep yourself:
+3. **Write nothing but script inputs.** The coordinator runs only the zero-token scripts (`doctor.mjs`, `audit-scan.mjs`, `facts.mjs`, `telemetry.mjs`). The only files it writes are their JSON inputs (`bundle` requests, verdict files), and those go under `.bibman/`, which is never committed. Notes and the report stay in the reply.
+4. **Keep subagent returns compact.** Default `--mode facts` judges return only compact verdict JSON matching `validate-verdicts` (about 300–600 tokens per group). In `--mode deep`, briefs demand the structured formats in [references/report-and-proofstack-bridge.md](references/report-and-proofstack-bridge.md), with no code blocks longer than 5 lines and no file contents; any return longer than about 8,000 characters is reduced to its verdict lines before the next step.
+5. **Load references on demand.** Do not open `references/threat-vectors-and-disproof.md` in the coordinator — pass its path when running `--mode deep`; read only the needed brief template from `references/report-and-proofstack-bridge.md`.
+6. **Budget limits you can count.** You cannot see your own token counter, so the run is bounded by counts you can keep yourself:
    - **Coordinator steps:** at most `10` tool calls in default `--mode facts` (`<= 2` bundle/judge rounds), and at most `25` tool calls in `--mode deep` (past `20` in deep mode, launch nothing new and finish from held verdicts).
    - **Audit groups:** at most `4` per run (grouping up to ~3–4 related hypotheses per group). Keep `Critical`/`High` severity hints first, then `Medium`; list anything beyond the cap under `Not Evaluated (Budget)` with its `path:line`.
    - **Concurrency:** in `--mode facts`, bundle-judge groups may run concurrently (up to `3` waves, skipping `cached: true` hits). In `--mode deep`, at most `4` `security-scout` (`readOnly`) at a time, and at most `3` `security-auditor` (`highTier`, `2` after any `429`).
@@ -52,12 +58,14 @@ These rules bind the coordinator (the top-level workflow running this skill). Th
 
 ## Subagent Roster
 
-| Role | Custom Agent | Tier | Fallback Built-in Type | Responsibility | Access |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Security Scout** | `security-scout` | `readOnly` | `Explore` | Parallel threat-surface & domain hunter producing `path:line` candidate hypotheses | Strictly read-only |
-| **Adversarial Auditor** | `security-auditor` | `highTier` | `general-purpose` (read-only prompt) | Attempts to disprove every candidate against the 4-proof rubric before admitting `Confirmed Findings` | Read-only + read-only git/CLI |
+| Role | Agent | Tier | Responsibility | Access |
+| :--- | :--- | :--- | :--- | :--- |
+| **Security Scout** | `security-scout` | `readOnly` | Parallel threat-surface & domain hunter producing `path:line` candidate hypotheses | Strictly read-only |
+| **Adversarial Auditor** | `security-auditor` | `highTier` | Attempts to disprove every candidate against the 4-proof rubric before admitting `Confirmed Findings` | Read-only + read-only git/CLI |
 
-If subagents are unavailable in the active harness, execute the exact same phases sequentially in single-thread mode while enforcing the 4-proof disproof checklist before writing the report. In single-thread mode the Coordinator Context Discipline still applies in spirit: read `path:line` ranges (about ±40 lines), never whole files, and after each hypothesis keep only its verdict line.
+There are no built-in fallbacks for these roles (Core Principle 7). A harness that has subagents but cannot launch a role is a broken install: stop and report it.
+
+Only if the active harness has no subagents at all, execute the exact same phases sequentially in single-thread mode while enforcing the 4-proof disproof checklist before writing the report. In single-thread mode the Coordinator Context Discipline still applies in spirit: read `path:line` ranges (about ±40 lines), never whole files, and after each hypothesis keep only its verdict line.
 
 ---
 
