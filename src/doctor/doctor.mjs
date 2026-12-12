@@ -73,12 +73,44 @@ function listField(fm, key) {
  * @returns {{ errors: string[], agentsChecked: number }}
  */
 export function validateBundle(bundleRoot, harness) {
+  // A path counts when it is a file, or a folder that holds at least one file, so the
+  // on-disk check and the dry-run check over planned files agree on empty folders.
+  const has = (/** @type {string} */ rel) => holdsFile(path.join(bundleRoot, rel));
+  /** @type {Array<{ file: string, content: string }>} */
+  const agents = [];
+  const agentsDir = path.join(bundleRoot, 'agents');
+  if (VALID_HARNESSES.includes(harness) && harness !== 'agents' && fs.existsSync(agentsDir)) {
+    for (const file of fs.readdirSync(agentsDir).filter((f) => f.endsWith('.md'))) {
+      agents.push({ file, content: fs.readFileSync(path.join(agentsDir, file), 'utf8') });
+    }
+  }
+  return validateBundleEntries(harness, has, agents);
+}
+
+/**
+ * @param {string} p
+ * @returns {boolean}
+ */
+function holdsFile(p) {
+  let st;
+  try { st = fs.statSync(p); } catch { return false; }
+  if (!st.isDirectory()) return true;
+  return fs.readdirSync(p).some((name) => holdsFile(path.join(p, name)));
+}
+
+/**
+ * Same checks as `validateBundle`, over an abstract file listing instead of the disk.
+ * @param {string} harness
+ * @param {(rel: string) => boolean} has true when `rel` is a file, or a folder holding at least one file
+ * @param {Array<{ file: string, content: string }>} agents the `.md` files directly under `agents/`
+ * @returns {{ errors: string[], agentsChecked: number }}
+ */
+export function validateBundleEntries(harness, has, agents) {
   /** @type {string[]} */
   const errors = [];
   if (!VALID_HARNESSES.includes(harness)) {
     return { errors: [`Unknown harness "${harness}". Expected: ${VALID_HARNESSES.join(', ')}.`], agentsChecked: 0 };
   }
-  const has = (/** @type {string} */ rel) => fs.existsSync(path.join(bundleRoot, rel));
 
   if (harness === 'claude') {
     if (!has(path.join('.claude-plugin', 'plugin.json'))) errors.push('Missing .claude-plugin/plugin.json.');
@@ -92,12 +124,12 @@ export function validateBundle(bundleRoot, harness) {
   }
 
   let agentsChecked = 0;
-  const agentsDir = path.join(bundleRoot, 'agents');
-  if (harness !== 'agents' && fs.existsSync(agentsDir)) {
+  if (harness !== 'agents') {
     const own = harness === 'claude' ? CLAUDE_TOOL_NAMES : ANTIGRAVITY_TOOL_NAMES;
     const foreign = harness === 'claude' ? ANTIGRAVITY_TOOL_NAMES : CLAUDE_TOOL_NAMES;
-    for (const file of fs.readdirSync(agentsDir).filter((f) => f.endsWith('.md')).sort()) {
-      const fm = parseAgentFrontmatter(fs.readFileSync(path.join(agentsDir, file), 'utf8'));
+    const sorted = [...agents].sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+    for (const { file, content } of sorted) {
+      const fm = parseAgentFrontmatter(content);
       agentsChecked += 1;
       if (!fm) {
         errors.push(`agents/${file}: missing or unclosed frontmatter.`);

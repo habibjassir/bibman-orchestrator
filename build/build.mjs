@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { BUNDLE_MARKER_FILE, validateBundle } from '../src/doctor/doctor.mjs';
+import { BUNDLE_MARKER_FILE, validateBundle, validateBundleEntries } from '../src/doctor/doctor.mjs';
 
 /**
  * @typedef {'highTier' | 'midTier' | 'lowTier' | 'readOnly'} TierName
@@ -790,7 +790,8 @@ function installSkillsInto({
  *   gateCommand: string,
  *   agentFormat?: 'claude' | 'antigravity',
  *   dryRun: boolean,
- *   writtenAbsPaths: string[]
+ *   writtenAbsPaths: string[],
+ *   agentContents?: Map<string, string>
  * }} opts
  */
 function installAgentsInto({
@@ -803,7 +804,8 @@ function installAgentsInto({
   gateCommand,
   agentFormat = 'claude',
   dryRun,
-  writtenAbsPaths
+  writtenAbsPaths,
+  agentContents
 }) {
   for (const [roleName, spec] of Object.entries(catalog.roles)) {
     if (!selectedSkillSet.has(spec.skill)) continue;
@@ -824,6 +826,7 @@ function installAgentsInto({
     rewritten = rewriteGateCommand(rewritten, gateCommand);
     rewritten = rewriteSkillScriptPaths(rewritten, skillRootRel);
     writtenAbsPaths.push(dstAgent);
+    if (agentContents) agentContents.set(dstAgent, rewritten);
     if (!dryRun) {
       fs.mkdirSync(path.dirname(dstAgent), { recursive: true });
       fs.writeFileSync(dstAgent, rewritten, 'utf8');
@@ -849,11 +852,47 @@ function cmdInstall(args) {
 }
 
 /**
+ * Validate the bundle a dry run plans to write, without touching the disk.
+ * `has(rel)` is true when a planned path equals `rel` or lies under it.
+ * @param {string} bundleRoot
+ * @param {string} harness
+ * @param {string[]} plannedAbsPaths
+ * @param {Map<string, string>} agentContents rendered agent files keyed by absolute path
+ * @returns {{ errors: string[], agentsChecked: number }}
+ */
+export function validatePlannedBundle(bundleRoot, harness, plannedAbsPaths, agentContents) {
+  const norm = (/** @type {string} */ p) => p.split(path.sep).join('/').replace(/\/+$/, '');
+  const planned = plannedAbsPaths.map((p) => norm(path.relative(bundleRoot, p)));
+  const has = (/** @type {string} */ rel) => {
+    const r = norm(rel);
+    return planned.some((p) => p === r || p.startsWith(r + '/'));
+  };
+  /** @type {Array<{ file: string, content: string }>} */
+  const agents = [];
+  for (const [abs, content] of agentContents) {
+    const rel = norm(path.relative(bundleRoot, abs));
+    if (/^agents\/[^/]+\.md$/.test(rel)) agents.push({ file: rel.slice('agents/'.length), content });
+  }
+  return validateBundleEntries(harness, has, agents);
+}
+
+/**
+ * @param {string} harness
+ * @param {string[]} errors
+ */
+function throwIfBundleInvalid(harness, errors) {
+  if (errors.length > 0) {
+    throw new ConfigError(`Bundle ${harness} failed validation: ${errors.join(' ')}`);
+  }
+}
+
+/**
  * Write the harness marker and the doctor script into a bundle, then validate it.
  * The build fails (exit 2) when a bundle carries another harness's manifest or tool names.
- * @param {{ bundleRoot: string, harness: 'claude' | 'antigravity' | 'agents', dryRun: boolean, writtenAbsPaths: string[] }} opts
+ * A dry run validates the planned file set instead and writes nothing.
+ * @param {{ bundleRoot: string, harness: 'claude' | 'antigravity' | 'agents', dryRun: boolean, writtenAbsPaths: string[], agentContents?: Map<string, string> }} opts
  */
-function writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths }) {
+function writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths, agentContents = new Map() }) {
   const manifest = readJsonConfig(path.join(SRC_ROOT, 'manifests', 'claude.plugin.json'), 'Claude plugin manifest');
   /** @type {string[]} */
   const notes = [];
@@ -871,14 +910,15 @@ function writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths }) {
   const markerPath = path.join(bundleRoot, BUNDLE_MARKER_FILE);
   const doctorPath = path.join(bundleRoot, 'scripts', 'doctor.mjs');
   writtenAbsPaths.push(markerPath, doctorPath);
-  if (dryRun) return;
+  if (dryRun) {
+    throwIfBundleInvalid(harness, validatePlannedBundle(bundleRoot, harness, writtenAbsPaths, agentContents).errors);
+    return;
+  }
   fs.mkdirSync(path.dirname(doctorPath), { recursive: true });
   fs.writeFileSync(markerPath, JSON.stringify(marker, null, 2) + '\n', 'utf8');
   fs.copyFileSync(path.join(SRC_ROOT, 'doctor', 'doctor.mjs'), doctorPath);
   const { errors } = validateBundle(bundleRoot, harness);
-  if (errors.length > 0) {
-    throw new ConfigError(`Bundle ${harness} failed validation: ${errors.join(' ')}`);
-  }
+  throwIfBundleInvalid(harness, errors);
 }
 
 /** @type {Record<string, string>} */
@@ -924,6 +964,8 @@ function runInstall(flags, dest, target, displayTarget) {
   const defaultPreset = target === 'antigravity' ? 'antigravity' : 'default';
   const engine = flags.engine || 'node';
   const dryRun = flags['dry-run'] === 'true';
+  /** @type {Map<string, string>} */
+  const agentContents = new Map();
   const updateGitignore = flags['no-gitignore'] !== 'true';
   const jsonOut = flags.json === 'true';
 
@@ -980,7 +1022,8 @@ function runInstall(flags, dest, target, displayTarget) {
       roleModels,
       gateCommand: pluginGateCmd,
       dryRun,
-      writtenAbsPaths
+      writtenAbsPaths,
+      agentContents
     });
     const dstManifest = path.join(dest, '.claude-plugin', 'plugin.json');
     writtenAbsPaths.push(dstManifest);
@@ -1022,7 +1065,8 @@ function runInstall(flags, dest, target, displayTarget) {
       roleModels,
       gateCommand: claudeGateCmd,
       dryRun,
-      writtenAbsPaths
+      writtenAbsPaths,
+      agentContents
     });
   }
 
@@ -1085,7 +1129,8 @@ function runInstall(flags, dest, target, displayTarget) {
       gateCommand: agyGateCmd,
       agentFormat: 'antigravity',
       dryRun,
-      writtenAbsPaths
+      writtenAbsPaths,
+      agentContents
     });
 
     writtenAbsPaths.push(dstManifest);
@@ -1126,7 +1171,7 @@ function runInstall(flags, dest, target, displayTarget) {
   if (isBundle) {
     const harness = installClaudePlugin ? 'claude' : installAntigravity ? 'antigravity' : 'agents';
     const bundleRoot = harness === 'agents' ? path.join(dest, '.agents') : dest;
-    writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths });
+    writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths, agentContents });
   }
 
   let gitignoreUpdated = false;
@@ -1168,7 +1213,7 @@ function runInstall(flags, dest, target, displayTarget) {
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
   } else {
     process.stdout.write(
-      `[proofstack-installer] ${result.status} target=${displayTarget} preset=${preset} engine=${engine} files=${relFiles.length} dest=${dest}\n`
+      `[bibman-build] ${result.status} target=${displayTarget} preset=${preset} engine=${engine} files=${relFiles.length} dest=${dest}\n`
     );
   }
   return 0;
@@ -1207,11 +1252,11 @@ export function main(argv) {
     throw new ConfigError(`Unknown subcommand "${subcommand}". Run with --help for usage.`);
   } catch (err) {
     if (err instanceof ConfigError) {
-      process.stderr.write(`[proofstack-installer] CONFIG_ERROR: ${err.message}\n`);
+      process.stderr.write(`[bibman-build] CONFIG_ERROR: ${err.message}\n`);
       return 2;
     }
     const msg = err instanceof Error ? err.stack || err.message : String(err);
-    process.stderr.write(`[proofstack-installer] INTERNAL_ERROR: ${msg}\n`);
+    process.stderr.write(`[bibman-build] INTERNAL_ERROR: ${msg}\n`);
     return 2;
   }
 }
