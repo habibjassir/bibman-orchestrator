@@ -37,15 +37,19 @@ Planned capabilities and engine implementations for the skills pack.
    - done (increment 4): a Claude Code `PreToolUse` hook in the Claude bundle that, during an orchestration run (from the doctor preflight to `doctor.mjs --end-run`), blocks undeclared agent types, coordinator edits outside `.bibman/`, and `git` or `gh` typed by the coordinator; the hook input's `agent_id` tells subagents apart, so they are never blocked;
    - done (increment 5): the implementer scenario was re-measured with each build ([budgets](budgets.md#re-measure-after-adr-003)). The coordinator now does only its own work. On a one-file task that costs slightly more, about $0.72 against $0.66 estimated, so the coordinator limits stay until a multi-wave run is measured under the new rules;
    - measure a multi-wave run (several implementers, a fix round, a commit) under ADR 003 and recalibrate the coordinator budget from it.
-4. **ADR 004 (to write): evaluation and durable runs.** Not decided yet:
+4. **Release testing on every harness ([release testing](release-testing.md)):**
+   - done: harness notes per bundle, so the shared skill text is harness-neutral;
+   - done: the release test matrix (automated checks, live scenarios per harness, how results are recorded);
+   - live Antigravity pass of the matrix before v0.3.0-rc.3, then the README update and the version PR.
+5. **ADR 004 (to write): evaluation and durable runs.** Not decided yet:
    - an evaluation suite of tasks with expected results, so a skill change can be judged better or worse (Claude Code's `claude plugin eval` is a candidate);
    - a side-by-side run of the same task on two models to measure the quality cost of cheaper agents;
    - a run state file (plan, contracts, wave status, verdicts) so a run can resume in a new session between waves, with a small context.
-5. **Harden `build.mjs`:**
+6. **Harden `build.mjs`:**
    - check that no `gate.mjs` or script path is left unrewritten after copying skills;
    - fail clearly when `--engine rust` is used for a bundle that does not ship the `proofstack-gate` binary;
    - remove the legacy `rewriteAgentFrontmatterModel` and `rewriteAgentFrontmatterForAntigravity` exports and the duplicate tool maps;
    - split `runInstall` by layout so a new harness does not touch one 250-line function;
    - present `bundle` and the release zips, not `install`, as the main path in the docs.
-6. **Homebrew Tap Publishing & Optional Windows Authenticode CA:**
+7. **Homebrew Tap Publishing & Optional Windows Authenticode CA:**
    - Publish `packaging/homebrew/proofstack-gate.rb` with tagged tarball checksums and evaluate an Authenticode signing certificate (such as Certum Open Source or Foundation sponsorship) once project adoption grows.

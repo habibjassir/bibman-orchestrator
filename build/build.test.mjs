@@ -892,6 +892,22 @@ describe('Bundle guards — harness marker, build validation, doctor (ADR 001, i
     assert.equal(market.plugins[0].source, './');
   });
 
+  it('each bundle carries the harness notes of its own harness; the .agents bundle keeps the neutral notes', () => {
+    const root = makeTempDest();
+    const notes = (/** @type {string} */ bundle) =>
+      fs.readFileSync(path.join(bundle, 'skills', 'orchestrator', 'references', 'harness-notes.md'), 'utf8');
+    assert.match(notes(bundleInto(root, 'claude')), /^# Harness Notes: Claude Code/);
+    const agy = bundleInto(root, 'antigravity');
+    assert.match(notes(agy), /^# Harness Notes: Antigravity/);
+    for (const skill of ['proofstack', 'security-audit']) {
+      assert.match(fs.readFileSync(path.join(agy, 'skills', skill, 'references', 'harness-notes.md'), 'utf8'), /^# Harness Notes: Antigravity/);
+    }
+    assert.match(notes(bundleInto(root, 'agents')), /^# Harness Notes\n/);
+    // The dry run plans the same file and still validates.
+    const dry = runInstaller(['bundle', '--target', 'antigravity', '--out', path.join(makeTempDest(), 'x'), '--dry-run', '--json']);
+    assert.equal(dry.status, 0, dry.stderr);
+  });
+
   it('the Claude bundle carries the orchestration guard hook; other bundles do not (ADR 003, decision E)', () => {
     const root = makeTempDest();
     const claude = bundleInto(root, 'claude');

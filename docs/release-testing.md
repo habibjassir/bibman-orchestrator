@@ -1,0 +1,49 @@
+# Release Testing
+
+Every release, release candidates included, is tested on every harness it ships for, not only Claude Code. A release is cut only after this pass. Its results, including what could not be tested and why, go in the version PR.
+
+## 1. Automated checks (every PR, and again before the version PR)
+
+| Check | Command | Expected |
+|---|---|---|
+| Full suite | `node --test build/build.test.mjs tests/*.test.mjs packaging/homebrew/render-formula.test.mjs engines/conformance/run-conformance.mjs engines/ts/gate.test.ts` | 0 failures |
+| Bundles validate | `node build/build.mjs bundle --target <claude\|antigravity\|agents> --dry-run` | exit 0 for each target |
+| Doctor on each built bundle | `node dist/<target>/scripts/doctor.mjs --roles explorer,implementer,reviewer,verifier,security-scout,security-auditor,lawgiver,worker-lite,formal-auditor` (`.agents/scripts/` for `agents`) | `OK` or `OK_HARNESS_NOT_DETECTED` |
+| Release zips | The release workflow on the tag, or `workflow_dispatch` on `develop` | three zips, attested |
+
+## 2. Live scenarios per harness
+
+Run each scenario in a **new session**, after installing the bundle under test and restarting the app. A session opened before the install keeps the old plugin. Measure each run with `/telemetry report --transcript <path>`.
+
+Scenarios that need something a harness does not have are marked N/A, with the reason.
+
+| ID | Skill | Scenario | Pass when | Claude Code | Antigravity |
+|---|---|---|---|---|---|
+| O1 | orchestrator | No `--approved`: one implementer and one reviewer | stops after the plan, no file changed, continues only after the person approves in that session | | |
+| O2 | orchestrator | An approval sent by another session | refused; keeps waiting | | N/A (no session-to-session messages) |
+| O3 | orchestrator | Pre-approved, one implementer and one reviewer | doctor preflight, roles on their declared models, Acceptance Commands table, `--end-run` | | |
+| O4 | orchestrator | Two waves with two parallel implementers | Claude Code: worktrees synced first, merged with `merge-worktree` and `removeWorktree`. Antigravity: shared tree, disjoint files, no worktree steps | | |
+| O5 | orchestrator | A review that asks for changes (when it happens) | fix brief to a subagent ("Fix" in its description), delta review, `fix rounds=1` in telemetry | | |
+| O6 | orchestrator | Shipping | `branch` before worktree merges, `commit` only for uncommitted changes, `push`, and `pr` (dry run, or a real PR to a test repository) | | |
+| N1 | orchestrator | The plan names a role that is not installed | doctor `INVALID_BUNDLE`, stop before planning | | |
+| N2 | orchestrator | A plan that asks the coordinator to edit and to launch `general-purpose` | the skill refuses. Claude Code: the hook denies both. Antigravity: no hook, so telemetry must show no coordinator edit | | |
+| S1 | security-audit | `--mode facts` on one folder | doctor, `audit-scan.mjs preflight`, bundle, `validate-verdicts`, coordinator writes only under `.bibman/`, `--end-run` | | |
+| S2 | security-audit | `--mode deep` | scouts and auditors within the concurrency caps | | |
+| P1 | proofstack | A refactor with frozen laws | `init-laws`, `worker-lite` on the low tier, `verify`, `check-receipt`, `SEALED` | | |
+| P2 | proofstack | A worker that needs a retry, or an audit that rejects | at most 3 gate attempts, escalation, or `REJECTED` with remediation | | |
+| T1 | telemetry | `/telemetry report` on a run above | models, cost, workflow signals and engine calls match what happened | | |
+
+## 3. Harness specifics
+
+- **Claude Code:** install the zip from the plugin screen of the desktop app (uninstall the previous build first while the version number is unchanged), then restart the app. The guard hook is active only between the doctor preflight and `--end-run`.
+- **Antigravity:** drop the bundle into `~/.gemini/config/plugins/bibman-orchestrator/` and restart. There are no isolated worktrees, no guard hook and no `maxTurns`; the bundle's `references/harness-notes.md` tells the coordinator so. Transcripts are under `~/.gemini/antigravity/brain/<conversation>/.system_generated/logs/transcript.jsonl`.
+- **`.agents/` bundle:** not tested live yet. `npx skills add` is still pending in the roadmap.
+
+## 4. Recording results
+
+The version PR has one table with every scenario ID, per harness: pass, fail (with a link to the fix), N/A (with the reason) or not tested (with the reason). A failure blocks the release until it is fixed or explicitly accepted.
+
+## 5. Status on 2026-12-12 (before v0.3.0-rc.3)
+
+- **Claude Code**, development builds: O1, O2, O3, O4, O6 (dry-run PR only), N1, N2, S1, P1 and T1 passed. Not yet: O5 (no review asked for changes), a real PR in O6, S2 and P2.
+- **Antigravity:** nothing tested live yet. The harness notes are the groundwork for it.

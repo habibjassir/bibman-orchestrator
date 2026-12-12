@@ -887,6 +887,26 @@ function throwIfBundleInvalid(harness, errors) {
 }
 
 /**
+ * Replace each skill's harness-neutral `references/harness-notes.md` with the notes for this bundle's harness
+ * (`src/harness-notes/<harness>/<skill>.md`), so the shared `SKILL.md` stays harness-neutral. The `.agents/`
+ * bundle keeps the neutral copy, since it can run in several harnesses.
+ * @param {{ bundleRoot: string, harness: 'claude' | 'antigravity' | 'agents', selectedSkills: string[], dryRun: boolean, writtenAbsPaths: string[] }} opts
+ */
+function writeHarnessNotes({ bundleRoot, harness, selectedSkills, dryRun, writtenAbsPaths }) {
+  if (harness === 'agents') return;
+  for (const skill of selectedSkills) {
+    const src = path.join(SRC_ROOT, 'harness-notes', harness, `${skill}.md`);
+    if (!fs.existsSync(src)) continue;
+    const dst = path.join(bundleRoot, 'skills', skill, 'references', 'harness-notes.md');
+    if (!writtenAbsPaths.includes(dst)) writtenAbsPaths.push(dst);
+    if (!dryRun) {
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.copyFileSync(src, dst);
+    }
+  }
+}
+
+/**
  * `hooks/hooks.json` of the Claude Code bundle: one PreToolUse hook over agent launches, edits and shell commands.
  * The hook only acts while an orchestration run is active in the session.
  */
@@ -1196,6 +1216,7 @@ function runInstall(flags, dest, target, displayTarget) {
   if (isBundle) {
     const harness = installClaudePlugin ? 'claude' : installAntigravity ? 'antigravity' : 'agents';
     const bundleRoot = harness === 'agents' ? path.join(dest, '.agents') : dest;
+    writeHarnessNotes({ bundleRoot, harness, selectedSkills, dryRun, writtenAbsPaths });
     writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths, agentContents });
   }
 
