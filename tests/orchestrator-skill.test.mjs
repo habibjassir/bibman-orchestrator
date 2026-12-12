@@ -49,3 +49,71 @@ describe('/orchestrator approval gate and reporting rules (ADR 002, increment 2)
     assert.match(templates, /labeled "harness-reported, partial"\. Never present partial counts as totals\./);
   });
 });
+
+// Contract tests for ADR 003 increment 2: preflight, no silent fallback, coordinator scope,
+// verification from evidence, compact reports and the fix loop, in all three workflow skills.
+describe('Coordinator scope, preflight and no silent fallback (ADR 003, increment 2)', () => {
+  const skill = read('SKILL.md');
+  const templates = read('references/delegation-templates.md');
+  const checklist = read('references/verification-checklist.md');
+  const patterns = read('references/coordination-patterns.md');
+  const readSkill = (/** @type {string} */ name, rel = 'SKILL.md') =>
+    fs.readFileSync(path.resolve(SKILL_DIR, '..', name, rel), 'utf8').replace(/\r\n/g, '\n');
+  const security = readSkill('security-audit');
+  const proofstack = readSkill('proofstack');
+  const adapters = readSkill('proofstack', 'references/harness-adapters.md');
+
+  it('runs the doctor with the roles of the run before planning, and stops on a broken install', () => {
+    assert.match(skill, /### Phase 0 — Preflight \(Zero Tokens\)/);
+    assert.match(skill, /doctor\.mjs --roles explorer,implementer,reviewer --json/);
+    assert.match(skill, /`INVALID_BUNDLE` or `HARNESS_MISMATCH`.*stop before planning/);
+    assert.match(skill, /Doctor preflight: not available/);
+    assert.match(checklist, /### Gate 0: Phase 0 → Phase 1/);
+    assert.match(security, /doctor\.mjs --roles security-auditor --json/);
+    assert.match(proofstack, /doctor\.mjs --roles lawgiver,worker-lite,formal-auditor --json/);
+  });
+
+  it('never falls back to general-purpose: a failed launch stops the run with the error, cause and fix', () => {
+    for (const doc of [skill, security, proofstack]) {
+      assert.match(doc, /Never relaunch the work on `general-purpose`/);
+    }
+    assert.ok(!/Fallback Built-in Type/.test(skill), 'orchestrator roster has no fallback column');
+    assert.ok(!/Fallback Built-in Type/.test(security), 'security-audit roster has no fallback column');
+    assert.ok(!/Graceful Fallback/.test(patterns));
+    assert.match(patterns, /## 4\. Role Failure Protocol \(No Fallback\)/);
+    assert.match(patterns, /\*\*Run stopped: role `<role>` could not launch\.\*\*/);
+    assert.match(patterns, /Running again is the user's decision\./);
+    assert.match(adapters, /Only for a harness that has no subagents at all/);
+  });
+
+  it('limits the coordinator to planning, briefs, zero-token scripts and one check per wave', () => {
+    assert.match(skill, /\*\*Coordinator Scope — Plan, Instruct, Decide:\*\*/);
+    assert.match(skill, /at most \*\*one\*\* aggregate verification command per wave/);
+    assert.match(skill, /Everything else goes to a subagent:.*git or PR work/);
+    assert.match(skill, /Once Phase 0 starts, Core Principle 1 applies until the final report\./);
+    assert.ok(!/do small shared-file wiring yourself/.test(skill), 'no wiring by the coordinator');
+    assert.ok(!/a few targeted `Grep`\/ranged `Read` calls answer/.test(skill), 'no exploring by the coordinator');
+    assert.match(checklist, /The coordinator made no edits and ran no commands other than zero-token scripts and that check\./);
+    assert.match(security, /\*\*Write nothing but script inputs\.\*\*/);
+    assert.match(proofstack, /It writes no `lawFiles` and no `ownedFiles` itself/);
+  });
+
+  it('decides from acceptance commands, the reviewer verdict and the reports, without opening diffs', () => {
+    assert.match(skill, /never open diffs or source files to verify/);
+    assert.match(skill, /ask the `reviewer` a precise question instead of reading the code yourself/);
+    assert.match(skill, /\*\*Acceptance Commands:\*\* write every acceptance criterion as a command with its expected result/);
+    assert.match(templates, /\*\*Acceptance Commands\*\* \(how the coordinator will decide, without reading code\)/);
+    assert.match(checklist, /Every acceptance criterion has an Acceptance Command with an expected result\./);
+  });
+
+  it('caps reports at about 40 lines with details in .bibman/reports, and sends every fix to a subagent', () => {
+    assert.match(skill, /Every subagent report is at most \*\*~40 lines\*\*/);
+    assert.match(skill, /`\.bibman\/reports\/<unit-id>\.md`/);
+    assert.match(skill, /`\.bibman\/` never goes into a commit/);
+    assert.match(templates, /\*\*Details File:\*\* `\.bibman\/reports\/<WU-ID>\.md` or `None`/);
+    assert.match(templates, /stop and report `BLOCKED` with the question instead of guessing/);
+    assert.match(skill, /run one remediation wave of fix briefs\. Never fix anything yourself\./);
+    assert.match(skill, /put "Fix" in each unit's description/);
+    assert.match(checklist, /Any fix was made by a subagent from a fix brief, never by the coordinator\./);
+  });
+});

@@ -891,6 +891,34 @@ describe('Bundle guards — harness marker, build validation, doctor (ADR 001, i
     assert.equal(market.plugins[0].source, './');
   });
 
+  it('doctor --roles checks that the roles a run uses are installed with a model (ADR 003 preflight)', () => {
+    const root = makeTempDest();
+    const claude = bundleInto(root, 'claude');
+    const ok = runDoctor(claude, ['--roles', 'explorer,implementer,reviewer', '--json'], { CLAUDECODE: '1' });
+    assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+    assert.deepEqual(JSON.parse(ok.stdout).rolesChecked, ['explorer', 'implementer', 'reviewer']);
+
+    const missing = runDoctor(claude, ['--roles', 'implementer,integrator', '--json'], { CLAUDECODE: '1' });
+    assert.equal(missing.status, 1);
+    assert.equal(JSON.parse(missing.stdout).status, 'INVALID_BUNDLE');
+    assert.match(missing.stdout, /Role \\"integrator\\" is not installed/);
+
+    const implPath = path.join(claude, 'agents', 'implementer.md');
+    fs.writeFileSync(implPath, fs.readFileSync(implPath, 'utf8').replace(/^model: .*\n/m, ''));
+    const noModel = runDoctor(claude, ['--roles', 'implementer'], { CLAUDECODE: '1' });
+    assert.equal(noModel.status, 1);
+    assert.match(noModel.stdout, /agents\/implementer\.md: declares no model\./);
+
+    const agents = bundleInto(root, 'agents');
+    const agentsRes = runDoctor(agents, ['--roles', 'implementer,nope', '--json']);
+    assert.equal(agentsRes.status, 1);
+    assert.match(agentsRes.stdout, /Role \\"nope\\" is not declared in roles\.json\./);
+    assert.ok(!/implementer\\" is not declared/.test(agentsRes.stdout));
+
+    const bad = runDoctor(claude, ['--roles']);
+    assert.equal(bad.status, 2);
+  });
+
   it('doctor reports OK on the right harness and HARNESS_MISMATCH (exit 1) on the wrong one', () => {
     const root = makeTempDest();
     const claude = bundleInto(root, 'claude');

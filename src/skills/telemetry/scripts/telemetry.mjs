@@ -995,14 +995,19 @@ export function engineCallsFromCommand(command) {
 
 /**
  * Activity of one tool call. Shell commands are split into git/PR work, zero-token engine runs, and other commands.
+ * Writing a file under `.bibman/` (the inputs of zero-token scripts, such as bundle requests and verdict files,
+ * and subagent detail reports) counts as engine work, not as an edit of the project.
  * @param {string} toolName
  * @param {string | null} [command] the shell command, for shell tools
- * @returns {string} one of STEP_ACTIVITIES except 'answer'
+ * @param {string | null} [filePath] the target file, for edit tools
+ * @returns {string} one of STEP_ACTIVITIES
  */
-export function classifyToolCall(toolName, command = null) {
+export function classifyToolCall(toolName, command = null, filePath = null) {
   const name = String(toolName || '').trim().toLowerCase();
   if (DELEGATION_TOOLS.has(name)) return 'delegation';
-  if (EDIT_TOOLS.has(name)) return 'edit';
+  if (EDIT_TOOLS.has(name)) {
+    return /(?:^|[\\/])\.bibman[\\/]/.test(String(filePath || '')) ? 'engine' : 'edit';
+  }
   if (SHELL_TOOLS.has(name)) {
     const cmd = String(command || '');
     if (/(?:^|[\s;&|(])(?:git|gh)\s/.test(cmd)) return 'git';
@@ -1265,7 +1270,8 @@ export function parseSingleTranscript(rawContent, filePath) {
             if (!tc || typeof tc.name !== 'string') continue;
             const args = tc.args && typeof tc.args === 'object' ? tc.args : {};
             const cmd = unwrapArgString(args.CommandLine) || unwrapArgString(args.command) || unwrapArgString(args.Command);
-            stepActs.push(classifyToolCall(tc.name, cmd));
+            const target = unwrapArgString(args.TargetFile) || unwrapArgString(args.AbsolutePath) || unwrapArgString(args.path);
+            stepActs.push(classifyToolCall(tc.name, cmd, target));
             if (cmd) for (const c of engineCallsFromCommand(cmd)) engineCalls.push({ ...c, status: 'unknown' });
           }
         }
@@ -1334,8 +1340,9 @@ export function parseSingleTranscript(rawContent, filePath) {
             const blockId = typeof block.id === 'string' ? block.id : `__tool_${entry.tools.size}`;
             const inp = block.input && typeof block.input === 'object' ? block.input : {};
             const cmd = typeof inp.command === 'string' ? inp.command : null;
+            const filePath = typeof inp.file_path === 'string' ? inp.file_path : typeof inp.notebook_path === 'string' ? inp.notebook_path : null;
             if (!entry.tools.has(blockId)) {
-              entry.tools.set(blockId, classifyToolCall(block.name, cmd));
+              entry.tools.set(blockId, classifyToolCall(block.name, cmd, filePath));
               if (cmd) {
                 for (const c of engineCallsFromCommand(cmd)) engineCalls.push({ ...c, status: 'unknown', toolUseId: blockId });
               }
@@ -1899,13 +1906,18 @@ export function reconcileModels(declared, observed, opts = {}) {
 export const WORKFLOW_SKILLS = Object.freeze(['orchestrator', 'proofstack', 'security-audit']);
 
 /**
- * Zero-token calls each workflow skill is expected to make (ADR 003, T3). `/orchestrator` gains its
- * `doctor.mjs` preflight with the skill change of ADR 003 increment 2.
+ * Zero-token calls each workflow skill is expected to make (ADR 003, T3): the doctor preflight for all three,
+ * plus each skill's own engine.
  * @type {Readonly<Record<string, ReadonlyArray<{ script: string, subcommand: string | null }>>>}
  */
 export const EXPECTED_ENGINE_CALLS = Object.freeze({
-  'security-audit': [{ script: 'audit-scan.mjs', subcommand: 'preflight' }],
+  orchestrator: [{ script: 'doctor.mjs', subcommand: null }],
+  'security-audit': [
+    { script: 'doctor.mjs', subcommand: null },
+    { script: 'audit-scan.mjs', subcommand: 'preflight' }
+  ],
   proofstack: [
+    { script: 'doctor.mjs', subcommand: null },
     { script: 'gate.mjs', subcommand: 'verify' },
     { script: 'gate.mjs', subcommand: 'check-receipt' }
   ]
@@ -2398,7 +2410,7 @@ function renderWorkflow(wf) {
       `  - gate.mjs verify first attempt: passed ${q.gateVerifyFirstAttempt.passed} of ${q.gateVerifyFirstAttempt.runners}${q.gateVerifyFirstAttempt.unknown > 0 ? ` (${q.gateVerifyFirstAttempt.unknown} without exit status)` : ''}`
     );
   }
-  lines.push('  - acceptance commands first pass: NOT_MEASURED (plans do not declare acceptance commands yet)');
+  lines.push('  - acceptance commands first pass: NOT_MEASURED (the transcript does not link a command to the plan\'s acceptance criteria)');
   return lines;
 }
 
