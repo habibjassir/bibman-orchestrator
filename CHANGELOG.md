@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Changed
+- **`/orchestrator` no longer starts implementing without approval ([ADR 002](docs/decisiones/002-cost-weighted-budgets-and-explicit-plan-approval.md), increment 2):**
+  - It presents the plan and stops. Only an invocation with `--approved` or a line starting with `Approved plan:` proceeds without waiting, and the plan then says so. An imperative request or an unattended session is not approval.
+  - Coordinators save steps (batched tool calls, one message per wave, no polling), since each step re-reads the whole session context.
+  - Reports quote token figures from `/telemetry`, or label them as partial when they come from the harness.
 - **`/telemetry` reports cost, not just token counts ([ADR 002](docs/decisiones/002-cost-weighted-budgets-and-explicit-plan-approval.md), increment 1):**
   - Each run (coordinator and every subagent) shows its new tokens and an estimated cost from API list prices, and the report shows a session total. Prices live in `src/skills/telemetry/pricing.json`, dated, and a model without a price is reported as `UNPRICED` instead of guessed.
   - The coordinator line adds `baseline_context` (the first step's context, mostly the harness itself) and `overhead` (how much the context grew above it).

@@ -1,7 +1,7 @@
 ---
 name: orchestrator
 description: Multi-agent task orchestrator for complex, multi-file, or cross-cutting software engineering tasks. Coordinates parallel read-only exploration, dependency-ordered wave planning with a mandatory approval gate, isolated subagent implementation, and independent verification and code review. Use when a task spans multiple modules, requires parallel workstreams, or benefits from structured decomposition and independent review.
-argument-hint: "<goal, feature, refactor, or issue description>"
+argument-hint: "<goal, feature, refactor, or issue description> [--approved]"
 disable-model-invocation: false
 ---
 
@@ -14,12 +14,13 @@ Coordinate complex software engineering tasks by delegating focused exploration,
 1. **Thin Orchestrator:** Keep the main context clean. Delegate broad codebase reading to `explorer` agents, scoped code edits to `implementer` agents, and diff inspection to `reviewer`. Never dump raw files or bulky logs into the main thread when a structured brief suffices: every coordinator step re-reads the whole accumulated context, so each bulky paste is paid again on every later step.
 2. **Triage Before Orchestrating:** Skip multi-agent overhead for trivial 1–2 file fixes with obvious scope; handle those directly. Activate the full workflow when a task spans multiple modules, layers, or independent workstreams, or carries non-trivial integration risk.
 3. **Strict Disjoint File Ownership:** Within any parallel execution wave, no two `implementer` agents may own or edit the same file. Isolate shared hotspots (barrels, route registries, schemas, manifests, lockfiles) into a pre-wave setup step or a post-wave integration step.
-4. **Mandatory Approval Gate:** Never write code, edit files, or launch `implementer` agents before presenting the structured plan and receiving explicit user approval.
+4. **Mandatory Approval Gate:** Never write code, edit files, or launch `implementer` agents before presenting the structured plan and receiving explicit user approval. The only exception is explicit pre-approval: the invocation contains `--approved` or a line starting with `Approved plan:`. Never infer approval from an imperative brief, urgency, "use the workflow as prescribed", or the absence of a human (a session started by another session, CI). If you cannot stop and wait, end with the plan and the approval question; do not proceed.
 5. **Independent Verification:** Never treat an `implementer` self-report as final proof. Always verify the integrated state independently (deterministic checks plus a `reviewer`) before declaring completion.
 6. **Token Economy Without Quality Loss:** Parallelism saves wall-clock time, not tokens: every subagent pays a fixed startup cost (system prompt, tools, brief, initial reads). Spend agents only where isolation or independence buys quality.
    - **Deterministic work runs as commands, not agents.** Build, typecheck, lint, and tests are run by the coordinator directly (see Phase 4), with output filtered to a summary.
    - **Right-size models per role.** `implementer` and `reviewer` run on the mid tier by default; escalate a single launch to the high tier (Agent `model` override) when it touches security-sensitive code (auth, crypto, permissions, untrusted input parsing, protocol state machines) or carries non-trivial design risk. High-tier roles (`lawgiver`, `formal-auditor`, `security-auditor`) never downgrade.
    - **Compact handoffs.** Subagent reports are structured and short; the coordinator reads `git diff --stat` and targeted hunks instead of re-reading whole files.
+   - **Coordinator step economy.** Each coordinator step re-reads the whole session context, which starts at the harness's own prompt (often 75k+ tokens), so coordinator steps are the main cost. Batch independent tool calls into one message, launch every subagent of a wave in one message, wait for subagent notifications instead of polling, and read only the line ranges you need.
 
 ## Subagent Roster
 
@@ -54,6 +55,7 @@ If custom `agents/` definitions are not installed in the target workspace, map e
    - Use **shared working tree** when file ownership is cleanly disjoint across 2–4 workstreams.
    - Use **`isolation: "worktree"`** on `Agent` calls when changes are broad, risky, touch overlapping build/test state, or run speculative refactors (see [references/coordination-patterns.md](references/coordination-patterns.md)).
 4. **Present the Plan & STOP:** Output the plan using the Approval Gate Plan template in [references/delegation-templates.md](references/delegation-templates.md). Explicitly ask for approval to proceed. **Do not modify files or spawn `implementer` agents until the user approves.**
+   - **Pre-approved runs** (`--approved` or `Approved plan:` in the invocation, Core Principle 4): print the plan anyway, state in one line that the run proceeds under explicit pre-approval and which marker was given, then continue to Phase 3.
 
 ### Phase 3 — Wave Execution & Integration
 
@@ -78,7 +80,7 @@ Execute one wave at a time in dependency order:
 3. **Triage Findings:**
    - **Blocker (`FAIL` or `Critical`/`High` findings):** Run one targeted remediation wave with scoped `implementer` briefs (fold all blockers into as few units as ownership allows), re-run the deterministic checks, and run a **delta review** (`MODE: DELTA`: only the remediation diff plus the prior findings) instead of a full re-review. If blockers remain after this cycle, stop and escalate to the user with diagnostics and options instead of looping.
    - **Non-blocking (`Medium`/`Low` findings):** Fix quickly only if strictly within scope and safe (then re-verify), or document as explicit follow-ups.
-4. **Report Final Outcome:** Present the Final Orchestration Report with exact commands run, observed results, file changes by wave, review disposition, and any residual risks or untested paths. Never claim a check passed unless it was observed passing (by you or `verifier`) after the final edit. Run `/telemetry` only when the user asks for consumption data.
+4. **Report Final Outcome:** Present the Final Orchestration Report with exact commands run, observed results, file changes by wave, review disposition, and any residual risks or untested paths. Never claim a check passed unless it was observed passing (by you or `verifier`) after the final edit. Run `/telemetry` only when the user asks for consumption data. Token figures appear only quoted from a `/telemetry` run or labeled "harness-reported, partial" (the counts a subagent launch returns are not its total); never present them as totals.
 
 ---
 

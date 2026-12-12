@@ -36,7 +36,7 @@ Keep your response concise and evidence-backed (do not paste entire files):
 
 ## 2. Approval Gate Plan (Phase 2 Output)
 
-Present this structure to the user and **wait for explicit approval** before editing files or spawning `implementer` agents.
+Present this structure to the user and **wait for explicit approval** before editing files or spawning `implementer` agents. Only an invocation that contains `--approved` or a line starting with `Approved plan:` proceeds without waiting; then end the plan with the pre-approval line below instead of the approval question.
 
 ```markdown
 ## Orchestration Plan
@@ -78,6 +78,8 @@ Present this structure to the user and **wait for explicit approval** before edi
 
 ---
 **Approval Gate:** Reply with approval (or requested adjustments) to begin Wave 1. No files have been modified.
+<!-- Pre-approved runs only, replacing the line above: -->
+**Approval Gate:** Proceeding under explicit pre-approval (`--approved` | `Approved plan:`). No files had been modified before this plan.
 ```
 
 ---
@@ -242,7 +244,7 @@ You are performing independent verification in READ-ONLY mode. Do not modify any
 ### Model & Token Telemetry (only when requested: `node skills/telemetry/scripts/telemetry.mjs report`)
 - **High-Tier Coordinator:** `declared=<model>` | `observed=<model | UNVERIFIED_BY_HARNESS>`
 - **Subagents Executed:** `<role>: declared=<model> | observed=<model | UNVERIFIED_BY_HARNESS>`
-- **Token Usage:** `<observed coordinator + subagent tokens when transcript is available, or estimated offline overhead>`
+- **Token Usage:** `<new tokens and estimated cost per run, quoted from /telemetry>` — or, without a `/telemetry` run, `<figures returned by the harness>` labeled "harness-reported, partial". Never present partial counts as totals.
 
 ### Untested / Residual Risks
 - <Any manual step, environment constraint, or follow-up item, or "None">
