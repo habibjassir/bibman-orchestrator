@@ -891,6 +891,28 @@ describe('Bundle guards — harness marker, build validation, doctor (ADR 001, i
     assert.equal(market.plugins[0].source, './');
   });
 
+  it('the Claude bundle carries the orchestration guard hook; other bundles do not (ADR 003, decision E)', () => {
+    const root = makeTempDest();
+    const claude = bundleInto(root, 'claude');
+    const hooks = JSON.parse(fs.readFileSync(path.join(claude, 'hooks', 'hooks.json'), 'utf8'));
+    const entry = hooks.hooks.PreToolUse[0];
+    assert.equal(entry.matcher, 'Agent|Task|Edit|Write|MultiEdit|NotebookEdit|Bash');
+    assert.equal(entry.hooks[0].command, 'node "${CLAUDE_PLUGIN_ROOT}/scripts/bibman-hook.mjs"');
+    assert.ok(fs.existsSync(path.join(claude, 'scripts', 'bibman-hook.mjs')));
+    const agy = bundleInto(root, 'antigravity');
+    assert.equal(fs.existsSync(path.join(agy, 'hooks')), false);
+    assert.equal(fs.existsSync(path.join(agy, 'scripts', 'bibman-hook.mjs')), false);
+
+    // The doctor reports a Claude bundle without its hook, and ends a run without checking anything.
+    fs.rmSync(path.join(claude, 'hooks'), { recursive: true });
+    const broken = runDoctor(claude, ['--json'], { CLAUDECODE: '1' });
+    assert.equal(broken.status, 1);
+    assert.match(broken.stdout, /Missing hooks\/hooks\.json/);
+    const ended = runDoctor(claude, ['--end-run', '--json']);
+    assert.equal(ended.status, 0);
+    assert.equal(JSON.parse(ended.stdout).status, 'RUN_ENDED');
+  });
+
   it('doctor --roles checks that the roles a run uses are installed with a model (ADR 003 preflight)', () => {
     const root = makeTempDest();
     const claude = bundleInto(root, 'claude');

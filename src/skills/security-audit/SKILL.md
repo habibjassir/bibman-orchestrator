@@ -35,6 +35,7 @@ Audit repositories or diffs in **strictly READ-ONLY defensive mode** across arch
    - If the script does not exist, state `Doctor preflight: not available` and continue.
    - If a role fails to launch later, stop and report the role, the exact error, the likely cause and the fix, then ask whether to run again.
    - Never relaunch the work on `general-purpose` or another agent type or model.
+   - In the Claude Code bundle, the preflight also starts the run guard hook. It blocks undeclared agent types, coordinator edits outside `.bibman/`, and `git` or `gh` typed by the coordinator. End the run after the report with `node <bundle root>/scripts/doctor.mjs --end-run`.
 
 ---
 

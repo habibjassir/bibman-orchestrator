@@ -147,3 +147,22 @@ describe('Shipping through ship.mjs (ADR 003, increment 3)', () => {
     assert.ok(!/Resolve Conflicts Centrally/.test(patterns), 'the coordinator no longer resolves conflicts');
   });
 });
+
+// Contract tests for ADR 003 increment 4: the Claude Code run guard hook.
+describe('Run guard hook (ADR 003, increment 4)', () => {
+  const skill = read('SKILL.md');
+  const checklist = read('references/verification-checklist.md');
+  const readSkill = (/** @type {string} */ name) =>
+    fs.readFileSync(path.resolve(SKILL_DIR, '..', name, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+
+  it('tells every workflow coordinator that the preflight starts the guard and how to end the run', () => {
+    assert.match(skill, /\*\*Run guard \(Claude Code bundle\):\*\* the preflight also starts the bundle's guard hook/);
+    assert.match(skill, /A blocked call returns the reason: follow it instead of working around it\./);
+    assert.match(skill, /Then end the run: `node <bundle root>\/scripts\/doctor\.mjs --end-run`/);
+    assert.match(checklist, /The run ended with `doctor\.mjs --end-run` after the final report\./);
+    for (const name of ['security-audit', 'proofstack']) {
+      assert.match(readSkill(name), /the preflight also starts the run guard hook/);
+      assert.match(readSkill(name), /doctor\.mjs --end-run/);
+    }
+  });
+});

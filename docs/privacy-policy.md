@@ -13,6 +13,8 @@ This policy applies to all software components published from `https://github.co
 - `audit-scan.mjs` (`src/skills/security-audit/scripts/audit-scan.mjs`)
 - `build/build.mjs`
 - `doctor.mjs` (`src/doctor/doctor.mjs`, shipped in each bundle as `scripts/doctor.mjs`): reads only the bundle's own files and the `CLAUDECODE` environment variable
+- `ship.mjs` (`src/skills/orchestrator/scripts/ship.mjs`): runs local `git` commands from a JSON spec. Its `push` and `pr` steps send the branch to the repository's configured remote and open a pull request with the GitHub CLI (`gh`), and they run only when the person operating it asks for them.
+- `bibman-hook.mjs` (`src/hooks/bibman-hook.mjs`, shipped in the Claude Code bundle as `scripts/bibman-hook.mjs`): reads the tool-call data Claude Code passes to the hook and the plugin's own `agents/` folder, and writes only `.bibman/runs/<session id>.json` inside the project. It makes no network calls.
 
 ## Local-Only Operation
 

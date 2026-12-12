@@ -54,6 +54,13 @@ Statuses: `OK`, `OK_HARNESS_NOT_DETECTED`, `HARNESS_MISMATCH` (exit 1), or `INVA
 
 `--roles explorer,implementer,reviewer` also checks that those roles are installed and declare a model. `/orchestrator`, `/proofstack` and `/security-audit` run it before planning and stop when it fails, instead of running the work on built-in agents.
 
+The Claude Code bundle also installs a `PreToolUse` hook (`hooks/hooks.json`). It acts only during an orchestration run, from that preflight until the coordinator runs `doctor.mjs --end-run`, and it stops after 12 hours at most. While a run is active, it blocks:
+- agent types that are not the plugin's roles;
+- coordinator edits outside `.bibman/`;
+- `git` or `gh` typed by the coordinator.
+
+Subagents are not blocked. The run is stored in `.bibman/runs/` inside the project; add `.bibman/` to `.gitignore`.
+
 ---
 
 ## 4. Choosing the Model of Each Role

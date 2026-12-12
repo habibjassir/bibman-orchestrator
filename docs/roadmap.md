@@ -34,7 +34,7 @@ Planned capabilities and engine implementations for the skills pack.
    - done (increment 2): a `doctor.mjs --roles` preflight before planning in the three workflow skills, a role that fails to launch stops the run with the error and the fix instead of falling back to `general-purpose`, the coordinator only plans, instructs, decides from acceptance commands and the reviewer's verdict, and runs the zero-token scripts plus one check per wave, subagent reports are capped at about 40 lines, and every fix goes through a fix brief;
    - first-pass results of acceptance commands: `/telemetry` cannot yet link a command to the plan's criterion;
    - done (increment 3): a zero-token ship script (`ship.mjs`) for commits, pushes, PRs and worktree merges, with fixed refusals, used by the `/orchestrator` coordinator instead of typing git commands;
-   - Claude Code hooks that block undeclared agent types (and, if the hook input allows it, coordinator edits) during an orchestration;
+   - done (increment 4): a Claude Code `PreToolUse` hook in the Claude bundle that, during an orchestration run (from the doctor preflight to `doctor.mjs --end-run`), blocks undeclared agent types, coordinator edits outside `.bibman/`, and `git` or `gh` typed by the coordinator; the hook input's `agent_id` tells subagents apart, so they are never blocked;
    - re-measure the calibration scenarios and recalibrate the coordinator budget.
 4. **ADR 004 (to write): evaluation and durable runs.** Not decided yet:
    - an evaluation suite of tasks with expected results, so a skill change can be judged better or worse (Claude Code's `claude plugin eval` is a candidate);

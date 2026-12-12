@@ -65,6 +65,12 @@ These roles must be installed: there are no built-in fallbacks. If the preflight
    - Add `verifier`, `lawgiver`, `worker-lite` or `formal-auditor` to `--roles` when the run will use them.
 2. **If the status is `INVALID_BUNDLE` or `HARNESS_MISMATCH`:** stop before planning. Report the doctor's errors and the fix (install the right bundle, or start a new session after installing), and ask whether to run again.
 3. **If the script does not exist** (a source checkout or a legacy install): state `Doctor preflight: not available` in one line and continue.
+4. **Run guard (Claude Code bundle):** the preflight also starts the bundle's guard hook for this session. Until the run ends, the hook blocks:
+   - launching an agent type that is not one of the plugin's roles;
+   - coordinator edits outside `.bibman/`;
+   - `git` or `gh` typed by the coordinator.
+
+   A blocked call returns the reason: follow it instead of working around it. End the run with `node <bundle root>/scripts/doctor.mjs --end-run` after the final report. End it earlier only when the user asks you to work directly.
 
 ### Phase 1 — Intake & Parallel Exploration (Read-Only)
 
@@ -126,7 +132,7 @@ Execute one wave at a time in dependency order:
    - the review disposition;
    - any residual risks or untested paths.
 
-   Never claim a check passed unless it was observed passing (by you or `verifier`) after the final edit. Run `/telemetry` only when the user asks for consumption data. Token figures appear only quoted from a `/telemetry` run or labeled "harness-reported, partial" (the counts a subagent launch returns are not its total); never present them as totals.
+   Never claim a check passed unless it was observed passing (by you or `verifier`) after the final edit. Then end the run: `node <bundle root>/scripts/doctor.mjs --end-run` (Phase 0). Run `/telemetry` only when the user asks for consumption data. Token figures appear only quoted from a `/telemetry` run or labeled "harness-reported, partial" (the counts a subagent launch returns are not its total); never present them as totals.
 
 ### Shipping (Commits, Pushes, Pull Requests, Worktree Merges)
 
