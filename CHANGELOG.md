@@ -7,6 +7,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Commits, pushes, pull requests and worktree merges through a zero-token script ([ADR 003](docs/decisiones/003-coordinator-scope-no-silent-fallback-and-attribution.md), increment 3).** `/orchestrator` ships with `skills/orchestrator/scripts/ship.mjs`. It takes a short JSON spec and runs fixed git and `gh` commands, so no model types git commands. It refuses:
+  - force pushes;
+  - protected branches (`main`, `master`, plus any listed);
+  - files outside the spec, and the `.bibman/` scratch folder;
+  - a missing git identity;
+  - empty commits.
+
+  It merges worktree branches with a merge commit and aborts cleanly on a conflict. `--dry-run` shows the commands without running them. The coordinator ships only when the plan or the user asks for it.
 - **The workflow skills check the install before planning and never fall back silently ([ADR 003](docs/decisiones/003-coordinator-scope-no-silent-fallback-and-attribution.md), increment 2):**
   - `/orchestrator`, `/proofstack` and `/security-audit` run the bundle doctor with the roles they will use (`doctor.mjs --roles …`) before planning, and stop with the doctor's errors and the fix when a role is missing, has no model, or uses another harness's tool names.
   - If a role fails to launch later, the run stops and says which role, the exact error, the likely cause and the fix. It no longer reruns the work on `general-purpose` agents, which ran everything on the coordinator's model.

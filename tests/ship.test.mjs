@@ -1,0 +1,199 @@
+import { describe, it, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+import * as ship from '../src/skills/orchestrator/scripts/ship.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SHIP = path.resolve(__dirname, '..', 'src', 'skills', 'orchestrator', 'scripts', 'ship.mjs');
+
+/** @type {string[]} */
+const temps = [];
+afterEach(() => {
+  while (temps.length) fs.rmSync(/** @type {string} */ (temps.pop()), { recursive: true, force: true });
+});
+
+/** A clean environment: no global git config, so tests never depend on the machine's identity. */
+function cleanEnv(home) {
+  const env = { ...process.env, HOME: home, USERPROFILE: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(home, '.gitconfig') };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  return env;
+}
+
+/**
+ * @param {string} cwd
+ * @param {string[]} args
+ * @param {NodeJS.ProcessEnv} env
+ */
+function git(cwd, args, env) {
+  const res = spawnSync('git', args, { cwd, encoding: 'utf8', env });
+  if (res.status !== 0) throw new Error(`git ${args.join(' ')}: ${res.stderr}`);
+  return res.stdout.trim();
+}
+
+/** A repository with one commit on `develop`, a bare remote, and optionally a configured identity. */
+function makeRepo({ identity = true } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bibman-ship-test-'));
+  temps.push(root);
+  const env = cleanEnv(root);
+  const remote = path.join(root, 'remote.git');
+  const repo = path.join(root, 'repo');
+  fs.mkdirSync(repo);
+  git(root, ['init', '--bare', '-q', remote], env);
+  git(repo, ['init', '-q', '-b', 'develop'], env);
+  if (identity) {
+    git(repo, ['config', 'user.name', 'Test Person'], env);
+    git(repo, ['config', 'user.email', 'test@example.invalid'], env);
+  }
+  git(repo, ['config', 'commit.gpgsign', 'false'], env);
+  git(repo, ['remote', 'add', 'origin', remote], env);
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n');
+  if (identity) {
+    git(repo, ['add', 'a.txt'], env);
+    git(repo, ['commit', '-q', '-m', 'init'], env);
+  }
+  return { root, repo, remote, env };
+}
+
+/**
+ * @param {string} repo
+ * @param {NodeJS.ProcessEnv} env
+ * @param {string} sub
+ * @param {object} spec
+ * @param {string[]} [extra]
+ */
+function runShip(repo, env, sub, spec, extra = []) {
+  const specFile = path.join(repo, '.bibman', 'ship.json');
+  fs.mkdirSync(path.dirname(specFile), { recursive: true });
+  fs.writeFileSync(specFile, JSON.stringify(spec));
+  const res = spawnSync(process.execPath, [SHIP, sub, '--spec', '.bibman/ship.json', '--json', ...extra], { cwd: repo, encoding: 'utf8', env });
+  return { status: res.status, out: res.stdout ? JSON.parse(res.stdout) : null, stderr: res.stderr };
+}
+
+describe('ship.mjs — spec validation', () => {
+  it('rejects unknown keys, unsafe paths and bad branch names', () => {
+    assert.throws(() => ship.normalizeSpec({ force: true }), /Unknown spec key "force"/);
+    assert.throws(() => ship.normalizeSpec({ files: ['../x'] }), /stay inside the repository/);
+    assert.throws(() => ship.normalizeSpec({ files: ['C:/x'] }), /relative to the repository/);
+    assert.throws(() => ship.normalizeSpec({ files: ['-rf'] }), /cannot start with "-"/);
+    assert.throws(() => ship.normalizeSpec({ files: [] }), /non-empty array/);
+    assert.throws(() => ship.normalizeSpec({ branch: 'bad..name' }), /not a valid branch name/);
+    assert.throws(() => ship.normalizeSpec({ branch: '-x' }), /not a valid branch name/);
+    assert.throws(() => ship.normalizeSpec({ draft: 'yes' }), /must be true or false/);
+    assert.throws(() => ship.normalizeSpec([]), /JSON object/);
+  });
+
+  it('keeps main and master protected even when the spec lists other branches', () => {
+    const spec = ship.normalizeSpec({ protectedBranches: ['develop'] });
+    assert.deepEqual(spec.protectedBranches, ['main', 'master', 'develop']);
+    assert.equal(ship.normalizeSpec({}).remote, 'origin');
+  });
+
+  it('names the fields each subcommand needs', () => {
+    assert.throws(() => ship.requireFields('commit', ship.normalizeSpec({ files: ['a'] })), /"commit" needs "message"/);
+    assert.throws(() => ship.requireFields('pr', ship.normalizeSpec({ base: 'develop' })), /"title", "body"/);
+    assert.throws(() => ship.requireFields('merge-worktree', ship.normalizeSpec({})), /"mergeBranch"/);
+  });
+});
+
+describe('ship.mjs — git steps in a temporary repository', () => {
+  it('commits only the listed files on a new feature branch, in UTC when asked, and pushes it', () => {
+    const { repo, remote, env } = makeRepo();
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'changed\n');
+    fs.writeFileSync(path.join(repo, 'b.txt'), 'not listed\n');
+    const res = runShip(repo, env, 'commit', { branch: 'feature/x', message: 'feat: change a', files: ['a.txt'], utc: true });
+    assert.equal(res.status, 0, JSON.stringify(res.out) + res.stderr);
+    assert.equal(res.out.status, 'DONE');
+    assert.deepEqual(res.out.steps[0].files, ['a.txt']);
+    assert.equal(git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'], env), 'feature/x');
+    assert.equal(git(repo, ['show', '--name-only', '--format=', 'HEAD'], env), 'a.txt');
+    assert.match(git(repo, ['log', '-1', '--format=%aI'], env), /(Z|\+00:00)$/);
+    assert.match(git(repo, ['status', '--porcelain'], env), /\?\? b\.txt/);
+
+    const push = runShip(repo, env, 'push', { branch: 'feature/x' });
+    assert.equal(push.status, 0, JSON.stringify(push.out));
+    assert.equal(git(remote, ['rev-parse', 'refs/heads/feature/x'], env), git(repo, ['rev-parse', 'HEAD'], env));
+    assert.ok(push.out.commands.every((c) => !c.args.some((a) => /force|^-f$/.test(a))), 'never forces');
+  });
+
+  it('refuses to commit .bibman/, files already staged outside the spec, or without an identity', () => {
+    const { repo, env } = makeRepo();
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'changed\n');
+    assert.match(runShip(repo, env, 'commit', { message: 'x', files: ['.bibman/ship.json'], branch: 'f/a' }).out.error, /never committed/);
+
+    fs.writeFileSync(path.join(repo, 'c.txt'), 'staged\n');
+    git(repo, ['add', 'c.txt'], env);
+    const staged = runShip(repo, env, 'commit', { message: 'x', files: ['a.txt'], branch: 'f/a' });
+    assert.equal(staged.status, 1);
+    assert.match(staged.out.error, /outside the spec are already staged: c\.txt/);
+
+    const bare = makeRepo({ identity: false });
+    const noId = runShip(bare.repo, bare.env, 'commit', { message: 'x', files: ['a.txt'], branch: 'f/a' });
+    assert.equal(noId.status, 1);
+    assert.match(noId.out.error, /No git identity is configured/);
+  });
+
+  it('refuses protected branches for commit and push', () => {
+    const { repo, env } = makeRepo();
+    git(repo, ['switch', '-q', '-c', 'main'], env);
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'changed\n');
+    assert.match(runShip(repo, env, 'commit', { message: 'x', files: ['a.txt'] }).out.error, /"main" is protected/);
+    assert.match(runShip(repo, env, 'push', {}).out.error, /"main" is protected/);
+    git(repo, ['switch', '-q', 'develop'], env);
+    assert.match(runShip(repo, env, 'push', { protectedBranches: ['develop'] }).out.error, /"develop" is protected/);
+  });
+
+  it('reports nothing to commit instead of creating an empty commit', () => {
+    const { repo, env } = makeRepo();
+    const res = runShip(repo, env, 'commit', { message: 'x', files: ['a.txt'], branch: 'f/empty' });
+    assert.equal(res.status, 1);
+    assert.match(res.out.error, /Nothing to commit/);
+  });
+
+  it('merges a worktree branch with a merge commit and aborts cleanly on a conflict', () => {
+    const { repo, env } = makeRepo();
+    git(repo, ['switch', '-q', '-c', 'feature/int'], env);
+    git(repo, ['branch', 'wu-1'], env);
+    git(repo, ['switch', '-q', 'wu-1'], env);
+    fs.writeFileSync(path.join(repo, 'w.txt'), 'w\n');
+    git(repo, ['add', 'w.txt'], env);
+    git(repo, ['commit', '-q', '-m', 'wu-1'], env);
+    git(repo, ['switch', '-q', 'feature/int'], env);
+    const ok = runShip(repo, env, 'merge-worktree', { mergeBranch: 'wu-1' });
+    assert.equal(ok.status, 0, JSON.stringify(ok.out));
+    assert.equal(git(repo, ['rev-list', '--parents', '-n', '1', 'HEAD'], env).split(' ').length, 3, 'merge commit with two parents');
+
+    git(repo, ['switch', '-q', '-c', 'wu-2'], env);
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'from wu-2\n');
+    git(repo, ['commit', '-q', '-am', 'wu-2'], env);
+    git(repo, ['switch', '-q', 'feature/int'], env);
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'from int\n');
+    git(repo, ['commit', '-q', '-am', 'int'], env);
+    const conflict = runShip(repo, env, 'merge-worktree', { mergeBranch: 'wu-2' });
+    assert.equal(conflict.status, 1);
+    assert.match(conflict.out.error, /conflicts in: a\.txt\. The merge was aborted/);
+    assert.equal(git(repo, ['status', '--porcelain', '--untracked-files=no'], env), '', 'no half-merged state left');
+  });
+
+  it('plans the PR with gh on a dry run, without running it', () => {
+    const { repo, env } = makeRepo();
+    git(repo, ['switch', '-q', '-c', 'feature/pr'], env);
+    const res = runShip(repo, env, 'pr', { base: 'develop', title: 'T', body: 'B', draft: true }, ['--dry-run']);
+    assert.equal(res.status, 0, JSON.stringify(res.out));
+    const gh = res.out.commands.find((c) => c.cmd === 'gh');
+    assert.deepEqual(gh.args.slice(0, 8), ['pr', 'create', '--base', 'develop', '--head', 'feature/pr', '--title', 'T']);
+    assert.ok(gh.args.includes('--draft'));
+  });
+
+  it('exits 2 on a spec error and on bad usage', () => {
+    const { repo, env } = makeRepo();
+    assert.equal(runShip(repo, env, 'commit', { files: ['a.txt'] }).status, 2);
+    const usage = spawnSync(process.execPath, [SHIP, 'deploy', '--spec', 'x.json'], { cwd: repo, encoding: 'utf8', env });
+    assert.equal(usage.status, 2);
+  });
+});

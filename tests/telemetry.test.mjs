@@ -1068,6 +1068,10 @@ describe('Telemetry Workflow Signals — activity, scope, engines, quality (ADR 
     ]);
     assert.deepEqual(telemetry.engineCallsFromCommand('node "$P/scripts/doctor.mjs" --json'), [{ script: 'doctor.mjs', subcommand: null }]);
     assert.deepEqual(telemetry.engineCallsFromCommand('node build/build.mjs bundle'), []);
+    assert.deepEqual(telemetry.engineCallsFromCommand('node skills/orchestrator/scripts/ship.mjs ship --spec .bibman/ship.json'), [
+      { script: 'ship.mjs', subcommand: 'ship' }
+    ]);
+    assert.equal(telemetry.classifyToolCall('Bash', 'node skills/orchestrator/scripts/ship.mjs commit --spec .bibman/ship.json --json'), 'engine');
   });
 
   it('reads verdicts and findings from reviewer, verifier and Spanish-language reports', () => {

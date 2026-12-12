@@ -977,8 +977,8 @@ const BOOKKEEPING_TOOLS = new Set([
 ]);
 
 /** Zero-token deterministic scripts shipped with the skills (ADR 003, T3). */
-export const ENGINE_SCRIPTS = Object.freeze(['doctor.mjs', 'gate.mjs', 'audit-scan.mjs', 'facts.mjs', 'telemetry.mjs']);
-const ENGINE_CALL_RE = /\b(doctor|gate|audit-scan|facts|telemetry)\.mjs\b["']?(?:\s+([a-z][a-z-]*))?/g;
+export const ENGINE_SCRIPTS = Object.freeze(['doctor.mjs', 'ship.mjs', 'gate.mjs', 'audit-scan.mjs', 'facts.mjs', 'telemetry.mjs']);
+const ENGINE_CALL_RE = /\b(doctor|ship|gate|audit-scan|facts|telemetry)\.mjs\b["']?(?:\s+([a-z][a-z-]*))?/g;
 
 /**
  * Zero-token script calls inside one shell command, in order.
@@ -1033,7 +1033,7 @@ function hasNonEngineCommand(cmd) {
     const first = seg.split('|')[0].trim();
     if (/^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)$/.test(first)) return false;
     if (/^(?:cd|export|set|echo)\b/.test(first)) return false;
-    return !/\b(?:doctor|gate|audit-scan|facts|telemetry)\.mjs\b/.test(first);
+    return !/\b(?:doctor|ship|gate|audit-scan|facts|telemetry)\.mjs\b/.test(first);
   });
 }
 
