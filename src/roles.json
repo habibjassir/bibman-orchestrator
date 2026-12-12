@@ -1,25 +1,46 @@
 {
   "schemaVersion": "1.0",
+  "coordinatorBudget": {
+    "maxSteps": 73,
+    "maxNewTokens": 570000,
+    "maxOverheadAboveBaselineTokens": 155000
+  },
   "roles": {
     "explorer": {
       "skill": "orchestrator",
       "tier": "readOnly",
-      "access": "read-only"
+      "access": "read-only",
+      "budget": {
+        "maxSteps": 7,
+        "maxNewTokens": 40000
+      }
     },
     "implementer": {
       "skill": "orchestrator",
       "tier": "midTier",
-      "access": "owned-write"
+      "access": "owned-write",
+      "budget": {
+        "maxSteps": 24,
+        "maxNewTokens": 155000
+      }
     },
     "reviewer": {
       "skill": "orchestrator",
       "tier": "midTier",
-      "access": "read-only-exec"
+      "access": "read-only-exec",
+      "budget": {
+        "maxSteps": 27,
+        "maxNewTokens": 165000
+      }
     },
     "verifier": {
       "skill": "orchestrator",
       "tier": "readOnly",
-      "access": "read-only-exec"
+      "access": "read-only-exec",
+      "budget": {
+        "maxSteps": 29,
+        "maxNewTokens": 80000
+      }
     },
     "lawgiver": {
       "skill": "proofstack",
@@ -41,8 +62,8 @@
       "tier": "readOnly",
       "access": "read-only",
       "budget": {
-        "maxSteps": 12,
-        "maxTotalTokens": 200000
+        "maxSteps": 7,
+        "maxNewTokens": 40000
       }
     },
     "security-auditor": {
@@ -50,8 +71,8 @@
       "tier": "highTier",
       "access": "read-only-exec",
       "budget": {
-        "maxSteps": 10,
-        "maxTotalTokens": 250000
+        "maxSteps": 7,
+        "maxNewTokens": 50000
       }
     }
   }

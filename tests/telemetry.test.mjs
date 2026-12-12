@@ -654,11 +654,14 @@ describe('Telemetry Budgets — OVER_BUDGET per role and coordinator (schema v2,
 
   it('reconcileModels adds budgetStatus beside the unchanged model status, from roles.json budgets', () => {
     const declared = telemetry.resolveDeclaredModels(REPO_ROOT, { preset: 'antigravity' });
-    // The hand-set 60k coordinator context budget was removed until calibration (ADR 002).
-    assert.equal(declared.coordinatorHighTier.budget, null);
-    assert.deepEqual(declared.roles['security-auditor'].budget, { maxSteps: 10, maxTotalTokens: 250000 });
-    assert.deepEqual(declared.roles['security-scout'].budget, { maxSteps: 12, maxTotalTokens: 200000 });
-    assert.equal(declared.roles['explorer'].budget, null);
+    // Calibrated defaults from roles.json (docs/budgets.md).
+    assert.deepEqual(declared.coordinatorHighTier.budget, { maxSteps: 73, maxNewTokens: 570000, maxOverheadAboveBaselineTokens: 155000 });
+    assert.deepEqual(declared.roles['security-scout'].budget, { maxSteps: 7, maxNewTokens: 40000 });
+    assert.equal(declared.roles['lawgiver'].budget, null);
+    // Fixed budgets below keep this test about the verdict, not about the current defaults.
+    declared.coordinatorHighTier.budget = null;
+    declared.roles['security-auditor'].budget = { maxSteps: 10, maxTotalTokens: 250000 };
+    declared.roles['security-scout'].budget = { maxSteps: 12, maxTotalTokens: 200000 };
 
     const observed = {
       transcriptsAnalyzed: [],
@@ -721,7 +724,7 @@ describe('Telemetry Budgets — OVER_BUDGET per role and coordinator (schema v2,
     const declared = telemetry.resolveDeclaredModels(ws);
     assert.deepEqual(declared.coordinatorHighTier.budget, { maxSteps: 30 });
     assert.deepEqual(declared.roles['security-scout'].budget, { maxSteps: 5 });
-    assert.equal(declared.roles['security-auditor'].budget.maxTotalTokens, 250000, 'falls back to roles.json');
+    assert.equal(declared.roles['security-auditor'].budget.maxNewTokens, 50000, 'falls back to roles.json');
 
     manifest.roles['security-scout'].budget = { maxSteps: -1 };
     fs.writeFileSync(path.join(ws, '.agents', 'roles.json'), JSON.stringify(manifest), 'utf8');

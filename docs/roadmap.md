@@ -27,7 +27,8 @@ Planned capabilities and engine implementations for the skills pack.
 2. **Cost-weighted budgets and explicit plan approval ([ADR 002](decisiones/002-cost-weighted-budgets-and-explicit-plan-approval.md)):**
    - done (increment 1): `/telemetry` reports new tokens and an estimated cost per run, with the budget schema v2;
    - done (increment 2): `/orchestrator` stops after the plan unless the run is explicitly pre-approved, and coordinators save steps;
-   - default budgets are calibrated from measured runs.
+   - done (increment 3): default budgets are calibrated from measured runs ([budgets](budgets.md)); most limits are preliminary until more runs exist;
+   - recalibrate with more runs, including two implementers in one wave and the proofstack roles, and add cost limits once runs on the declared models exist.
 3. **Harden `build.mjs`:**
    - check that no `gate.mjs` or script path is left unrewritten after copying skills;
    - fail clearly when `--engine rust` is used for a bundle that does not ship the `proofstack-gate` binary;
