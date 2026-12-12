@@ -59,7 +59,7 @@ The Claude Code bundle also installs a `PreToolUse` hook (`hooks/hooks.json`). I
 - coordinator edits outside `.bibman/`;
 - `git` or `gh` typed by the coordinator.
 
-Subagents are not blocked. The run is stored in `.bibman/runs/` inside the project; add `.bibman/` to `.gitignore`.
+Subagents are not blocked. The run is stored outside the project, in the plugin's data folder or the system temp folder. Add `.bibman/` to `.gitignore`, since runs write script inputs and subagent detail reports there.
 
 ---
 

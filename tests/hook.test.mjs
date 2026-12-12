@@ -87,23 +87,25 @@ describe('bibman-hook.mjs — process behavior', () => {
     for (const r of ROLES) fs.writeFileSync(path.join(pluginRoot, 'agents', `${r}.md`), '---\nname: x\n---\n');
     const project = path.join(root, 'project');
     fs.mkdirSync(project);
-    return { pluginRoot, project };
+    const data = path.join(root, 'plugin-data');
+    return { pluginRoot, project, data };
   }
-  /** @param {string} stdin @param {{ pluginRoot: string, project: string }} p */
+  /** @param {string} stdin @param {{ pluginRoot: string, project: string, data: string }} p */
   const runHook = (stdin, p) =>
     spawnSync(process.execPath, [HOOK], {
       input: stdin,
       encoding: 'utf8',
-      env: { ...process.env, CLAUDE_PLUGIN_ROOT: p.pluginRoot, CLAUDE_PROJECT_DIR: p.project }
+      env: { ...process.env, CLAUDE_PLUGIN_ROOT: p.pluginRoot, CLAUDE_PROJECT_DIR: p.project, CLAUDE_PLUGIN_DATA: p.data }
     });
 
-  it('stores the run per session under .bibman/runs, denies with the documented JSON, and removes the run at the end', () => {
+  it('stores the run per session outside the project, denies with the documented JSON, and removes the run at the end', () => {
     const p = plugin();
     const base = { session_id: 'sess-1', hook_event_name: 'PreToolUse' };
     const start = runHook(JSON.stringify({ ...base, tool_name: 'Bash', tool_input: { command: 'node d/doctor.mjs --roles implementer,reviewer' } }), p);
     assert.equal(start.status, 0);
-    const file = hook.markerPath(p.project, 'sess-1');
+    const file = hook.markerPath(hook.runsDir({ CLAUDE_PLUGIN_DATA: p.data }), 'sess-1');
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).roles, ['implementer', 'reviewer']);
+    assert.equal(fs.existsSync(path.join(p.project, '.bibman')), false, 'nothing is written into the project');
 
     const denied = runHook(JSON.stringify({ ...base, tool_name: 'Edit', tool_input: { file_path: 'src/a.js' } }), p);
     assert.equal(denied.status, 0);
@@ -117,6 +119,11 @@ describe('bibman-hook.mjs — process behavior', () => {
     runHook(JSON.stringify({ ...base, tool_name: 'Bash', tool_input: { command: 'node d/doctor.mjs --end-run' } }), p);
     assert.equal(fs.existsSync(file), false);
     assert.equal(runHook(JSON.stringify({ ...base, tool_name: 'Edit', tool_input: { file_path: 'src/a.js' } }), p).stdout.trim(), '');
+  });
+
+  it('keeps run files in the plugin data folder, or the system temp folder without one', () => {
+    assert.equal(hook.runsDir({ CLAUDE_PLUGIN_DATA: path.join('d', 'data') }), path.join('d', 'data', 'runs'));
+    assert.equal(hook.runsDir({}), path.join(os.tmpdir(), 'bibman-runs'));
   });
 
   it('never breaks the session: bad input or other events are let through with exit 0', () => {

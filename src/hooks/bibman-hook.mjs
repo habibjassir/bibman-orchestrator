@@ -11,11 +11,13 @@
  * Subagents are never blocked here: Claude Code sets `agent_id` in the hook input only inside a subagent.
  *
  * A run starts when the coordinator runs the doctor preflight (`doctor.mjs --roles …`) and ends with
- * `doctor.mjs --end-run`. The run is stored per session in `<project>/.bibman/runs/<session_id>.json` and
+ * `doctor.mjs --end-run`. The run is stored per session, outside the project, in `runs/<session_id>.json` under
+ * the plugin's data folder (`CLAUDE_PLUGIN_DATA`), or under the system temp folder when that is not set. It
  * expires after 12 hours. Any unexpected error lets the call through: the hook must never break a session.
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -133,11 +135,20 @@ export function decide(input, ctx) {
 }
 
 /**
- * @param {string} projectDir
+ * Folder holding the per-session run files. It is outside the project on purpose: in a worktree session,
+ * `CLAUDE_PROJECT_DIR` can point at the main checkout, and run state never belongs in a repository.
+ * @param {NodeJS.ProcessEnv} env
+ */
+export function runsDir(env) {
+  return env.CLAUDE_PLUGIN_DATA ? path.join(env.CLAUDE_PLUGIN_DATA, 'runs') : path.join(os.tmpdir(), 'bibman-runs');
+}
+
+/**
+ * @param {string} dir the folder from `runsDir`
  * @param {string} sessionId
  */
-export function markerPath(projectDir, sessionId) {
-  return path.join(projectDir, '.bibman', 'runs', `${sessionId}.json`);
+export function markerPath(dir, sessionId) {
+  return path.join(dir, `${sessionId}.json`);
 }
 
 /**
@@ -180,9 +191,8 @@ export function handle(stdin, opts = {}) {
     const input = JSON.parse(stdin);
     if (input.hook_event_name && input.hook_event_name !== 'PreToolUse') return null;
     const pluginRoot = opts.pluginRoot || env.CLAUDE_PLUGIN_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-    const projectDir = env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
     const sessionId = safeSessionId(String(input.session_id || ''));
-    const file = sessionId ? markerPath(projectDir, sessionId) : null;
+    const file = sessionId ? markerPath(runsDir(env), sessionId) : null;
     let pluginName = 'bibman-orchestrator';
     try {
       pluginName = JSON.parse(fs.readFileSync(path.join(pluginRoot, '.claude-plugin', 'plugin.json'), 'utf8')).name || pluginName;
