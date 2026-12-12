@@ -40,6 +40,9 @@ jobs:
       - name: Run security audit pre-scanner & bridge tests
         run: node --test tests/security-audit.test.mjs
 
+      - name: Run orchestrator skill contract tests
+        run: node --test tests/orchestrator-skill.test.mjs
+
       - name: Run Homebrew formula renderer tests
         run: node --test packaging/homebrew/render-formula.test.mjs
 

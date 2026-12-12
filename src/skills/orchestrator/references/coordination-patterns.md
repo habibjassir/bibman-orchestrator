@@ -84,6 +84,7 @@ Where orchestration tokens actually go, and the lever that cuts each one without
 | Cost Driver | Why It Grows | Lever |
 | :--- | :--- | :--- |
 | **Coordinator context re-reads** | Every coordinator step re-reads the whole conversation; long reports and pasted logs are paid on every later step. | Short structured reports, `git diff --stat` plus targeted hunks, 3–5 line wave summaries, compaction between waves. |
+| **Coordinator step count** | The session context starts at the harness's own prompt (often 75k+ tokens), so each extra coordinator step costs a full re-read. In a measured run with one implementer and one reviewer, the coordinator was about 72% of the estimated cost. | Batch independent tool calls, launch a whole wave in one message, wait for notifications instead of polling, ranged reads. |
 | **Per-agent startup** | Each subagent loads its system prompt, tools, and brief, then reads files to orient itself. | Fewer, larger Work Units (max 3 implementers per wave); skip explorers when a few targeted reads suffice. |
 | **Subagent exploration** | Agents without precise context rediscover the codebase. | Briefs with exact paths, line ranges, and contracts; `BLOCKED` instead of sweeping. |
 | **Deterministic checks as agents** | A verifier agent spends a full context to run commands whose result is an exit code. | Coordinator runs checks directly with filtered output. |

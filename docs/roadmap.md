@@ -26,7 +26,7 @@ Planned capabilities and engine implementations for the skills pack.
 1. **Verify `npx skills add` with the `src/skills/` layout:** `skills.sh.json` declares `./src/skills` as a custom container for the `skills` CLI (and its recursive fallback also applies, since the repository has no skills in its standard locations). Confirm with a real `npx skills add` run before the next release.
 2. **Cost-weighted budgets and explicit plan approval ([ADR 002](decisiones/002-cost-weighted-budgets-and-explicit-plan-approval.md)):**
    - done (increment 1): `/telemetry` reports new tokens and an estimated cost per run, with the budget schema v2;
-   - `/orchestrator` stops after the plan unless the run is explicitly pre-approved, and coordinators save steps;
+   - done (increment 2): `/orchestrator` stops after the plan unless the run is explicitly pre-approved, and coordinators save steps;
    - default budgets are calibrated from measured runs.
 3. **Harden `build.mjs`:**
    - check that no `gate.mjs` or script path is left unrewritten after copying skills;

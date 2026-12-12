@@ -19,7 +19,7 @@ Apply these phase gates and evidence standards before transitioning between orch
 - [ ] `Owned Files` across all Work Units within each wave are strictly disjoint.
 - [ ] Shared hotspots (barrels, routers, schemas, manifests, lockfiles) are isolated into sequential/integration steps.
 - [ ] Isolation mode (`shared` vs `isolation: "worktree"`) is explicitly chosen per wave.
-- [ ] **User explicitly approved the plan.**
+- [ ] **User explicitly approved the plan**, or the invocation carries `--approved` or an `Approved plan:` line and the plan output says so. An imperative brief or an unattended session is not approval.
 
 ### Gate 3: Wave N → Wave N+1 Boundary
 - [ ] All agents in Wave N returned `DONE` (no unresolved `BLOCKED` or `FAILED` units).
