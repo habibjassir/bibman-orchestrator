@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "1.0",
+  "asOf": "2026-12-11",
+  "source": "Anthropic API list prices, https://platform.claude.com/docs/en/about-claude/pricing",
+  "currency": "USD",
+  "notes": "Per million tokens. input and output are list prices; cache reads and 5-minute cache writes are multipliers of the input price. Used only for estimates. A model that is not listed is reported as UNPRICED, never guessed.",
+  "models": {
+    "claude-opus-5-5": { "input": 4, "output": 20, "cacheReadMultiplier": 0.05, "cacheWriteMultiplier": 1.25 },
+    "claude-sonnet-5-5": { "input": 2, "output": 10, "cacheReadMultiplier": 0.05, "cacheWriteMultiplier": 1.25 },
+    "claude-fable-5-2": { "input": 8, "output": 40, "cacheReadMultiplier": 0.025, "cacheWriteMultiplier": 1.25 }
+  }
+}

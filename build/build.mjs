@@ -10,7 +10,7 @@ import { BUNDLE_MARKER_FILE, validateBundle, validateBundleEntries } from '../sr
 /**
  * @typedef {'highTier' | 'midTier' | 'lowTier' | 'readOnly'} TierName
  * @typedef {{ highTier: string, midTier: string, lowTier: string, readOnly: string }} TierModels
- * @typedef {{ maxSteps?: number, maxTotalTokens?: number, maxAvgContextTokens?: number }} RunBudget
+ * @typedef {{ maxSteps?: number, maxNewTokens?: number, maxEstimatedCostUsd?: number, maxOverheadAboveBaselineTokens?: number, maxTotalTokens?: number, maxAvgContextTokens?: number }} RunBudget
  * @typedef {{ skill: string, tier: TierName, access: string, budget?: RunBudget }} RoleSpec
  * @typedef {{ description: string, highTier: string, midTier?: string, lowTier: string, readOnly: string }} PresetSpec
  * @typedef {{
