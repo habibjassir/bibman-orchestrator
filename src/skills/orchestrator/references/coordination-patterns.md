@@ -31,14 +31,14 @@ Parallel subagents editing the same file cause silent overwrites and merge chaos
 
 ---
 
-## 3. Worktree Isolation Playbook (`isolation: "worktree"`)
+## 3. Worktree Isolation Playbook (Harnesses With Isolated Worktrees)
 
-Use `isolation: "worktree"` on the `Agent` tool when parallel implementers need isolated filesystems or run commands that mutate build/test caches.
+Use isolated worktrees when parallel implementers need isolated filesystems or run commands that mutate build/test caches, and the harness provides them (in Claude Code, `isolation: "worktree"` on the `Agent` call; see `references/harness-notes.md`). Without them, run such units in the shared tree, one per wave.
 
-### When Calling the Agent Tool
-- Pass `isolation: "worktree"` for each parallel `implementer` in the wave.
+### When Launching a Worktree Unit
+- Request an isolated worktree for each parallel `implementer` in the wave.
 - Remind the agent in its brief to stay inside its worktree and commit or report its exact changed paths and branch/worktree reference.
-- **Sync first when the run is not on the default branch.** Claude Code creates the worktree from the repository's default branch (for example `main`), not from the coordinator's branch (for example `develop` or a feature branch). Start the brief with: write `.bibman/sync.json` as `{ "mergeBranch": "<run branch>", "utc": true }` and run `ship.mjs merge-worktree --spec .bibman/sync.json --json` inside the worktree, then stop with `BLOCKED` if it does not return `DONE`. In a measured run, skipping this cost a full wave: one implementer found no files to change, and the other changed an old version of its file.
+- **Sync first when the run is not on the default branch.** A harness may create the worktree from the repository's default branch (for example `main`) rather than from the coordinator's branch (for example `develop` or a feature branch); Claude Code does. Start the brief with: write `.bibman/sync.json` as `{ "mergeBranch": "<run branch>", "utc": true }` and run `ship.mjs merge-worktree --spec .bibman/sync.json --json` inside the worktree, then stop with `BLOCKED` if it does not return `DONE`. In a measured run, skipping this cost a full wave: one implementer found no files to change, and the other changed an old version of its file.
 
 ### Wave-Boundary Merge Procedure
 Before unlocking Wave N+1:

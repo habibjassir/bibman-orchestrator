@@ -161,7 +161,8 @@ describe('Run guard hook (ADR 003, increment 4)', () => {
     fs.readFileSync(path.resolve(SKILL_DIR, '..', name, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
 
   it('tells every workflow coordinator that the preflight starts the guard and how to end the run', () => {
-    assert.match(skill, /\*\*Run guard \(Claude Code bundle\):\*\* the preflight also starts the bundle's guard hook/);
+    assert.match(skill, /\*\*Run guard \(harnesses with a guard hook, see the harness notes\):\*\* where the bundle installs one, the preflight also starts a guard/);
+    assert.match(skill, /On every harness, with or without a guard, end the run with `node <bundle root>\/scripts\/doctor\.mjs --end-run`/);
     assert.match(skill, /A blocked call returns the reason: follow it instead of working around it\./);
     assert.match(skill, /Then end the run: `node <bundle root>\/scripts\/doctor\.mjs --end-run`/);
     assert.match(checklist, /The run ended with `doctor\.mjs --end-run` after the final report\./);
@@ -179,7 +180,7 @@ describe('Worktree base and cleanup (multi-wave run findings)', () => {
   const templates = read('references/delegation-templates.md');
 
   it('tells the coordinator that subagent worktrees start from the default branch and must sync first', () => {
-    assert.match(skill, /\*\*Worktree base:\*\* Claude Code creates a subagent's worktree from the repository's default branch/);
+    assert.match(skill, /\*\*Worktree base:\*\* a subagent's worktree must start from the branch this run works on\. Where the harness creates it from another branch \(Claude Code uses the default branch\)/);
     assert.match(patterns, /\*\*Sync first when the run is not on the default branch\.\*\*/);
     assert.match(patterns, /`\{ "mergeBranch": "<run branch>", "utc": true \}`/);
   });
@@ -188,5 +189,34 @@ describe('Worktree base and cleanup (multi-wave run findings)', () => {
     assert.match(skill, /`ship\.mjs merge-worktree` and `"removeWorktree": true`/);
     assert.match(patterns, /`removeWorktree` removes each merged worktree and deletes its branch, never forced/);
     assert.match(templates, /\| `removeWorktree` \| `merge-worktree` \|/);
+  });
+});
+
+// Harness-neutral skills with per-harness notes (release testing groundwork for Antigravity).
+describe('Harness-neutral skills and harness notes', () => {
+  const ROOT = path.resolve(SKILL_DIR, '..', '..', '..');
+  const skillText = (/** @type {string} */ name) => fs.readFileSync(path.join(ROOT, 'src', 'skills', name, 'SKILL.md'), 'utf8');
+
+  it('keeps Claude Code mechanics out of the shared SKILL.md files', () => {
+    for (const name of ['orchestrator', 'security-audit', 'proofstack']) {
+      const text = skillText(name);
+      assert.ok(!/`Agent` (?:tool|calls)|subagent_type|isolation: "worktree"|PreToolUse/.test(text), `${name}/SKILL.md names a Claude Code mechanism`);
+      assert.match(text, /harness-notes\.md/, `${name}/SKILL.md points to its harness notes`);
+    }
+  });
+
+  it('ships a neutral notes file in the source and a note per harness for every workflow skill', () => {
+    for (const name of ['orchestrator', 'security-audit', 'proofstack']) {
+      assert.ok(fs.existsSync(path.join(ROOT, 'src', 'skills', name, 'references', 'harness-notes.md')), `${name} neutral notes`);
+      for (const harness of ['claude', 'antigravity']) {
+        const notes = fs.readFileSync(path.join(ROOT, 'src', 'harness-notes', harness, `${name}.md`), 'utf8');
+        assert.match(notes, new RegExp(`^# Harness Notes: ${harness === 'claude' ? 'Claude Code' : 'Antigravity'}`));
+      }
+    }
+    const agy = fs.readFileSync(path.join(ROOT, 'src', 'harness-notes', 'antigravity', 'orchestrator.md'), 'utf8');
+    assert.match(agy, /invoke_subagent/);
+    assert.match(agy, /## No isolated worktrees/);
+    assert.match(agy, /## No guard hook/);
+    assert.ok(!/`Agent` tool/.test(agy));
   });
 });

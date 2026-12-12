@@ -27,7 +27,7 @@ Coordinate complex software engineering tasks by delegating focused exploration,
    If the evidence is not enough to decide, ask the `reviewer` a precise question instead of reading the code yourself.
 6. **Token Economy Without Quality Loss:** Parallelism saves wall-clock time, not tokens: every subagent pays a fixed startup cost (system prompt, tools, brief, initial reads). Spend agents only where isolation or independence buys quality.
    - **Deterministic work runs as commands, not agents.** Build, typecheck, lint, and tests run as the one filtered aggregate check per wave (Core Principle 1), not as a `verifier` launch, unless the roster's conditions apply.
-   - **Right-size models per role.** `implementer` and `reviewer` run on the mid tier by default; escalate a single launch to the high tier (Agent `model` override) when it touches security-sensitive code (auth, crypto, permissions, untrusted input parsing, protocol state machines) or carries non-trivial design risk. High-tier roles (`lawgiver`, `formal-auditor`, `security-auditor`) never downgrade.
+   - **Right-size models per role.** `implementer` and `reviewer` run on the mid tier by default; escalate a single launch to the high tier (the harness's per-launch model override, see the harness notes) when it touches security-sensitive code (auth, crypto, permissions, untrusted input parsing, protocol state machines) or carries non-trivial design risk. High-tier roles (`lawgiver`, `formal-auditor`, `security-auditor`) never downgrade.
    - **Compact handoffs.** Every subagent report is at most **~40 lines**. Details (full findings, logs, diffs) go to `.bibman/reports/<unit-id>.md`, which the report names. Read that file only when a decision needs it. `.bibman/` never goes into a commit.
    - **Coordinator step economy.** Each coordinator step re-reads the whole session context, which starts at the harness's own prompt (often 75k+ tokens), so coordinator steps are the main cost. Batch independent tool calls into one message, launch every subagent of a wave in one message, wait for subagent notifications instead of polling, and read only the line ranges you need.
 7. **Preflight and No Silent Fallback:** Run the doctor preflight (Phase 0) before any planning.
@@ -51,6 +51,8 @@ Coordinate complex software engineering tasks by delegating focused exploration,
 
 These roles must be installed: there are no built-in fallbacks. If the preflight fails or a launch fails, follow the Role Failure protocol in [references/coordination-patterns.md](references/coordination-patterns.md).
 
+**Harness notes:** read [references/harness-notes.md](references/harness-notes.md) once, at the start of Phase 0. Each bundle carries the notes for its own harness: how to launch a role and escalate its model, whether isolated worktrees and a guard hook exist, and where the doctor lives. The rest of this skill is harness-neutral.
+
 ---
 
 ## Workflow
@@ -66,12 +68,12 @@ These roles must be installed: there are no built-in fallbacks. If the preflight
    - If the plan you write in Phase 2 adds a role that was not checked, run the doctor again with that role before launching it.
 2. **If the status is `INVALID_BUNDLE` or `HARNESS_MISMATCH`:** stop before planning. Report the doctor's errors and the fix (install the right bundle, or start a new session after installing), and ask whether to run again.
 3. **If the script does not exist** (a source checkout or a legacy install): state `Doctor preflight: not available` in one line and continue.
-4. **Run guard (Claude Code bundle):** the preflight also starts the bundle's guard hook for this session. Until the run ends, the hook blocks:
+4. **Run guard (harnesses with a guard hook, see the harness notes):** where the bundle installs one, the preflight also starts a guard for this session. Until the run ends, it blocks:
    - launching an agent type that is not one of the plugin's roles;
    - coordinator edits outside `.bibman/`;
    - `git` or `gh` typed by the coordinator.
 
-   A blocked call returns the reason: follow it instead of working around it. End the run with `node <bundle root>/scripts/doctor.mjs --end-run` after the final report. End it earlier only when the user asks you to work directly.
+   A blocked call returns the reason: follow it instead of working around it. On every harness, with or without a guard, end the run with `node <bundle root>/scripts/doctor.mjs --end-run` after the final report. End it earlier only when the user asks you to work directly.
 
 ### Phase 1 — Intake & Parallel Exploration (Read-Only)
 
@@ -93,8 +95,8 @@ These roles must be installed: there are no built-in fallbacks. If the preflight
    - **Acceptance Commands:** write every acceptance criterion as a command with its expected result (exit code, count, or output line). These commands, plus the `reviewer` verdict, are how you will decide (Core Principle 5).
 3. **Choose Isolation Mode:**
    - Use **shared working tree** when file ownership is cleanly disjoint across 2–4 workstreams.
-   - Use **`isolation: "worktree"`** on `Agent` calls when changes are broad, risky, touch overlapping build/test state, or run speculative refactors (see [references/coordination-patterns.md](references/coordination-patterns.md)).
-   - **Worktree base:** Claude Code creates a subagent's worktree from the repository's default branch, not from the branch this run works on. When the run's branch is not the default one, every worktree brief starts with a sync step: the implementer merges the run's branch into its worktree with `ship.mjs merge-worktree` before editing. Otherwise it works on stale code.
+   - Use **isolated worktrees** when changes are broad, risky, touch overlapping build/test state, or run speculative refactors, if the harness provides them (see the harness notes and [references/coordination-patterns.md](references/coordination-patterns.md)). Without them, such a unit runs alone in its own wave.
+   - **Worktree base:** a subagent's worktree must start from the branch this run works on. Where the harness creates it from another branch (Claude Code uses the default branch), every worktree brief starts with a sync step: the implementer merges the run's branch into its worktree with `ship.mjs merge-worktree` before editing. Otherwise it works on stale code.
 4. **Present the Plan & STOP:** Output the plan using the Approval Gate Plan template in [references/delegation-templates.md](references/delegation-templates.md). Explicitly ask for approval to proceed. **Do not modify files or spawn `implementer` agents until the user approves.**
    - **Pre-approved runs** (`--approved` or `Approved plan:` in the invocation, Core Principle 4): print the plan anyway, state in one line that the run proceeds under explicit pre-approval and which marker was given, then continue to Phase 3.
 
@@ -106,7 +108,7 @@ Execute one wave at a time in dependency order:
 2. **Enforce Wave Boundary:** Wait for all agents in Wave N to report back before starting Wave N+1.
 3. **Integrate & Check:**
    - From each report, confirm it lists only its `Owned Files` and states that the Interface Contracts are met.
-   - Before the first merge, create the run's feature branch with `ship.mjs branch` (when the plan ships a branch), so the merges land on it. Merge `isolation: "worktree"` branches in Work Unit order with `ship.mjs merge-worktree` and `"removeWorktree": true`, which removes each merged worktree and its branch (see Shipping). A conflict aborts the merge and goes to an integration unit, together with any planned shared-file wiring (barrel exports, route tables, registries). A worktree the script could not remove (uncommitted changes) is listed in the report.
+   - Before the first merge, create the run's feature branch with `ship.mjs branch` (when the plan ships a branch), so the merges land on it. Merge worktree branches in Work Unit order with `ship.mjs merge-worktree` and `"removeWorktree": true`, which removes each merged worktree and its branch (see Shipping). A conflict aborts the merge and goes to an integration unit, together with any planned shared-file wiring (barrel exports, route tables, registries). A worktree the script could not remove (uncommitted changes) is listed in the report.
    - Run the wave's **one** aggregate check yourself, filtered, before unlocking Wave N+1.
    - Keep only a 3–5 line wave summary in the main thread. If the harness supports it, compact the conversation between waves.
 4. **Failure & Re-Plan Rules:**
@@ -176,4 +178,5 @@ When delegating wave implementation to lower-quota models or enforcing immutable
 
 - Prompt briefs, plan format, and report schemas: [references/delegation-templates.md](references/delegation-templates.md)
 - Sizing matrix, disjoint ownership, worktree merges, the role failure protocol, and recovery: [references/coordination-patterns.md](references/coordination-patterns.md)
+- How this bundle's harness launches roles, and which of worktrees and the guard hook it has: [references/harness-notes.md](references/harness-notes.md)
 - Phase-gate checklists, severity rubric, and evidence integrity rules: [references/verification-checklist.md](references/verification-checklist.md)

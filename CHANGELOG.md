@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Harness notes per bundle.** The workflow skills (`/orchestrator`, `/proofstack`, `/security-audit`) no longer describe Claude Code mechanics in their shared text. Each bundle carries `references/harness-notes.md` for its own harness:
+  - how to launch a role and escalate its model;
+  - whether isolated worktrees and a guard hook exist;
+  - where the doctor lives.
+
+  The Antigravity bundle now tells the coordinator to use `invoke_subagent`, to work in the shared tree without worktrees, that there is no guard hook, and that the preset has no mid tier.
 - **A run guard in the Claude Code plugin ([ADR 003](docs/decisiones/003-coordinator-scope-no-silent-fallback-and-attribution.md), increment 4).** The plugin installs a `PreToolUse` hook that acts only while an orchestration runs, from the doctor preflight until `doctor.mjs --end-run`, for at most 12 hours. During that time it blocks:
   - launching an agent type that is not one of the plugin's roles, so a run can no longer fall back to `general-purpose` agents on the coordinator's model;
   - edits by the coordinator outside `.bibman/`;
