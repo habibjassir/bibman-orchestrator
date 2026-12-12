@@ -1144,7 +1144,9 @@ describe('Telemetry Workflow Signals — activity, scope, engines, quality (ADR 
     const observed = telemetry.parseTranscriptTree([writeWorkflowSession()], { pricing: telemetry.loadPricing() });
     const wf = telemetry.analyzeWorkflow(declared, observed);
     assert.deepEqual(wf.workflowSkills, ['security-audit']);
-    assert.deepEqual(wf.scopeWarnings.map((w) => [w.code, w.count]), [['COORDINATOR_EDITS', 1]]);
+    // c5 edits and runs git in one step: one step (edit), but two calls, so both are flagged.
+    assert.deepEqual(wf.scopeWarnings.map((w) => [w.code, w.count]), [['COORDINATOR_EDITS', 1], ['COORDINATOR_GIT', 1]]);
+    assert.equal(observed.coordinator.activities.edit.steps, 1);
     assert.deepEqual(wf.engines.expected, [
       { skill: 'security-audit', script: 'doctor.mjs', subcommand: null, observed: true },
       { skill: 'security-audit', script: 'audit-scan.mjs', subcommand: 'preflight', observed: true }
@@ -1170,6 +1172,26 @@ describe('Telemetry Workflow Signals — activity, scope, engines, quality (ADR 
       { code: 'UNDECLARED_AGENT_TYPE', run: 'general-purpose', count: 2, detail: 'not a declared role; it runs on whatever model it inherits' }
     );
     assert.deepEqual(wf.engines.expected.map((e) => e.observed), [false, false]);
+  });
+
+  it('counts a command run in the same step as a launch, which the per-step activity hides', () => {
+    const dir = makeTempDir();
+    const session = path.join(dir, 'mixed.jsonl');
+    fs.writeFileSync(
+      session,
+      [
+        JSON.stringify({ type: 'user', message: { role: 'user', content: '<command-name>/bibman-orchestrator:orchestrator</command-name>' } }),
+        asst('x1', 'claude-opus-5-5', { input: 5, out: 5 }, [
+          tool('b1', 'Bash', { command: 'node --test tests/a.test.mjs | tail -3; git status --porcelain' }),
+          tool('b2', 'Agent', { subagent_type: 'bibman-orchestrator:reviewer', description: 'Review' })
+        ])
+      ].join('\n')
+    );
+    const observed = telemetry.parseTranscriptTree([session], { pricing: telemetry.loadPricing(), followSubagents: false });
+    assert.equal(observed.coordinator.activities.delegation.steps, 1);
+    assert.deepEqual({ ...observed.coordinator.toolCalls }, { git: 1, delegation: 1 });
+    const wf = telemetry.analyzeWorkflow(telemetry.resolveDeclaredModels(REPO_ROOT), observed);
+    assert.deepEqual(wf.scopeWarnings.map((w) => w.code), ['COORDINATOR_GIT']);
   });
 
   it('does not check scope when no workflow skill ran, and the CLI prints the section', () => {

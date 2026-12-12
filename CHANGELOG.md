@@ -22,7 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Plans write each acceptance criterion as a command with its expected result. The coordinator decides from those results, the reviewer's verdict and the reports, without opening diffs.
   - Subagent reports are capped at about 40 lines, with details in `.bibman/reports/`. Every fix goes through a fix brief to a subagent.
   - `/security-audit`'s coordinator writes only the JSON inputs of its scripts, under `.bibman/`, and `/proofstack`'s writes no laws or owned files itself.
-  - `/telemetry` now expects the doctor preflight in the three skills, and counts files written under `.bibman/` as script work rather than coordinator edits.
+  - `/telemetry` now expects the doctor preflight in the three skills, and counts files written under `.bibman/` as script work rather than coordinator edits. Its scope warnings count every tool call, so a command run in the same step as a subagent launch is no longer hidden.
 - **Default run budgets from measured runs ([ADR 002](docs/decisiones/002-cost-weighted-budgets-and-explicit-plan-approval.md), increment 3):**
   - `/telemetry` now judges the coordinator and the explorer, implementer, reviewer, verifier, security-scout and security-auditor roles against step and new-token limits measured on real runs. A breach is reported, never enforced.
   - The coordinator limits flag sessions that run several increments in one go, the main source of cost.
