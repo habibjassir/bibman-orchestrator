@@ -30,6 +30,18 @@ describe('bibman-hook.mjs — decisions (ADR 003, decision E)', () => {
     assert.equal(hook.decide({ session_id: 's1', tool_name: 'Bash', tool_input: { command: 'node /p/scripts/doctor.mjs --end-run' } }, ctx()).action, 'end');
     // A subagent running the doctor does not start a run.
     assert.equal(hook.decide({ session_id: 's1', agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'node doctor.mjs --roles x' } }, ctx(null)).action, 'allow');
+    // Text that only mentions the doctor does not start or end a run.
+    for (const command of [
+      "python - <<'EOF'\nprint('node doctor.mjs --roles explorer,implementer')\nEOF",
+      'echo "doctor.mjs --roles explorer"',
+      'grep -n "doctor.mjs --end-run" SKILL.md'
+    ]) {
+      assert.equal(hook.decide({ session_id: 's1', tool_name: 'Bash', tool_input: { command } }, ctx(null)).action, 'allow', command);
+    }
+    assert.equal(
+      hook.decide({ session_id: 's1', tool_name: 'Bash', tool_input: { command: 'P="C:/p"; node "$P/scripts/doctor.mjs" --roles implementer --json 2>&1 | head -5' } }, ctx(null)).action,
+      'start'
+    );
     // An unsafe session id never becomes a file name.
     assert.equal(hook.decide({ session_id: '../x', tool_name: 'Bash', tool_input: { command: 'node doctor.mjs --roles x' } }, ctx(null)).action, 'allow');
   });

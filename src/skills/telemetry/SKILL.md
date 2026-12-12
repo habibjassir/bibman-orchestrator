@@ -68,7 +68,9 @@ Format the output into two clear sections without leaking unredacted `<HOME>` wo
    - **Steps and new tokens per activity**, for the coordinator and each subagent. Each step counts once, under the first activity it touched in this order: `delegation`, `edit`, `git` (git and `gh`), `command`, `engine` (zero-token scripts only), `read`, `bookkeeping` (task lists, skill loading), `other`, `answer` (no tool). Only harnesses that record tool calls per step (Claude Code, Antigravity) have this breakdown.
    - **Scope warnings**, only when `/orchestrator`, `/proofstack` or `/security-audit` ran. They count tool calls, not steps, so a command run in the same step as a launch still counts:
      - `COORDINATOR_EDITS`, `COORDINATOR_GIT` and `COORDINATOR_COMMANDS` (one filtered check per wave is allowed);
-     - `UNDECLARED_AGENT_TYPE`, once per agent type, for subagents such as `general-purpose` that are not a declared role and inherit the coordinator's model.
+     - `UNDECLARED_AGENT_TYPE`, once per agent type, for subagents such as `general-purpose` that are not a declared role and inherit the coordinator's model;
+     - `COORDINATOR_READS`, for coordinator reads of project files. Reads of the plugin's own files and of `.bibman/` are not counted;
+     - `BLOCKED_BY_HOOK`, for coordinator calls a `PreToolUse` hook denied, such as the run guard. They were attempted but never executed, so they are not counted as edits or commands. A denied launch is listed as a failed launch with reason `blocked-by-hook`.
    - **Zero-token engines:** every `doctor.mjs`, `ship.mjs`, `gate.mjs`, `audit-scan.mjs`, `facts.mjs` and `telemetry.mjs` call, with its subcommand, who ran it and its exit status. A call the skill was expected to make and did not is printed as `MISSING` (all three: `doctor.mjs`; `/security-audit`: `audit-scan.mjs preflight`; `/proofstack`: `gate.mjs verify` and `check-receipt`).
    - **Quality signals, not a score:**
      - each review's verdict and findings by severity, read from the subagent's final report;

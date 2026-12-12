@@ -87,12 +87,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  *     contextPerStep?: number[],
  *     activities?: Record<string, { steps: number, newTokens: number }>,
  *     toolCalls?: Record<string, number>,
+ *     blockedCalls?: Record<string, number>,
+ *     projectReads?: number,
  *     engineCalls?: Array<{ script: string, subcommand: string | null, status: string }>,
  *     skillsInvoked?: string[],
  *     launches?: Array<{ agentType: string, roleLabel: string | null, launchError: boolean }>
  *   } & Partial<RunCostFields>,
  *   subagents: ObservedSubagentRun[],
- *   failedLaunches: Array<{ agentType: string, roleLabel: string | null, reason: 'launch-error' | 'no-transcript' }>,
+ *   failedLaunches: Array<{ agentType: string, roleLabel: string | null, reason: 'launch-error' | 'blocked-by-hook' | 'no-transcript' }>,
  *   totals: {
  *     coordinatorTokens: number,
  *     subagentTokens: number,
@@ -1104,6 +1106,38 @@ export function sanitizeLabel(value) {
   return String(value ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
 }
 
+const READ_TOOL_NAMES = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead']);
+const HOOK_DENIAL_RE = /PreToolUse:[A-Za-z_]+ hook/;
+
+/**
+ * Text of a tool_result block's content (string, or an array of text blocks).
+ * @param {unknown} content
+ */
+function toolResultText(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content.map((b) => (b && typeof b === 'object' && typeof b.text === 'string' ? b.text : '')).join('\n');
+  }
+  return '';
+}
+
+/**
+ * True when a coordinator read targets the project (the session folder) rather than the plugin's own files
+ * or the `.bibman/` scratch folder. A read tool with no path (Grep and Glob default to the session folder)
+ * reads the project.
+ * @param {string | null} target
+ * @param {string | null} cwd
+ */
+export function isProjectRead(target, cwd) {
+  const norm = (/** @type {string} */ p) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  if (!target) return true;
+  const t = norm(target);
+  if (/(?:^|\/)\.bibman(?:\/|$)/.test(t)) return false;
+  const absolute = /^(?:[a-z]:)?\//.test(t);
+  if (!absolute) return true;
+  return cwd ? t === norm(cwd) || t.startsWith(`${norm(cwd)}/`) : false;
+}
+
 /** @returns {Record<string, { steps: number, newTokens: number }>} */
 function emptyActivities() {
   /** @type {Record<string, { steps: number, newTokens: number }>} */
@@ -1133,9 +1167,11 @@ function addActivity(dst, activity, newTokens) {
  *   usage: TokenUsage,
  *   usageByModel: Record<string, TokenUsage>,
  *   contextPerStep: number[],
- *   subagentCalls: Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean }>,
+ *   subagentCalls: Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean, blockedByHook?: boolean }>,
  *   activities: Record<string, { steps: number, newTokens: number }>,
  *   toolCalls: Record<string, number>,
+ *   blockedCalls: Record<string, number>,
+ *   projectReads: number,
  *   engineCalls: Array<{ script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown' }>,
  *   skillsInvoked: string[],
  *   outcome: ReturnType<typeof parseRunOutcome>
@@ -1165,7 +1201,7 @@ export function parseSingleTranscript(rawContent, filePath) {
     );
   };
   let harness = 'unknown';
-  /** @type {Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean }>} */
+  /** @type {Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean, blockedByHook?: boolean }>} */
   const subagentCalls = [];
   /** Steps and new tokens per activity (Claude Code and Antigravity, which record tool calls per step). */
   const activities = emptyActivities();
@@ -1175,6 +1211,10 @@ export function parseSingleTranscript(rawContent, filePath) {
    * @type {Record<string, number>}
    */
   const toolCalls = Object.create(null);
+  /** @type {Record<string, number>} Calls denied by a PreToolUse hook, per activity: attempted, never executed. */
+  const blockedCalls = Object.create(null);
+  /** Executed reads of project files (not the plugin's files, not `.bibman/`), for the coordinator scope check. */
+  let projectReads = 0;
   const countCall = (/** @type {string} */ activity) => {
     toolCalls[activity] = (Object.hasOwn(toolCalls, activity) ? toolCalls[activity] : 0) + 1;
   };
@@ -1194,6 +1234,8 @@ export function parseSingleTranscript(rawContent, filePath) {
     subagentCalls,
     activities,
     toolCalls,
+    blockedCalls,
+    projectReads,
     engineCalls: engineCalls.map(({ script, subcommand, status }) => ({ script, subcommand, status })),
     skillsInvoked: Array.from(skillsInvoked),
     outcome: parseRunOutcome(finalText)
@@ -1233,18 +1275,20 @@ export function parseSingleTranscript(rawContent, filePath) {
   }
 
   const lines = trimmed.split(/\r?\n/);
-  /** @type {Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean }>} */
+  /** @type {Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean, blockedByHook?: boolean }>} */
   const pendingAgySubagents = [];
 
   /**
    * Claude Code emits multiple JSONL lines with the same `message.id` as content streams.
    * Deduplicate usage by message ID while keeping maximum observed token counts per message.
-   * @type {Map<string, { model: string | null, input: number, cr: number, cw: number, out: number, tools: Map<string, string>, text: string | null }>}
+   * @type {Map<string, { model: string | null, input: number, cr: number, cw: number, out: number, tools: Map<string, string>, reads: Set<string>, text: string | null }>}
    */
   const claudeMessages = new Map();
   let claudeAnonIdx = 0;
-  /** @type {Map<string, { agentId: string | null, isError: boolean }>} Claude Code tool results keyed by tool_use_id. */
+  /** @type {Map<string, { agentId: string | null, isError: boolean, blocked: boolean }>} Claude Code tool results keyed by tool_use_id. */
   const claudeToolResults = new Map();
+  /** @type {string | null} The session folder, from the first transcript line that records one. */
+  let sessionCwd = null;
 
   let prevCodexTotals = { input: 0, cached: 0, output: 0, reasoning: 0 };
   /** @type {string | null} */
@@ -1261,6 +1305,7 @@ export function parseSingleTranscript(rawContent, filePath) {
       continue;
     }
     if (!obj || typeof obj !== 'object') continue;
+    if (sessionCwd === null && typeof obj.cwd === 'string' && obj.cwd) sessionCwd = obj.cwd;
 
     // 1. Antigravity transcript.jsonl
     if (typeof obj.step_index === 'number' && typeof obj.type === 'string') {
@@ -1328,7 +1373,7 @@ export function parseSingleTranscript(rawContent, filePath) {
       const msg = obj.message;
       const msgId = typeof msg.id === 'string' && msg.id ? msg.id : `__anon_${++claudeAnonIdx}`;
       const u = msg.usage || {};
-      const prev = claudeMessages.get(msgId) || { model: null, input: 0, cr: 0, cw: 0, out: 0, tools: new Map(), text: null };
+      const prev = claudeMessages.get(msgId) || { model: null, input: 0, cr: 0, cw: 0, out: 0, tools: new Map(), reads: new Set(), text: null };
       const rawModel = typeof msg.model === 'string' ? msg.model.trim() : '';
       if (rawModel === SYNTHETIC_MODEL) {
         // Harness-generated messages (interruptions, errors) are not model steps.
@@ -1341,6 +1386,7 @@ export function parseSingleTranscript(rawContent, filePath) {
         cw: Math.max(prev.cw, Number(u.cache_creation_input_tokens || 0)),
         out: Math.max(prev.out, Number(u.output_tokens || 0)),
         tools: prev.tools,
+        reads: prev.reads,
         text: prev.text
       });
       const entry = /** @type {NonNullable<ReturnType<typeof claudeMessages.get>>} */ (claudeMessages.get(msgId));
@@ -1358,6 +1404,10 @@ export function parseSingleTranscript(rawContent, filePath) {
             const filePath = typeof inp.file_path === 'string' ? inp.file_path : typeof inp.notebook_path === 'string' ? inp.notebook_path : null;
             if (!entry.tools.has(blockId)) {
               entry.tools.set(blockId, classifyToolCall(block.name, cmd, filePath));
+              if (READ_TOOL_NAMES.has(block.name)) {
+                const target = filePath || (typeof inp.path === 'string' && inp.path ? inp.path : null);
+                if (isProjectRead(target, sessionCwd)) entry.reads.add(blockId);
+              }
               if (cmd) {
                 for (const c of engineCallsFromCommand(cmd)) engineCalls.push({ ...c, status: 'unknown', toolUseId: blockId });
               }
@@ -1395,7 +1445,10 @@ export function parseSingleTranscript(rawContent, filePath) {
         const tur = obj.toolUseResult;
         const agentId =
           tur && typeof tur === 'object' && typeof tur.agentId === 'string' && tur.agentId ? tur.agentId : null;
-        claudeToolResults.set(block.tool_use_id, { agentId, isError: block.is_error === true });
+        const isError = block.is_error === true;
+        // A call denied by a PreToolUse hook (such as the Bibman run guard) was never executed.
+        const blocked = isError && HOOK_DENIAL_RE.test(toolResultText(block.content));
+        claudeToolResults.set(block.tool_use_id, { agentId, isError, blocked });
       }
       continue;
     }
@@ -1445,6 +1498,7 @@ export function parseSingleTranscript(rawContent, filePath) {
       if (result) {
         call.agentId = result.agentId;
         call.launchError = result.isError && !result.agentId;
+        call.blockedByHook = result.blocked;
       }
     }
     steps = claudeMessages.size;
@@ -1457,7 +1511,15 @@ export function parseSingleTranscript(rawContent, filePath) {
         outputTokens: entry.out
       });
       addActivity(activities, stepActivity(Array.from(entry.tools.values())), entry.input + entry.cw + entry.out);
-      for (const act of entry.tools.values()) countCall(act);
+      for (const [id, act] of entry.tools) {
+        const res = claudeToolResults.get(id);
+        if (res && res.blocked) {
+          blockedCalls[act] = (Object.hasOwn(blockedCalls, act) ? blockedCalls[act] : 0) + 1;
+          continue;
+        }
+        countCall(act);
+        if (entry.reads.has(id)) projectReads += 1;
+      }
     }
     for (const call of engineCalls) {
       const res = call.toolUseId ? claudeToolResults.get(call.toolUseId) : undefined;
@@ -1496,10 +1558,10 @@ function readClaudeSubagentMeta(childFile) {
  * Only launches with no identity at all (older transcripts without tool results) fall back to
  * pairing with the remaining unmatched transcripts in order. Transcripts left over after that are
  * kept with their meta labels.
- * @param {Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean }>} calls
+ * @param {Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean, blockedByHook?: boolean }>} calls
  * @param {string[]} childFiles
  * @param {{ transcriptsResolved?: boolean }} [opts]
- * @returns {{ runs: Array<{ call: { agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean }, childFile: string | null }>, failedLaunches: Array<{ agentType: string, roleLabel: string | null, reason: 'launch-error' | 'no-transcript', toolUseId: string | null }> }}
+ * @returns {{ runs: Array<{ call: { agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean, blockedByHook?: boolean }, childFile: string | null }>, failedLaunches: Array<{ agentType: string, roleLabel: string | null, reason: 'launch-error' | 'blocked-by-hook' | 'no-transcript', toolUseId: string | null }> }}
  */
 export function matchClaudeSubagents(calls, childFiles, opts = {}) {
   const transcriptsResolved = opts.transcriptsResolved === true;
@@ -1519,9 +1581,9 @@ export function matchClaudeSubagents(calls, childFiles, opts = {}) {
 
   /** @type {Set<string>} */
   const used = new Set();
-  /** @type {Array<{ call: { agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean }, childFile: string | null }>} */
+  /** @type {Array<{ call: { agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean, blockedByHook?: boolean }, childFile: string | null }>} */
   const runs = [];
-  /** @type {Array<{ agentType: string, roleLabel: string | null, reason: 'launch-error' | 'no-transcript' }>} */
+  /** @type {Array<{ agentType: string, roleLabel: string | null, reason: 'launch-error' | 'blocked-by-hook' | 'no-transcript' }>} */
   const failedLaunches = [];
 
   for (const call of calls) {
@@ -1533,7 +1595,12 @@ export function matchClaudeSubagents(calls, childFiles, opts = {}) {
     }
     if (childFile && used.has(childFile)) childFile = null;
     if (!childFile && call.launchError) {
-      failedLaunches.push({ agentType: call.agentType, roleLabel: call.roleLabel, reason: 'launch-error', toolUseId: call.toolUseId || null });
+      failedLaunches.push({
+        agentType: call.agentType,
+        roleLabel: call.roleLabel,
+        reason: call.blockedByHook ? 'blocked-by-hook' : 'launch-error',
+        toolUseId: call.toolUseId || null
+      });
       continue;
     }
     if (!childFile && call.agentId && transcriptsResolved) {
@@ -1610,11 +1677,14 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
   const transcriptsAnalyzed = [];
   /** @type {ObservedSubagentRun[]} */
   const subagents = [];
-  /** @type {Array<{ agentType: string, roleLabel: string | null, reason: 'launch-error' | 'no-transcript' }>} */
+  /** @type {Array<{ agentType: string, roleLabel: string | null, reason: 'launch-error' | 'blocked-by-hook' | 'no-transcript' }>} */
   const failedLaunches = [];
   const coordinatorActivities = emptyActivities();
   /** @type {Record<string, number>} */
   const coordinatorToolCalls = Object.create(null);
+  /** @type {Record<string, number>} */
+  const coordinatorBlockedCalls = Object.create(null);
+  let coordinatorProjectReads = 0;
   /** @type {Array<{ script: string, subcommand: string | null, status: string }>} */
   const coordinatorEngineCalls = [];
   /** @type {Set<string>} */
@@ -1650,6 +1720,10 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
     for (const [a, n] of Object.entries(parsed.toolCalls)) {
       coordinatorToolCalls[a] = (Object.hasOwn(coordinatorToolCalls, a) ? coordinatorToolCalls[a] : 0) + n;
     }
+    for (const [a, n] of Object.entries(parsed.blockedCalls)) {
+      coordinatorBlockedCalls[a] = (Object.hasOwn(coordinatorBlockedCalls, a) ? coordinatorBlockedCalls[a] : 0) + n;
+    }
+    coordinatorProjectReads += parsed.projectReads;
     coordinatorEngineCalls.push(...parsed.engineCalls);
     for (const skill of parsed.skillsInvoked) skillsInvoked.add(skill);
     for (const call of parsed.subagentCalls) {
@@ -1771,6 +1845,8 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
     contextPerStep: coordinatorContext,
     activities: coordinatorActivities,
     toolCalls: coordinatorToolCalls,
+    blockedCalls: coordinatorBlockedCalls,
+    projectReads: coordinatorProjectReads,
     engineCalls: coordinatorEngineCalls,
     skillsInvoked: Array.from(skillsInvoked),
     launches
@@ -2001,6 +2077,24 @@ export function analyzeWorkflow(declared, observed) {
         detail: 'commands other than zero-token scripts; one filtered aggregate check per wave is allowed'
       });
     }
+    if ((coord.projectReads || 0) > 0) {
+      scopeWarnings.push({
+        code: 'COORDINATOR_READS',
+        run: 'coordinator',
+        count: coord.projectReads,
+        detail: 'reads of project files; exploring belongs to explorers and verifying to the reviewer (plugin files and .bibman/ are not counted)'
+      });
+    }
+    const blocked = Object.values(coord.blockedCalls || {}).reduce((a, b) => a + b, 0);
+    if (blocked > 0) {
+      const kinds = Object.entries(coord.blockedCalls || {}).map(([a, n]) => `${a} ${n}`).join(', ');
+      scopeWarnings.push({
+        code: 'BLOCKED_BY_HOOK',
+        run: 'coordinator',
+        count: blocked,
+        detail: `attempts denied by a PreToolUse hook, never executed (${kinds})`
+      });
+    }
     /** @type {Map<string, number>} */
     const undeclared = new Map();
     for (const sub of observed.subagents) {
@@ -2079,6 +2173,7 @@ export function analyzeWorkflow(declared, observed) {
     skillsInvoked,
     workflowSkills,
     toolCalls: { coordinator: coord.toolCalls || {} },
+    blockedCalls: { coordinator: coord.blockedCalls || {} },
     activities: {
       coordinator: coord.activities || {},
       subagents: observed.subagents.map((sub) => ({

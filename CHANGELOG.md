@@ -55,6 +55,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Doctor and empty folders:** an empty folder in a bundle (for example an empty `.claude-plugin/` in an Antigravity bundle) no longer counts as a foreign manifest. Only folders that hold files are checked, the same rule the dry run uses.
 
 ### Fixed
+- **The run guard starts only on a real doctor preflight:** the hook opened a run whenever a shell command merely mentioned the doctor with its roles flag, for example inside a heredoc or a test pattern, and then blocked that session's git commands. It now reacts only to a command segment that runs `node … doctor.mjs`.
+- **`/telemetry` no longer counts blocked calls as done:** calls denied by a hook (such as the run guard) are reported as `BLOCKED_BY_HOOK`, not as coordinator edits or commands, and a denied launch is listed as `blocked-by-hook`. A new `COORDINATOR_READS` warning flags coordinator reads of project files.
+- **`/orchestrator` preflight checks every role of the plan:** the doctor example listed three roles and could be copied as is. The skill now asks for every role the run uses, and for a second check when the plan adds a role.
 - **`/telemetry` report labels:** text from transcripts (subagent descriptions, model names) is printed without control characters, so a transcript cannot add fake lines to the readable report or send terminal escape sequences.
 - **`/telemetry` baseline after a compaction or a resumed session:** the coordinator's `baseline_context` was 0 when the first record had no context, so `overhead` equaled the whole peak. The baseline is now the first step with context.
 - **`/telemetry` Layer A counted the plugin twice** when run from the plugin's source checkout with `--plugin-dir`: the same skills and agents were measured in `src/` and in the installed folder. Each skill file and agent is now counted once, preferring the installed copy.

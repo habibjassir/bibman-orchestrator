@@ -1233,3 +1233,64 @@ describe('Telemetry Workflow Signals — activity, scope, engines, quality (ADR 
     assert.equal(res.stdout.split('\n').filter((l) => l.startsWith('- High-Tier Coordinator:')).length, 1);
   });
 });
+
+describe('Telemetry Workflow Signals — hook-blocked calls and project reads (ADR 003 follow-up)', () => {
+  const line = (obj) => JSON.stringify(obj);
+  const asst = (id, content) =>
+    line({ type: 'assistant', cwd: 'C:\\work\\repo', message: { id, model: 'claude-opus-5-5', usage: { input_tokens: 5, output_tokens: 5 }, content } });
+  const tool = (id, name, input) => ({ type: 'tool_use', id, name, input });
+  const denied = (id, name) =>
+    line({
+      type: 'user',
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: id, is_error: true, content: `PreToolUse:${name} hook error: Bibman orchestration: denied` }]
+      }
+    });
+  const ok = (id) => line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } });
+
+  it('tells project reads from plugin and .bibman/ reads', () => {
+    assert.equal(telemetry.isProjectRead('C:\\work\\repo\\src\\a.js', 'C:\\work\\repo'), true);
+    assert.equal(telemetry.isProjectRead('src/a.js', 'C:\\work\\repo'), true, 'relative paths are in the project');
+    assert.equal(telemetry.isProjectRead(null, 'C:\\work\\repo'), true, 'Grep or Glob without a path searches the project');
+    assert.equal(telemetry.isProjectRead('C:\\Users\\x\\AppData\\plugin_1\\skills\\orchestrator\\SKILL.md', 'C:\\work\\repo'), false);
+    assert.equal(telemetry.isProjectRead('C:\\work\\repo\\.bibman\\reports\\WU-1.md', 'C:\\work\\repo'), false);
+    assert.equal(telemetry.isProjectRead('C:\\work\\repo-other\\a.js', 'C:\\work\\repo'), false, 'a sibling folder is not the project');
+  });
+
+  it('counts calls denied by a hook apart from executed ones, and flags project reads', () => {
+    const raw = [
+      line({ type: 'user', message: { role: 'user', content: '<command-name>/bibman-orchestrator:orchestrator</command-name>' } }),
+      asst('m1', [tool('r1', 'Read', { file_path: 'C:\\work\\repo\\CHANGELOG.md' }), tool('r2', 'Read', { file_path: 'C:\\plugin\\skills\\orchestrator\\references\\t.md' })]),
+      ok('r1'),
+      ok('r2'),
+      asst('m2', [tool('e1', 'Edit', { file_path: 'CHANGELOG.md' })]),
+      denied('e1', 'Edit'),
+      asst('m3', [tool('a1', 'Agent', { subagent_type: 'general-purpose', description: 'Review' })]),
+      denied('a1', 'Agent')
+    ].join('\n');
+    const parsed = telemetry.parseSingleTranscript(raw, 's.jsonl');
+    assert.deepEqual({ ...parsed.blockedCalls }, { edit: 1, delegation: 1 });
+    assert.equal(Object.hasOwn(parsed.toolCalls, 'edit'), false, 'a blocked edit is not an executed edit');
+    assert.equal(parsed.projectReads, 1);
+    assert.equal(parsed.subagentCalls[0].blockedByHook, true);
+
+    const dir = makeTempDir();
+    const file = path.join(dir, 's.jsonl');
+    fs.writeFileSync(file, raw);
+    const observed = telemetry.parseTranscriptTree([file], { pricing: telemetry.loadPricing(), followSubagents: false });
+    const wf = telemetry.analyzeWorkflow(telemetry.resolveDeclaredModels(REPO_ROOT), observed);
+    const codes = wf.scopeWarnings.map((w) => [w.code, w.count]);
+    assert.deepEqual(codes, [['COORDINATOR_READS', 1], ['BLOCKED_BY_HOOK', 2]]);
+    assert.match(wf.scopeWarnings[1].detail, /never executed \(edit 1, delegation 1\)/);
+  });
+
+  it('reports a launch denied by a hook as blocked-by-hook, not as a launch error', () => {
+    const dir = makeTempDir();
+    const file = path.join(dir, 's.jsonl');
+    fs.mkdirSync(path.join(dir, 's', 'subagents'), { recursive: true });
+    fs.writeFileSync(file, [asst('m1', [tool('a1', 'Agent', { subagent_type: 'general-purpose', description: 'Review' })]), denied('a1', 'Agent')].join('\n'));
+    const observed = telemetry.parseTranscriptTree([file], { pricing: telemetry.loadPricing() });
+    assert.deepEqual(observed.failedLaunches, [{ agentType: 'general-purpose', roleLabel: 'Review', reason: 'blocked-by-hook' }]);
+  });
+});

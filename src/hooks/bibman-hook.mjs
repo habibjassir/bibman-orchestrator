@@ -66,6 +66,18 @@ export function runsGit(command) {
 }
 
 /**
+ * The doctor invocation in a command, if one of its segments runs `node … doctor.mjs …`. Text that only
+ * mentions the doctor (a heredoc, an echo, a test regex) does not count.
+ * @param {string} command
+ * @returns {string | null} the segment that runs the doctor
+ */
+export function doctorInvocation(command) {
+  return (
+    segmentsOf(command).find((seg) => /^(?:node|node\.exe)\s+(?:"[^"]*doctor\.mjs"|'[^']*doctor\.mjs'|\S*doctor\.mjs)(?:\s|$)/.test(seg)) || null
+  );
+}
+
+/**
  * Decide what to do with one PreToolUse call. Pure: the caller reads the marker and the installed roles.
  * @param {HookInput} input
  * @param {{ marker: RunMarker | null, installedRoles: string[], pluginName: string, now: number }} ctx
@@ -77,9 +89,10 @@ export function decide(input, ctx) {
   const isCoordinator = !input.agent_id;
   const command = typeof toolInput.command === 'string' ? toolInput.command : '';
 
-  if (isCoordinator && tool === 'Bash' && /\bdoctor\.mjs\b/.test(command)) {
-    if (/--end-run\b/.test(command)) return { action: 'end' };
-    const m = /--roles\s+["']?([A-Za-z0-9,-]+)/.exec(command);
+  const doctor = isCoordinator && tool === 'Bash' ? doctorInvocation(command) : null;
+  if (doctor) {
+    if (/\s--end-run(?:\s|$)/.test(doctor)) return { action: 'end' };
+    const m = /\s--roles\s+["']?([A-Za-z0-9,-]+)/.exec(doctor);
     const sessionId = safeSessionId(String(input.session_id || ''));
     if (m && sessionId) {
       const roles = m[1].split(',').map((r) => r.trim()).filter(Boolean);
