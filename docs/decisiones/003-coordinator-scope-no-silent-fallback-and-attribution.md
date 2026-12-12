@@ -1,6 +1,6 @@
 # ADR 003: Coordinator scope, no silent fallback, and consumption attribution
 
-- **Status:** Proposed
+- **Status:** Accepted (increments 1–5 implemented; see `docs/budgets.md` for the re-measure)
 - **Date:** 2026-12-12
 - **Scope:**
   - what the high-tier coordinator of `/orchestrator`, `/proofstack` and `/security-audit` may do itself, and how that is enforced;

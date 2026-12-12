@@ -1,6 +1,6 @@
 # ADR 002: Cost-weighted budgets, measured calibration, and explicit plan approval
 
-- **Status:** Proposed
+- **Status:** Accepted (increments 1–3 implemented; increment 4, `telemetry watch`, optional and pending)
 - **Date:** 2026-12-11
 - **Scope:** `/telemetry` budget metrics and verdicts, the budget schema in `src/roles.json`, the `/orchestrator` approval gate, coordinator step economy, and token figures in coordinator reports.
 - **Supersedes:** none. **Affects:** `src/roles.json`, `src/skills/telemetry/` (script and `SKILL.md`), `src/skills/orchestrator/SKILL.md` and its references, `src/skills/security-audit/SKILL.md`, `docs/architecture.md`, `docs/roadmap.md`.
