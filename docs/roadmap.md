@@ -29,11 +29,22 @@ Planned capabilities and engine implementations for the skills pack.
    - done (increment 2): `/orchestrator` stops after the plan unless the run is explicitly pre-approved, and coordinators save steps;
    - done (increment 3): default budgets are calibrated from measured runs ([budgets](budgets.md)); most limits are preliminary until more runs exist;
    - recalibrate with more runs, including two implementers in one wave and the proofstack roles, and add cost limits once runs on the declared models exist.
-3. **Harden `build.mjs`:**
+3. **Coordinator scope, no silent fallback and consumption attribution ([ADR 003](decisiones/003-coordinator-scope-no-silent-fallback-and-attribution.md)):**
+   - `/telemetry` shows steps and new tokens per activity, flags `general-purpose` runs and coordinator edits, lists zero-token engine calls, and reports review verdicts, fix rounds and first-pass results;
+   - a `doctor.mjs` preflight before planning, and a role that fails to launch stops the run with the error and the fix, instead of falling back to `general-purpose`;
+   - the coordinator only plans, instructs, decides from evidence it does not produce, and runs the zero-token scripts plus one check per wave; subagent reports are capped at about 40 lines;
+   - a zero-token ship script for commits, pushes, PRs and worktree merges;
+   - Claude Code hooks that block undeclared agent types (and, if the hook input allows it, coordinator edits) during an orchestration;
+   - re-measure the calibration scenarios and recalibrate the coordinator budget.
+4. **ADR 004 (to write): evaluation and durable runs.** Not decided yet:
+   - an evaluation suite of tasks with expected results, so a skill change can be judged better or worse (Claude Code's `claude plugin eval` is a candidate);
+   - a side-by-side run of the same task on two models to measure the quality cost of cheaper agents;
+   - a run state file (plan, contracts, wave status, verdicts) so a run can resume in a new session between waves, with a small context.
+5. **Harden `build.mjs`:**
    - check that no `gate.mjs` or script path is left unrewritten after copying skills;
    - fail clearly when `--engine rust` is used for a bundle that does not ship the `proofstack-gate` binary;
    - remove the legacy `rewriteAgentFrontmatterModel` and `rewriteAgentFrontmatterForAntigravity` exports and the duplicate tool maps;
    - split `runInstall` by layout so a new harness does not touch one 250-line function;
    - present `bundle` and the release zips, not `install`, as the main path in the docs.
-4. **Homebrew Tap Publishing & Optional Windows Authenticode CA:**
+6. **Homebrew Tap Publishing & Optional Windows Authenticode CA:**
    - Publish `packaging/homebrew/proofstack-gate.rb` with tagged tarball checksums and evaluate an Authenticode signing certificate (such as Certum Open Source or Foundation sponsorship) once project adoption grows.
