@@ -106,7 +106,7 @@ Execute one wave at a time in dependency order:
 2. **Enforce Wave Boundary:** Wait for all agents in Wave N to report back before starting Wave N+1.
 3. **Integrate & Check:**
    - From each report, confirm it lists only its `Owned Files` and states that the Interface Contracts are met.
-   - Merge `isolation: "worktree"` branches in Work Unit order with `ship.mjs merge-worktree` and `"removeWorktree": true`, which removes each merged worktree and its branch (see Shipping). A conflict aborts the merge and goes to an integration unit, together with any planned shared-file wiring (barrel exports, route tables, registries). A worktree the script could not remove (uncommitted changes) is listed in the report.
+   - Before the first merge, create the run's feature branch with `ship.mjs branch` (when the plan ships a branch), so the merges land on it. Merge `isolation: "worktree"` branches in Work Unit order with `ship.mjs merge-worktree` and `"removeWorktree": true`, which removes each merged worktree and its branch (see Shipping). A conflict aborts the merge and goes to an integration unit, together with any planned shared-file wiring (barrel exports, route tables, registries). A worktree the script could not remove (uncommitted changes) is listed in the report.
    - Run the wave's **one** aggregate check yourself, filtered, before unlocking Wave N+1.
    - Keep only a 3–5 line wave summary in the main thread. If the harness supports it, compact the conversation between waves.
 4. **Failure & Re-Plan Rules:**
@@ -144,9 +144,10 @@ The mechanical git and PR steps run through the zero-token ship script, never th
 2. **Write the spec** to `.bibman/ship.json` using the Ship Spec template in [references/delegation-templates.md](references/delegation-templates.md). Take the file list from the reports. The PR title and body are text you write, in the repository's language.
 3. **Run it:**
    ```bash
-   node skills/orchestrator/scripts/ship.mjs <commit|push|pr|ship|merge-worktree> --spec .bibman/ship.json --json
+   node skills/orchestrator/scripts/ship.mjs <branch|commit|push|pr|ship|merge-worktree> --spec .bibman/ship.json --json
    ```
    `ship` runs commit, push and pr in order and stops at the first failure. Add `--dry-run` to see the planned commands without running them.
+   - **Work that arrived through worktree merges is already committed** by those merge commits. Ship it with `push` and `pr` on the branch created by `branch`. Use `commit` only for uncommitted changes, such as a docs unit run in the shared tree. A `commit` with nothing to commit is refused before it touches any branch.
 4. **Read the result:**
    - `DONE`: quote the commit, branch and PR link in the report.
    - `REFUSED` (exit 1): report the reason and stop that step. The script refuses:

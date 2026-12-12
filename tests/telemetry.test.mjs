@@ -1344,3 +1344,18 @@ describe('Telemetry quality — gate verify first attempt counts workers only (p
     assert.deepEqual(wf.quality.gateVerifyFirstAttempt, { runners: 1, passed: 1, unknown: 0 });
   });
 });
+
+describe('Telemetry quality — findings written as severity bullets (combined run finding)', () => {
+  it('counts bullets that open with a severity, in English or Spanish, besides [Tag] findings', () => {
+    const text = [
+      '**Veredicto:** PASS',
+      '- **Medio:** en build.test.mjs la aserción nunca puede fallar.',
+      '- **Bajo:** los tests de unknown dependen de os.tmpdir().',
+      '- Low: an extra option.',
+      '- `[High]` `a.js:1` — tagged finding',
+      '- **Low findings, left as follow-ups:**',
+      'Medium risk overall, not a bullet'
+    ].join('\n');
+    assert.deepEqual(telemetry.parseRunOutcome(text).findings, { critical: 0, high: 1, medium: 1, low: 2 });
+  });
+});

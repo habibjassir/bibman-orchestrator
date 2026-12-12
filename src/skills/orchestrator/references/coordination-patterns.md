@@ -43,7 +43,7 @@ Use `isolation: "worktree"` on the `Agent` tool when parallel implementers need 
 ### Wave-Boundary Merge Procedure
 Before unlocking Wave N+1:
 1. **Check Scope From the Reports:** each report lists its changed paths and its branch. A path outside its `Owned Files` goes to the reviewer or a fix brief; the coordinator does not open the diffs.
-2. **Merge in Deterministic Order:** run `ship.mjs merge-worktree` with `"removeWorktree": true` once per worktree branch, in Work Unit order (`WU-1`, then `WU-2`, ...). Each merge is a merge commit.
+2. **Merge in Deterministic Order:** when the plan ships a branch, first create it with `ship.mjs branch`. Then run `ship.mjs merge-worktree` with `"removeWorktree": true` once per worktree branch, in Work Unit order (`WU-1`, then `WU-2`, ...). Each merge is a merge commit.
 3. **Send Conflicts to an Integration Unit:** a conflict makes the script abort the merge and name the conflicted files. Brief one `implementer` to resolve them against the frozen Interface Contracts, then merge again.
 4. **Run Integrated Check:** run the wave's one aggregate check on the merged tree before spawning Wave N+1.
 5. **Clean Up:** `removeWorktree` removes each merged worktree and deletes its branch, never forced. A worktree with uncommitted changes is kept, and the script reports why. List kept worktrees in the final report. A discarded attempt (for example a retry after a wrong base) is never merged; name its worktree in the report so it can be removed.
