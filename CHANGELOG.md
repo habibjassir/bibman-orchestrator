@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **`/telemetry` shows where each run spent its steps ([ADR 003](docs/decisiones/003-coordinator-scope-no-silent-fallback-and-attribution.md), increment 1).** A new "Workflow Signals" section reports:
+  - steps and new tokens per activity (delegating, editing, git and PRs, commands, zero-token scripts, reading, bookkeeping, answering) for the coordinator and every subagent;
+  - warnings when the coordinator of `/orchestrator`, `/proofstack` or `/security-audit` edits files, runs git or runs commands itself, and when subagents run as `general-purpose` instead of a declared role;
+  - every zero-token script call (`doctor`, `gate`, `audit-scan`, `facts`, `telemetry`) with its exit status, and the calls a skill was expected to make but did not;
+  - review verdicts, findings by severity, a launch timeline and fix rounds. These are signals, not a quality score.
+
 ### Changed
 - **Default run budgets from measured runs ([ADR 002](docs/decisiones/002-cost-weighted-budgets-and-explicit-plan-approval.md), increment 3):**
   - `/telemetry` now judges the coordinator and the explorer, implementer, reviewer, verifier, security-scout and security-auditor roles against step and new-token limits measured on real runs. A breach is reported, never enforced.
@@ -25,6 +32,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Doctor and empty folders:** an empty folder in a bundle (for example an empty `.claude-plugin/` in an Antigravity bundle) no longer counts as a foreign manifest. Only folders that hold files are checked, the same rule the dry run uses.
 
 ### Fixed
+- **`/telemetry` report labels:** text from transcripts (subagent descriptions, model names) is printed without control characters, so a transcript cannot add fake lines to the readable report or send terminal escape sequences.
 - **`/telemetry` baseline after a compaction or a resumed session:** the coordinator's `baseline_context` was 0 when the first record had no context, so `overhead` equaled the whole peak. The baseline is now the first step with context.
 - **`/telemetry` Layer A counted the plugin twice** when run from the plugin's source checkout with `--plugin-dir`: the same skills and agents were measured in `src/` and in the installed folder. Each skill file and agent is now counted once, preferring the installed copy.
 - **Doctor on a bundle installed from the Claude desktop app:** the app rewrites agent frontmatter lists without indentation (`- Read` instead of `  - Read`). `scripts/doctor.mjs` read those lists as empty and reported `INVALID_BUNDLE` ("declares no tools") for every agent. It now accepts both forms.

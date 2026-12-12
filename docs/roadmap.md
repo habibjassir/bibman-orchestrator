@@ -30,7 +30,7 @@ Planned capabilities and engine implementations for the skills pack.
    - done (increment 3): default budgets are calibrated from measured runs ([budgets](budgets.md)); most limits are preliminary until more runs exist;
    - recalibrate with more runs, including two implementers in one wave and the proofstack roles, and add cost limits once runs on the declared models exist.
 3. **Coordinator scope, no silent fallback and consumption attribution ([ADR 003](decisiones/003-coordinator-scope-no-silent-fallback-and-attribution.md)):**
-   - `/telemetry` shows steps and new tokens per activity, flags `general-purpose` runs and coordinator edits, lists zero-token engine calls, and reports review verdicts, fix rounds and first-pass results;
+   - done (increment 1): `/telemetry` shows steps and new tokens per activity, flags `general-purpose` runs and coordinator edits, lists zero-token engine calls, and reports review verdicts, fix rounds and the first `gate.mjs verify` attempt (acceptance commands wait for increment 2);
    - a `doctor.mjs` preflight before planning, and a role that fails to launch stops the run with the error and the fix, instead of falling back to `general-purpose`;
    - the coordinator only plans, instructs, decides from evidence it does not produce, and runs the zero-token scripts plus one check per wave; subagent reports are capped at about 40 lines;
    - a zero-token ship script for commits, pushes, PRs and worktree merges;

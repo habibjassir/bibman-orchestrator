@@ -70,7 +70,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  *   steps: number,
  *   usage: TokenUsage,
  *   usageByModel?: Record<string, TokenUsage>,
- *   contextPerStep?: number[]
+ *   contextPerStep?: number[],
+ *   activities?: Record<string, { steps: number, newTokens: number }>,
+ *   engineCalls?: Array<{ script: string, subcommand: string | null, status: string }>,
+ *   outcome?: { verdict: string, findings: { critical: number, high: number, medium: number, low: number } } | null
  * } & Partial<RunCostFields>} ObservedSubagentRun
  * @typedef {{
  *   transcriptsAnalyzed: string[],
@@ -80,7 +83,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  *     steps: number,
  *     usage: TokenUsage,
  *     usageByModel?: Record<string, TokenUsage>,
- *     contextPerStep?: number[]
+ *     contextPerStep?: number[],
+ *     activities?: Record<string, { steps: number, newTokens: number }>,
+ *     engineCalls?: Array<{ script: string, subcommand: string | null, status: string }>,
+ *     skillsInvoked?: string[],
+ *     launches?: Array<{ agentType: string, roleLabel: string | null, launchError: boolean }>
  *   } & Partial<RunCostFields>,
  *   subagents: ObservedSubagentRun[],
  *   failedLaunches: Array<{ agentType: string, roleLabel: string | null, reason: 'launch-error' | 'no-transcript' }>,
@@ -936,6 +943,179 @@ function unwrapArgString(value) {
 }
 
 /**
+ * Activities a model step is attributed to (ADR 003, T1). A step that calls several tools counts once,
+ * under the first activity of this list it touched: work that should be delegated ranks above reading.
+ */
+export const STEP_ACTIVITIES = Object.freeze([
+  'delegation',
+  'edit',
+  'git',
+  'command',
+  'engine',
+  'read',
+  'bookkeeping',
+  'other',
+  'answer'
+]);
+
+const DELEGATION_TOOLS = new Set(['agent', 'task', 'sendmessage', 'invoke_subagent']);
+const EDIT_TOOLS = new Set([
+  'edit', 'write', 'multiedit', 'notebookedit', 'apply_patch',
+  'write_file', 'edit_file', 'write_to_file', 'replace_file_content', 'multi_replace_file_content'
+]);
+const READ_TOOLS = new Set([
+  'read', 'grep', 'glob', 'ls', 'webfetch', 'websearch',
+  'read_file', 'view_file', 'list_dir', 'grep_search', 'find_by_name', 'codebase_search', 'view_code_item',
+  'read_url_content', 'search_web'
+]);
+const SHELL_TOOLS = new Set(['bash', 'powershell', 'run_command', 'shell', 'exec_command', 'local_shell']);
+const BOOKKEEPING_TOOLS = new Set([
+  'todowrite', 'toolsearch', 'skill', 'taskcreate', 'taskupdate', 'tasklist', 'taskget', 'task_boundary',
+  'schedulewakeup', 'monitor'
+]);
+
+/** Zero-token deterministic scripts shipped with the skills (ADR 003, T3). */
+export const ENGINE_SCRIPTS = Object.freeze(['doctor.mjs', 'gate.mjs', 'audit-scan.mjs', 'facts.mjs', 'telemetry.mjs']);
+const ENGINE_CALL_RE = /\b(doctor|gate|audit-scan|facts|telemetry)\.mjs\b["']?(?:\s+([a-z][a-z-]*))?/g;
+
+/**
+ * Zero-token script calls inside one shell command, in order.
+ * @param {string} command
+ * @returns {Array<{ script: string, subcommand: string | null }>}
+ */
+export function engineCallsFromCommand(command) {
+  /** @type {Array<{ script: string, subcommand: string | null }>} */
+  const calls = [];
+  if (typeof command !== 'string') return calls;
+  for (const m of command.matchAll(ENGINE_CALL_RE)) {
+    calls.push({ script: `${m[1]}.mjs`, subcommand: m[2] || null });
+  }
+  return calls;
+}
+
+/**
+ * Activity of one tool call. Shell commands are split into git/PR work, zero-token engine runs, and other commands.
+ * @param {string} toolName
+ * @param {string | null} [command] the shell command, for shell tools
+ * @returns {string} one of STEP_ACTIVITIES except 'answer'
+ */
+export function classifyToolCall(toolName, command = null) {
+  const name = String(toolName || '').trim().toLowerCase();
+  if (DELEGATION_TOOLS.has(name)) return 'delegation';
+  if (EDIT_TOOLS.has(name)) return 'edit';
+  if (SHELL_TOOLS.has(name)) {
+    const cmd = String(command || '');
+    if (/(?:^|[\s;&|(])(?:git|gh)\s/.test(cmd)) return 'git';
+    if (engineCallsFromCommand(cmd).length > 0 && !hasNonEngineCommand(cmd)) return 'engine';
+    return 'command';
+  }
+  if (READ_TOOLS.has(name)) return 'read';
+  if (BOOKKEEPING_TOOLS.has(name) || name.startsWith('mcp__ccd_')) return 'bookkeeping';
+  if (name === 'subagenthandback') return 'answer';
+  return 'other';
+}
+
+/**
+ * True when a shell command does more than run zero-token scripts: each `&&`, `;` or `|` segment that runs
+ * a program other than an engine (or a harmless helper) counts. Variable assignments and `cd` are ignored.
+ * @param {string} cmd
+ */
+function hasNonEngineCommand(cmd) {
+  const segments = cmd.split(/&&|\|\||;|\n/).map((s) => s.trim()).filter(Boolean);
+  return segments.some((seg) => {
+    const first = seg.split('|')[0].trim();
+    if (/^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)$/.test(first)) return false;
+    if (/^(?:cd|export|set|echo)\b/.test(first)) return false;
+    return !/\b(?:doctor|gate|audit-scan|facts|telemetry)\.mjs\b/.test(first);
+  });
+}
+
+/**
+ * Activity of one step from all the tools it called (none means the step only answered).
+ * @param {string[]} activities
+ */
+export function stepActivity(activities) {
+  if (activities.length === 0) return 'answer';
+  for (const a of STEP_ACTIVITIES) {
+    if (activities.includes(a)) return a;
+  }
+  return 'other';
+}
+
+const VERDICT_RE =
+  /(?:Verdict|Veredicto)\W{0,6}(APPROVE|CHANGES(?:_| )REQUESTED|PASS|FAIL|SEALED|REJECTED|ALL_LAWS_HOLD|GATE_FAILED|CLEAN|FINDINGS_CONFIRMED)\b/gi;
+
+/**
+ * Verdict and findings by severity from a subagent's final message (reviewer, verifier and auditor formats).
+ * @param {string | null} text
+ * @returns {{ verdict: string, findings: { critical: number, high: number, medium: number, low: number } } | null}
+ */
+export function parseRunOutcome(text) {
+  if (typeof text !== 'string' || !text) return null;
+  let verdict = null;
+  for (const m of text.matchAll(VERDICT_RE)) verdict = m[1].toUpperCase().replace(' ', '_');
+  if (!verdict) return null;
+  const count = (sev) => (text.match(new RegExp(`\\[${sev}\\]`, 'gi')) || []).length;
+  return {
+    verdict,
+    findings: { critical: count('Critical'), high: count('High'), medium: count('Medium'), low: count('Low') }
+  };
+}
+
+/**
+ * Skills named in one transcript line: a Skill tool call, or a slash command in a user message.
+ * @param {unknown} content
+ * @returns {string[]} bare skill names (plugin prefix removed)
+ */
+function skillsFromUserContent(content) {
+  const texts = typeof content === 'string'
+    ? [content]
+    : Array.isArray(content)
+      ? content.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text)
+      : [];
+  /** @type {string[]} */
+  const found = [];
+  for (const t of texts) {
+    for (const m of t.matchAll(/<command-name>\/?([^<\s]+)<\/command-name>/g)) found.push(bareName(m[1]));
+  }
+  return found;
+}
+
+/** @param {string} name */
+function bareName(name) {
+  const trimmed = String(name).trim().replace(/^\//, '');
+  return trimmed.slice(trimmed.lastIndexOf(':') + 1);
+}
+
+/**
+ * Remove control characters from a label printed in the human report, so transcript text cannot forge
+ * report lines or send terminal escape sequences (the JSON output escapes them already).
+ * @param {unknown} value
+ */
+export function sanitizeLabel(value) {
+  // eslint-disable-next-line no-control-regex
+  return String(value ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
+}
+
+/** @returns {Record<string, { steps: number, newTokens: number }>} */
+function emptyActivities() {
+  /** @type {Record<string, { steps: number, newTokens: number }>} */
+  const out = Object.create(null);
+  return out;
+}
+
+/**
+ * @param {Record<string, { steps: number, newTokens: number }>} dst
+ * @param {string} activity
+ * @param {number} newTokens
+ */
+function addActivity(dst, activity, newTokens) {
+  if (!Object.hasOwn(dst, activity)) dst[activity] = { steps: 0, newTokens: 0 };
+  dst[activity].steps += 1;
+  dst[activity].newTokens += newTokens;
+}
+
+/**
  * Parse a single transcript file across Antigravity, Claude Code, Codex CLI, and Gemini CLI formats.
  * @param {string} rawContent
  * @param {string} filePath
@@ -946,7 +1126,11 @@ function unwrapArgString(value) {
  *   usage: TokenUsage,
  *   usageByModel: Record<string, TokenUsage>,
  *   contextPerStep: number[],
- *   subagentCalls: Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean }>
+ *   subagentCalls: Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean }>,
+ *   activities: Record<string, { steps: number, newTokens: number }>,
+ *   engineCalls: Array<{ script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown' }>,
+ *   skillsInvoked: string[],
+ *   outcome: ReturnType<typeof parseRunOutcome>
  * }}
  */
 export function parseSingleTranscript(rawContent, filePath) {
@@ -975,10 +1159,31 @@ export function parseSingleTranscript(rawContent, filePath) {
   let harness = 'unknown';
   /** @type {Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean }>} */
   const subagentCalls = [];
+  /** Steps and new tokens per activity (Claude Code and Antigravity, which record tool calls per step). */
+  const activities = emptyActivities();
+  /** @type {Array<{ script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown', toolUseId?: string | null }>} */
+  const engineCalls = [];
+  /** @type {Set<string>} */
+  const skillsInvoked = new Set();
+  /** @type {string | null} Text of the last model message that had text: a subagent's final report. */
+  let finalText = null;
+  const result = () => ({
+    harness,
+    observedModels: Array.from(models),
+    steps,
+    usage,
+    usageByModel,
+    contextPerStep,
+    subagentCalls,
+    activities,
+    engineCalls: engineCalls.map(({ script, subcommand, status }) => ({ script, subcommand, status })),
+    skillsInvoked: Array.from(skillsInvoked),
+    outcome: parseRunOutcome(finalText)
+  });
 
   const trimmed = rawContent.trim();
   if (!trimmed) {
-    return { harness, observedModels: [], steps: 0, usage, usageByModel, contextPerStep, subagentCalls };
+    return result();
   }
 
   // Check full JSON document first (Gemini CLI session-*.json)
@@ -1002,7 +1207,7 @@ export function parseSingleTranscript(rawContent, filePath) {
             });
           }
         }
-        return { harness, observedModels: Array.from(models), steps, usage, usageByModel, contextPerStep, subagentCalls };
+        return result();
       }
     } catch {
       // Not a single JSON object; proceed as JSONL
@@ -1016,7 +1221,7 @@ export function parseSingleTranscript(rawContent, filePath) {
   /**
    * Claude Code emits multiple JSONL lines with the same `message.id` as content streams.
    * Deduplicate usage by message ID while keeping maximum observed token counts per message.
-   * @type {Map<string, { model: string | null, input: number, cr: number, cw: number, out: number }>}
+   * @type {Map<string, { model: string | null, input: number, cr: number, cw: number, out: number, tools: Map<string, string>, text: string | null }>}
    */
   const claudeMessages = new Map();
   let claudeAnonIdx = 0;
@@ -1053,6 +1258,22 @@ export function parseSingleTranscript(rawContent, filePath) {
           outputTokens: Number(obj.output_tokens || 0),
           thinkingTokens: Number(obj.thinking_tokens || 0)
         });
+        /** @type {string[]} */
+        const stepActs = [];
+        if (Array.isArray(obj.tool_calls)) {
+          for (const tc of obj.tool_calls) {
+            if (!tc || typeof tc.name !== 'string') continue;
+            const args = tc.args && typeof tc.args === 'object' ? tc.args : {};
+            const cmd = unwrapArgString(args.CommandLine) || unwrapArgString(args.command) || unwrapArgString(args.Command);
+            stepActs.push(classifyToolCall(tc.name, cmd));
+            if (cmd) for (const c of engineCallsFromCommand(cmd)) engineCalls.push({ ...c, status: 'unknown' });
+          }
+        }
+        addActivity(
+          activities,
+          stepActivity(stepActs),
+          Number(obj.input_tokens || 0) + Number(obj.cache_creation_tokens || 0) + Number(obj.output_tokens || 0) + Number(obj.thinking_tokens || 0)
+        );
         if (Array.isArray(obj.tool_calls)) {
           for (const tc of obj.tool_calls) {
             if (tc && tc.name === 'invoke_subagent' && tc.args) {
@@ -1086,7 +1307,7 @@ export function parseSingleTranscript(rawContent, filePath) {
       const msg = obj.message;
       const msgId = typeof msg.id === 'string' && msg.id ? msg.id : `__anon_${++claudeAnonIdx}`;
       const u = msg.usage || {};
-      const prev = claudeMessages.get(msgId) || { model: null, input: 0, cr: 0, cw: 0, out: 0 };
+      const prev = claudeMessages.get(msgId) || { model: null, input: 0, cr: 0, cw: 0, out: 0, tools: new Map(), text: null };
       const rawModel = typeof msg.model === 'string' ? msg.model.trim() : '';
       if (rawModel === SYNTHETIC_MODEL) {
         // Harness-generated messages (interruptions, errors) are not model steps.
@@ -1097,11 +1318,34 @@ export function parseSingleTranscript(rawContent, filePath) {
         input: Math.max(prev.input, Number(u.input_tokens || 0)),
         cr: Math.max(prev.cr, Number(u.cache_read_input_tokens || 0)),
         cw: Math.max(prev.cw, Number(u.cache_creation_input_tokens || 0)),
-        out: Math.max(prev.out, Number(u.output_tokens || 0))
+        out: Math.max(prev.out, Number(u.output_tokens || 0)),
+        tools: prev.tools,
+        text: prev.text
       });
+      const entry = /** @type {NonNullable<ReturnType<typeof claudeMessages.get>>} */ (claudeMessages.get(msgId));
 
       if (Array.isArray(msg.content)) {
         for (const block of msg.content) {
+          if (block && block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
+            entry.text = block.text;
+            finalText = block.text;
+          }
+          if (block && block.type === 'tool_use' && typeof block.name === 'string') {
+            const blockId = typeof block.id === 'string' ? block.id : `__tool_${entry.tools.size}`;
+            const inp = block.input && typeof block.input === 'object' ? block.input : {};
+            const cmd = typeof inp.command === 'string' ? inp.command : null;
+            if (!entry.tools.has(blockId)) {
+              entry.tools.set(blockId, classifyToolCall(block.name, cmd));
+              if (cmd) {
+                for (const c of engineCallsFromCommand(cmd)) engineCalls.push({ ...c, status: 'unknown', toolUseId: blockId });
+              }
+              if (block.name === 'Skill' && typeof inp.skill === 'string') skillsInvoked.add(bareName(inp.skill));
+              // Claude Code subagents can deliver their final report through a hand-back tool instead of text.
+              if (block.name === 'SubagentHandback' && typeof inp.message === 'string' && inp.message.trim()) {
+                finalText = inp.message;
+              }
+            }
+          }
           if (block && block.type === 'tool_use' && (block.name === 'Agent' || block.name === 'Task')) {
             const inp = block.input || {};
             subagentCalls.push({
@@ -1119,6 +1363,9 @@ export function parseSingleTranscript(rawContent, filePath) {
       continue;
     }
 
+    if (obj.type === 'user' && obj.message) {
+      for (const skill of skillsFromUserContent(obj.message.content)) skillsInvoked.add(skill);
+    }
     // Claude Code tool results: map each Agent/Task launch to its agentId, or flag a failed launch.
     if (obj.type === 'user' && obj.message && Array.isArray(obj.message.content)) {
       for (const block of obj.message.content) {
@@ -1187,18 +1434,15 @@ export function parseSingleTranscript(rawContent, filePath) {
         cacheWriteTokens: entry.cw,
         outputTokens: entry.out
       });
+      addActivity(activities, stepActivity(Array.from(entry.tools.values())), entry.input + entry.cw + entry.out);
+    }
+    for (const call of engineCalls) {
+      const res = call.toolUseId ? claudeToolResults.get(call.toolUseId) : undefined;
+      if (res) call.status = res.isError ? 'error' : 'ok';
     }
   }
 
-  return {
-    harness,
-    observedModels: Array.from(models),
-    steps,
-    usage,
-    usageByModel,
-    contextPerStep,
-    subagentCalls
-  };
+  return result();
 }
 
 /**
@@ -1232,7 +1476,7 @@ function readClaudeSubagentMeta(childFile) {
  * @param {Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean }>} calls
  * @param {string[]} childFiles
  * @param {{ transcriptsResolved?: boolean }} [opts]
- * @returns {{ runs: Array<{ call: { agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean }, childFile: string | null }>, failedLaunches: Array<{ agentType: string, roleLabel: string | null, reason: 'launch-error' | 'no-transcript' }> }}
+ * @returns {{ runs: Array<{ call: { agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean }, childFile: string | null }>, failedLaunches: Array<{ agentType: string, roleLabel: string | null, reason: 'launch-error' | 'no-transcript', toolUseId: string | null }> }}
  */
 export function matchClaudeSubagents(calls, childFiles, opts = {}) {
   const transcriptsResolved = opts.transcriptsResolved === true;
@@ -1266,11 +1510,11 @@ export function matchClaudeSubagents(calls, childFiles, opts = {}) {
     }
     if (childFile && used.has(childFile)) childFile = null;
     if (!childFile && call.launchError) {
-      failedLaunches.push({ agentType: call.agentType, roleLabel: call.roleLabel, reason: 'launch-error' });
+      failedLaunches.push({ agentType: call.agentType, roleLabel: call.roleLabel, reason: 'launch-error', toolUseId: call.toolUseId || null });
       continue;
     }
     if (!childFile && call.agentId && transcriptsResolved) {
-      failedLaunches.push({ agentType: call.agentType, roleLabel: call.roleLabel, reason: 'no-transcript' });
+      failedLaunches.push({ agentType: call.agentType, roleLabel: call.roleLabel, reason: 'no-transcript', toolUseId: call.toolUseId || null });
       continue;
     }
     if (childFile) used.add(childFile);
@@ -1345,6 +1589,24 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
   const subagents = [];
   /** @type {Array<{ agentType: string, roleLabel: string | null, reason: 'launch-error' | 'no-transcript' }>} */
   const failedLaunches = [];
+  const coordinatorActivities = emptyActivities();
+  /** @type {Array<{ script: string, subcommand: string | null, status: string }>} */
+  const coordinatorEngineCalls = [];
+  /** @type {Set<string>} */
+  const skillsInvoked = new Set();
+  /** @type {Array<{ agentType: string, roleLabel: string | null, launchError: boolean, toolUseId?: string | null }>} Subagent launches in order. */
+  const launches = [];
+  /**
+   * @param {Record<string, { steps: number, newTokens: number }>} dst
+   * @param {Record<string, { steps: number, newTokens: number }>} src
+   */
+  const mergeActivities = (dst, src) => {
+    for (const [a, v] of Object.entries(src)) {
+      if (!Object.hasOwn(dst, a)) dst[a] = { steps: 0, newTokens: 0 };
+      dst[a].steps += v.steps;
+      dst[a].newTokens += v.newTokens;
+    }
+  };
 
   for (const rawPath of transcriptPaths) {
     const absPath = path.resolve(rawPath);
@@ -1359,6 +1621,17 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
     addUsage(coordinatorUsage, parsed.usage);
     mergeByModel(coordinatorByModel, parsed.usageByModel);
     coordinatorContext.push(...parsed.contextPerStep);
+    mergeActivities(coordinatorActivities, parsed.activities);
+    coordinatorEngineCalls.push(...parsed.engineCalls);
+    for (const skill of parsed.skillsInvoked) skillsInvoked.add(skill);
+    for (const call of parsed.subagentCalls) {
+      launches.push({
+        agentType: call.agentType,
+        roleLabel: call.roleLabel,
+        launchError: call.launchError === true,
+        toolUseId: call.toolUseId || null
+      });
+    }
 
     if (parsed.harness === 'antigravity') {
       for (const call of parsed.subagentCalls) {
@@ -1391,6 +1664,9 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
             subRun.usage = childParsed.usage;
             subRun.usageByModel = childParsed.usageByModel;
             subRun.contextPerStep = childParsed.contextPerStep;
+            subRun.activities = childParsed.activities;
+            subRun.engineCalls = childParsed.engineCalls;
+            subRun.outcome = childParsed.outcome;
             transcriptsAnalyzed.push(formatPath(childPath, opts));
           }
         }
@@ -1406,7 +1682,11 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
       const matched = matchClaudeSubagents(parsed.subagentCalls, childFiles, {
         transcriptsResolved: followSubagents && fs.existsSync(subDir)
       });
-      for (const failed of matched.failedLaunches) failedLaunches.push(failed);
+      for (const failed of matched.failedLaunches) {
+        failedLaunches.push({ agentType: failed.agentType, roleLabel: failed.roleLabel, reason: failed.reason });
+        // A launch that left no transcript never ran: it is not part of the launch timeline.
+        for (const l of launches) if (failed.toolUseId && l.toolUseId === failed.toolUseId) l.launchError = true;
+      }
       for (const { call, childFile } of matched.runs) {
         /** @type {ObservedSubagentRun} */
         const subRun = {
@@ -1427,6 +1707,9 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
           subRun.usage = childParsed.usage;
           subRun.usageByModel = childParsed.usageByModel;
           subRun.contextPerStep = childParsed.contextPerStep;
+          subRun.activities = childParsed.activities;
+          subRun.engineCalls = childParsed.engineCalls;
+          subRun.outcome = childParsed.outcome;
           transcriptsAnalyzed.push(formatPath(childFile, opts));
         }
         subagents.push(subRun);
@@ -1455,7 +1738,11 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
     steps: coordinatorSteps,
     usage: coordinatorUsage,
     usageByModel: coordinatorByModel,
-    contextPerStep: coordinatorContext
+    contextPerStep: coordinatorContext,
+    activities: coordinatorActivities,
+    engineCalls: coordinatorEngineCalls,
+    skillsInvoked: Array.from(skillsInvoked),
+    launches
   };
   const coordinator = { ...coordinatorRun, ...runCostFields(coordinatorRun, pricing) };
   const pricedSubagents = subagents.map((sub) => ({ ...sub, ...runCostFields(sub, pricing) }));
@@ -1605,6 +1892,177 @@ export function reconcileModels(declared, observed, opts = {}) {
       ...budgetFields(declared.coordinatorHighTier.budget, observed ? observed.coordinator : null, pricing)
     },
     subagentInvocations
+  };
+}
+
+/** Skills whose coordinator is bound by the scope rules of ADR 003. */
+export const WORKFLOW_SKILLS = Object.freeze(['orchestrator', 'proofstack', 'security-audit']);
+
+/**
+ * Zero-token calls each workflow skill is expected to make (ADR 003, T3). `/orchestrator` gains its
+ * `doctor.mjs` preflight with the skill change of ADR 003 increment 2.
+ * @type {Readonly<Record<string, ReadonlyArray<{ script: string, subcommand: string | null }>>>}
+ */
+export const EXPECTED_ENGINE_CALLS = Object.freeze({
+  'security-audit': [{ script: 'audit-scan.mjs', subcommand: 'preflight' }],
+  proofstack: [
+    { script: 'gate.mjs', subcommand: 'verify' },
+    { script: 'gate.mjs', subcommand: 'check-receipt' }
+  ]
+});
+
+const REVIEW_ROLES = new Set(['reviewer', 'formal-auditor']);
+const WORK_ROLES = new Set(['implementer', 'worker-lite']);
+const FIX_LABEL_RE = /\b(?:fix|fixes|remediat\w*|corrige\w*|arregl\w*)\b/i;
+
+/**
+ * Kind of a launch for the quality signals. Declared roles are used as they are; a `general-purpose`
+ * launch is guessed from its description, since that is all the transcript says about it. Implementation
+ * counts as a fix only when its description says so: the transcript does not otherwise tell a fix from new work.
+ * @param {string} agentType
+ * @param {string | null} roleLabel
+ * @returns {'review' | 'fix' | 'work' | 'other'}
+ */
+function launchKind(agentType, roleLabel) {
+  const role = bareName(agentType);
+  const label = String(roleLabel || '');
+  if (REVIEW_ROLES.has(role) || (role === 'general-purpose' && /review/i.test(label))) return 'review';
+  const implementsWork = WORK_ROLES.has(role) || (role === 'general-purpose' && !/verif|explor|audit|scout|research/i.test(label));
+  if (!implementsWork) return 'other';
+  return FIX_LABEL_RE.test(label) ? 'fix' : 'work';
+}
+
+/**
+ * Workflow signals derived from an observed transcript tree (ADR 003): steps and new tokens per activity,
+ * scope warnings, zero-token engine calls against what each skill expects, and basic quality signals.
+ * @param {DeclaredModelsConfig} declared
+ * @param {ObservedTranscriptTree | null} observed
+ */
+export function analyzeWorkflow(declared, observed) {
+  if (!observed) return null;
+  const coord = observed.coordinator;
+  const skillsInvoked = coord.skillsInvoked || [];
+  const workflowSkills = skillsInvoked.filter((s) => WORKFLOW_SKILLS.includes(s));
+  const bound = workflowSkills.length > 0;
+
+  /** @type {Array<{ code: string, run: string, count?: number, detail: string }>} */
+  const scopeWarnings = [];
+  if (bound) {
+    const acts = coord.activities || {};
+    const steps = (/** @type {string} */ a) => (Object.hasOwn(acts, a) ? acts[a].steps : 0);
+    if (steps('edit') > 0) {
+      scopeWarnings.push({ code: 'COORDINATOR_EDITS', run: 'coordinator', count: steps('edit'), detail: 'edits belong to a subagent' });
+    }
+    if (steps('git') > 0) {
+      scopeWarnings.push({ code: 'COORDINATOR_GIT', run: 'coordinator', count: steps('git'), detail: 'git and PR work belongs to a subagent or the ship script' });
+    }
+    if (steps('command') > 0) {
+      scopeWarnings.push({
+        code: 'COORDINATOR_COMMANDS',
+        run: 'coordinator',
+        count: steps('command'),
+        detail: 'commands other than zero-token scripts; one filtered aggregate check per wave is allowed'
+      });
+    }
+    /** @type {Map<string, number>} */
+    const undeclared = new Map();
+    for (const sub of observed.subagents) {
+      if (!Object.hasOwn(declared.roles, bareName(sub.agentType))) {
+        undeclared.set(sub.agentType, (undeclared.get(sub.agentType) || 0) + 1);
+      }
+    }
+    for (const [agentType, count] of undeclared) {
+      scopeWarnings.push({
+        code: 'UNDECLARED_AGENT_TYPE',
+        run: agentType,
+        count,
+        detail: 'not a declared role; it runs on whatever model it inherits'
+      });
+    }
+  }
+
+  /** @type {Array<{ script: string, subcommand: string | null, status: string, runner: string }>} */
+  const engineCalls = [
+    ...(coord.engineCalls || []).map((c) => ({ ...c, runner: 'coordinator' })),
+    ...observed.subagents.flatMap((sub) =>
+      (sub.engineCalls || []).map((c) => ({ ...c, runner: `${sub.agentType}${sub.roleLabel ? ` [${sub.roleLabel}]` : ''}` }))
+    )
+  ];
+  const expected = workflowSkills.flatMap((skill) =>
+    (Object.hasOwn(EXPECTED_ENGINE_CALLS, skill) ? EXPECTED_ENGINE_CALLS[skill] : []).map((e) => ({
+      skill,
+      script: e.script,
+      subcommand: e.subcommand,
+      observed: engineCalls.some((c) => c.script === e.script && (e.subcommand === null || c.subcommand === e.subcommand))
+    }))
+  );
+
+  const reviews = observed.subagents
+    .filter((sub) => sub.outcome)
+    .map((sub) => ({ agentType: sub.agentType, roleLabel: sub.roleLabel, ...sub.outcome }));
+  // Launch timeline, with each review's verdict: `fix x7 -> review CHANGES_REQUESTED -> fix x2 -> review APPROVE`.
+  // A fix round is a review that asked for changes and was followed by implementation before the next review.
+  const launches = (coord.launches || []).filter((l) => !l.launchError);
+  /** @type {Map<string, string>} */
+  const verdictByLabel = new Map();
+  for (const r of reviews) if (r.roleLabel) verdictByLabel.set(r.roleLabel, r.verdict);
+  /** @type {Array<{ kind: 'fix' | 'work' | 'review' | 'other', count: number, verdict?: string | null }>} */
+  const timeline = [];
+  for (const l of launches) {
+    const kind = launchKind(l.agentType, l.roleLabel);
+    const last = timeline[timeline.length - 1];
+    if (kind !== 'review' && last && last.kind === kind) {
+      last.count += 1;
+    } else {
+      timeline.push({
+        kind,
+        count: 1,
+        ...(kind === 'review' ? { verdict: (l.roleLabel && verdictByLabel.get(l.roleLabel)) || null } : {})
+      });
+    }
+  }
+  let fixRounds = 0;
+  timeline.forEach((t, i) => {
+    if (t.kind !== 'review' || !['CHANGES_REQUESTED', 'FAIL', 'REJECTED'].includes(String(t.verdict))) return;
+    const rest = timeline.slice(i + 1);
+    const nextReview = rest.findIndex((x) => x.kind === 'review');
+    if ((nextReview < 0 ? rest : rest.slice(0, nextReview)).some((x) => x.kind === 'fix')) fixRounds += 1;
+  });
+  // gate.mjs verify: did each runner's first attempt pass? Only meaningful when the harness reports exit status.
+  /** @type {Map<string, string>} */
+  const firstVerifyByRunner = new Map();
+  for (const c of engineCalls) {
+    if (c.script === 'gate.mjs' && c.subcommand === 'verify' && !firstVerifyByRunner.has(c.runner)) {
+      firstVerifyByRunner.set(c.runner, c.status);
+    }
+  }
+  const firstVerify = Array.from(firstVerifyByRunner.values());
+
+  return {
+    skillsInvoked,
+    workflowSkills,
+    activities: {
+      coordinator: coord.activities || {},
+      subagents: observed.subagents.map((sub) => ({
+        agentType: sub.agentType,
+        roleLabel: sub.roleLabel,
+        activities: sub.activities || {}
+      }))
+    },
+    scopeWarnings,
+    engines: { calls: engineCalls, expected },
+    quality: {
+      reviews,
+      reviewLaunches: launches.filter((l) => launchKind(l.agentType, l.roleLabel) === 'review').length,
+      timeline,
+      fixRounds,
+      gateVerifyFirstAttempt: {
+        runners: firstVerify.length,
+        passed: firstVerify.filter((s) => s === 'ok').length,
+        unknown: firstVerify.filter((s) => s === 'unknown').length
+      },
+      acceptanceFirstPass: 'NOT_MEASURED'
+    }
   };
 }
 
@@ -1790,6 +2248,8 @@ function renderHumanReport(payload) {
     lines.push('');
   }
 
+  if (payload.workflow) lines.push(...renderWorkflow(payload.workflow), '');
+
   if ((payload.mode === 'tokens' || payload.mode === 'report') && payload.offlineOverhead) {
     const off = payload.offlineOverhead;
     lines.push(`### Offline Token Overhead (estimated, window=${off.contextWindow})`);
@@ -1856,7 +2316,90 @@ function renderHumanReport(payload) {
     }
   }
 
-  return lines.join('\n').trimEnd() + '\n';
+  // Each line is sanitized on its own, so a transcript label cannot add or erase report lines.
+  return lines.map(sanitizeLabel).join('\n').trimEnd() + '\n';
+}
+
+/**
+ * `delegation 27/412000 · edit 3/9000 …`: steps and new tokens per activity, non-zero only, in STEP_ACTIVITIES order.
+ * @param {Record<string, { steps: number, newTokens: number }>} acts
+ */
+function activityLabel(acts) {
+  const parts = STEP_ACTIVITIES.filter((a) => Object.hasOwn(acts, a) && acts[a].steps > 0).map(
+    (a) => `${a}=${acts[a].steps} steps/${acts[a].newTokens} new`
+  );
+  return parts.length > 0 ? parts.join(' | ') : 'n/a (harness records no tool calls per step)';
+}
+
+/**
+ * Lines of the "Workflow Signals" section (ADR 003).
+ * @param {NonNullable<ReturnType<typeof analyzeWorkflow>>} wf
+ * @returns {string[]}
+ */
+function renderWorkflow(wf) {
+  const lines = ['### Workflow Signals (derived from transcripts)'];
+  lines.push(`- Skills invoked: ${wf.skillsInvoked.join(', ') || 'none detected'}`);
+  lines.push('- Steps and new tokens per activity:');
+  lines.push(`  - coordinator: ${activityLabel(wf.activities.coordinator)}`);
+  for (const sub of wf.activities.subagents) {
+    lines.push(`  - ${sub.agentType}${sub.roleLabel ? ` [${sub.roleLabel}]` : ''}: ${activityLabel(sub.activities)}`);
+  }
+  if (wf.workflowSkills.length === 0) {
+    lines.push('- Scope: not checked (no /orchestrator, /proofstack or /security-audit run detected)');
+  } else if (wf.scopeWarnings.length === 0) {
+    lines.push('- Scope: CLEAN');
+  } else {
+    lines.push(`- Scope warnings (${wf.scopeWarnings.length}):`);
+    for (const w of wf.scopeWarnings) {
+      lines.push(`  - ${w.code} ${w.run}${w.count !== undefined ? ` x${w.count}` : ''}: ${w.detail}`);
+    }
+  }
+  if (wf.engines.calls.length === 0) {
+    lines.push('- Zero-token engines: no calls');
+  } else {
+    /** @type {Map<string, { n: number, ok: number, error: number }>} */
+    const grouped = new Map();
+    for (const c of wf.engines.calls) {
+      const key = `${c.script}${c.subcommand ? ` ${c.subcommand}` : ''} (${c.runner})`;
+      const g = grouped.get(key) || { n: 0, ok: 0, error: 0 };
+      g.n += 1;
+      if (c.status === 'ok') g.ok += 1;
+      if (c.status === 'error') g.error += 1;
+      grouped.set(key, g);
+    }
+    lines.push(`- Zero-token engines (${wf.engines.calls.length} call(s)):`);
+    for (const [key, g] of grouped) {
+      lines.push(`  - ${key} x${g.n} | ok=${g.ok} error=${g.error} unknown=${g.n - g.ok - g.error}`);
+    }
+  }
+  for (const e of wf.engines.expected.filter((x) => !x.observed)) {
+    lines.push(`  - MISSING expected call for /${e.skill}: ${e.script}${e.subcommand ? ` ${e.subcommand}` : ''}`);
+  }
+  const q = wf.quality;
+  lines.push('- Quality signals (signals, not a score):');
+  if (q.reviews.length === 0) {
+    lines.push('  - verdicts: none found');
+  } else {
+    for (const r of q.reviews) {
+      lines.push(
+        `  - ${r.agentType}${r.roleLabel ? ` [${r.roleLabel}]` : ''}: ${r.verdict} | findings critical=${r.findings.critical} high=${r.findings.high} medium=${r.findings.medium} low=${r.findings.low}`
+      );
+    }
+  }
+  if (q.timeline.length > 0) {
+    const steps = q.timeline.map((t) =>
+      t.kind === 'review' ? `review${t.verdict ? ` ${t.verdict}` : ''}` : `${t.kind}${t.count > 1 ? ` x${t.count}` : ''}`
+    );
+    lines.push(`  - launches: ${steps.join(' -> ')}`);
+  }
+  lines.push(`  - review launches=${q.reviewLaunches} | fix rounds=${q.fixRounds} (reviews that asked for changes, followed by fixes)`);
+  if (q.gateVerifyFirstAttempt.runners > 0) {
+    lines.push(
+      `  - gate.mjs verify first attempt: passed ${q.gateVerifyFirstAttempt.passed} of ${q.gateVerifyFirstAttempt.runners}${q.gateVerifyFirstAttempt.unknown > 0 ? ` (${q.gateVerifyFirstAttempt.unknown} without exit status)` : ''}`
+    );
+  }
+  lines.push('  - acceptance commands first pass: NOT_MEASURED (plans do not declare acceptance commands yet)');
+  return lines;
 }
 
 function printUsage() {
@@ -1935,6 +2478,7 @@ export function main(argv) {
     if (subcommand === 'models') {
       const declared = resolveDeclaredModels(workspaceDir, { preset: flags.preset, redact });
       const reconciliation = reconcileModels(declared, observed, { pricing });
+      const workflow = analyzeWorkflow(declared, observed);
       const out = {
         schemaVersion: '1.0',
         declared,
@@ -1946,12 +2490,13 @@ export function main(argv) {
               subagents: observed.subagents
             }
           : null,
-        reconciliation
+        reconciliation,
+        workflow
       };
       if (jsonOut) {
         process.stdout.write(JSON.stringify(out, null, 2) + '\n');
       } else {
-        process.stdout.write(renderHumanReport({ mode: 'models', declared, reconciliation }));
+        process.stdout.write(renderHumanReport({ mode: 'models', declared, reconciliation, workflow }));
       }
       return 0;
     }
@@ -1973,11 +2518,13 @@ export function main(argv) {
 
     const declared = resolveDeclaredModels(workspaceDir, { preset: flags.preset, redact });
     const reconciliation = reconcileModels(declared, observed, { pricing });
+    const workflow = analyzeWorkflow(declared, observed);
     const offlineOverhead = analyzeOfflineOverhead(workspaceDir, { contextWindow, redact, pluginDirs });
     const out = {
       schemaVersion: '1.0',
       declared,
       reconciliation,
+      workflow,
       offlineOverhead,
       observedUsage: observed
     };
@@ -1989,6 +2536,7 @@ export function main(argv) {
           mode: 'report',
           declared,
           reconciliation,
+          workflow,
           offlineOverhead,
           observedUsage: observed
         })
