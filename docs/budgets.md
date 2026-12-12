@@ -75,6 +75,28 @@ The proofstack roles (`lawgiver`, `worker-lite`, `formal-auditor`) have no budge
 
 Target: **about 6 coordinator steps per wave**, plus the planning steps. The single-task runs used 9 steps for one exploration wave and 12 for an implementation wave plus a review wave. The two-increment build averaged about 30 steps per wave.
 
+## Re-measure after ADR 003
+
+[ADR 003](decisiones/003-coordinator-scope-no-silent-fallback-and-attribution.md) limits the coordinator to planning, briefs, zero-token scripts and one check per wave. It also adds a doctor preflight, the `ship.mjs` script, and a guard hook in the Claude bundle. The same task (one implementer adds three tests, one reviewer checks them) was run three times on 2026-12-11 and 2026-12-12, each with a development build of the Claude bundle:
+
+| Build | Coordinator steps | Coordinator steps by activity | Coordinator new tokens | Coordinator est. cost | Run est. cost | Scope warnings |
+|---|---|---|---|---|---|---|
+| Before ADR 003 | 12 | delegation 2, command 4, bookkeeping 3, answer 3 | 47,944 | $0.51 | $0.66 | 4 commands (doctor preflight missing) |
+| Increment 2 (scope, preflight) | 10 | delegation 2, engine 1, bookkeeping 4, answer 3 | 60,292 | $0.56 | $0.71 | 1 git call (`git status` inside the check) |
+| Increments 2–4, plus a local commit through `ship.mjs` | 12 | delegation 2, engine 4, bookkeeping 3, answer 3 | 53,532 | $0.58 | $0.72 | 1 command (the allowed check) |
+
+The implementer and reviewer runs barely changed (Sonnet, 23–25k and 19–20k new tokens). In the last run:
+- the guard hook started with the preflight and ended with `--end-run`;
+- the commit went through `ship.mjs`;
+- the coordinator made no edits and typed no git.
+
+What this shows, and what it does not:
+
+- **On a one-file task, the rules cost a little more than they save.** The coordinator now reads a template and the doctor output, and it runs the preflight, the ship step and the end of the run as separate steps. Those three are `engine` work at zero tokens of their own, but each step still re-reads the context.
+- **The largest coordinator cost is now the harness's own bookkeeping:** 29–41k new tokens per run for the task list and turn wrap-up, which the skills do not control.
+- **The savings ADR 003 targets are in long runs.** In the two-increment build, 118 coordinator steps were git (62), other commands (54) and edits (2), and each re-read about 288k tokens. Those are now delegated, run through `ship.mjs`, or blocked by the hook. No long run has been measured with the new rules yet.
+- **The coordinator limits stay as they are** (73 steps, 570k new tokens, 155k overhead). All three runs are well within them, and a single small task gives no reason to move a limit set by a long build. They are recalibrated after the next measured multi-wave run.
+
 ## Recalibrating
 
 1. Run the scenario with the Claude bundle and a pre-approved plan (`--approved`).

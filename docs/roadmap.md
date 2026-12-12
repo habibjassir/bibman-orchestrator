@@ -35,7 +35,8 @@ Planned capabilities and engine implementations for the skills pack.
    - first-pass results of acceptance commands: `/telemetry` cannot yet link a command to the plan's criterion;
    - done (increment 3): a zero-token ship script (`ship.mjs`) for commits, pushes, PRs and worktree merges, with fixed refusals, used by the `/orchestrator` coordinator instead of typing git commands;
    - done (increment 4): a Claude Code `PreToolUse` hook in the Claude bundle that, during an orchestration run (from the doctor preflight to `doctor.mjs --end-run`), blocks undeclared agent types, coordinator edits outside `.bibman/`, and `git` or `gh` typed by the coordinator; the hook input's `agent_id` tells subagents apart, so they are never blocked;
-   - re-measure the calibration scenarios and recalibrate the coordinator budget.
+   - done (increment 5): the implementer scenario was re-measured with each build ([budgets](budgets.md#re-measure-after-adr-003)). The coordinator now does only its own work. On a one-file task that costs slightly more, about $0.72 against $0.66 estimated, so the coordinator limits stay until a multi-wave run is measured under the new rules;
+   - measure a multi-wave run (several implementers, a fix round, a commit) under ADR 003 and recalibrate the coordinator budget from it.
 4. **ADR 004 (to write): evaluation and durable runs.** Not decided yet:
    - an evaluation suite of tasks with expected results, so a skill change can be judged better or worse (Claude Code's `claude plugin eval` is a candidate);
    - a side-by-side run of the same task on two models to measure the quality cost of cheaper agents;
