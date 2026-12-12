@@ -72,6 +72,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  *   usageByModel?: Record<string, TokenUsage>,
  *   contextPerStep?: number[],
  *   activities?: Record<string, { steps: number, newTokens: number }>,
+ *   toolCalls?: Record<string, number>,
  *   engineCalls?: Array<{ script: string, subcommand: string | null, status: string }>,
  *   outcome?: { verdict: string, findings: { critical: number, high: number, medium: number, low: number } } | null
  * } & Partial<RunCostFields>} ObservedSubagentRun
@@ -85,6 +86,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  *     usageByModel?: Record<string, TokenUsage>,
  *     contextPerStep?: number[],
  *     activities?: Record<string, { steps: number, newTokens: number }>,
+ *     toolCalls?: Record<string, number>,
  *     engineCalls?: Array<{ script: string, subcommand: string | null, status: string }>,
  *     skillsInvoked?: string[],
  *     launches?: Array<{ agentType: string, roleLabel: string | null, launchError: boolean }>
@@ -1133,6 +1135,7 @@ function addActivity(dst, activity, newTokens) {
  *   contextPerStep: number[],
  *   subagentCalls: Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean }>,
  *   activities: Record<string, { steps: number, newTokens: number }>,
+ *   toolCalls: Record<string, number>,
  *   engineCalls: Array<{ script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown' }>,
  *   skillsInvoked: string[],
  *   outcome: ReturnType<typeof parseRunOutcome>
@@ -1166,6 +1169,15 @@ export function parseSingleTranscript(rawContent, filePath) {
   const subagentCalls = [];
   /** Steps and new tokens per activity (Claude Code and Antigravity, which record tool calls per step). */
   const activities = emptyActivities();
+  /**
+   * Tool calls per activity. A step that launches a subagent and runs a command counts once in `activities`
+   * (as delegation), but both calls count here, so scope checks miss nothing.
+   * @type {Record<string, number>}
+   */
+  const toolCalls = Object.create(null);
+  const countCall = (/** @type {string} */ activity) => {
+    toolCalls[activity] = (Object.hasOwn(toolCalls, activity) ? toolCalls[activity] : 0) + 1;
+  };
   /** @type {Array<{ script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown', toolUseId?: string | null }>} */
   const engineCalls = [];
   /** @type {Set<string>} */
@@ -1181,6 +1193,7 @@ export function parseSingleTranscript(rawContent, filePath) {
     contextPerStep,
     subagentCalls,
     activities,
+    toolCalls,
     engineCalls: engineCalls.map(({ script, subcommand, status }) => ({ script, subcommand, status })),
     skillsInvoked: Array.from(skillsInvoked),
     outcome: parseRunOutcome(finalText)
@@ -1271,7 +1284,9 @@ export function parseSingleTranscript(rawContent, filePath) {
             const args = tc.args && typeof tc.args === 'object' ? tc.args : {};
             const cmd = unwrapArgString(args.CommandLine) || unwrapArgString(args.command) || unwrapArgString(args.Command);
             const target = unwrapArgString(args.TargetFile) || unwrapArgString(args.AbsolutePath) || unwrapArgString(args.path);
-            stepActs.push(classifyToolCall(tc.name, cmd, target));
+            const act = classifyToolCall(tc.name, cmd, target);
+            stepActs.push(act);
+            countCall(act);
             if (cmd) for (const c of engineCallsFromCommand(cmd)) engineCalls.push({ ...c, status: 'unknown' });
           }
         }
@@ -1442,6 +1457,7 @@ export function parseSingleTranscript(rawContent, filePath) {
         outputTokens: entry.out
       });
       addActivity(activities, stepActivity(Array.from(entry.tools.values())), entry.input + entry.cw + entry.out);
+      for (const act of entry.tools.values()) countCall(act);
     }
     for (const call of engineCalls) {
       const res = call.toolUseId ? claudeToolResults.get(call.toolUseId) : undefined;
@@ -1597,6 +1613,8 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
   /** @type {Array<{ agentType: string, roleLabel: string | null, reason: 'launch-error' | 'no-transcript' }>} */
   const failedLaunches = [];
   const coordinatorActivities = emptyActivities();
+  /** @type {Record<string, number>} */
+  const coordinatorToolCalls = Object.create(null);
   /** @type {Array<{ script: string, subcommand: string | null, status: string }>} */
   const coordinatorEngineCalls = [];
   /** @type {Set<string>} */
@@ -1629,6 +1647,9 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
     mergeByModel(coordinatorByModel, parsed.usageByModel);
     coordinatorContext.push(...parsed.contextPerStep);
     mergeActivities(coordinatorActivities, parsed.activities);
+    for (const [a, n] of Object.entries(parsed.toolCalls)) {
+      coordinatorToolCalls[a] = (Object.hasOwn(coordinatorToolCalls, a) ? coordinatorToolCalls[a] : 0) + n;
+    }
     coordinatorEngineCalls.push(...parsed.engineCalls);
     for (const skill of parsed.skillsInvoked) skillsInvoked.add(skill);
     for (const call of parsed.subagentCalls) {
@@ -1672,6 +1693,7 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
             subRun.usageByModel = childParsed.usageByModel;
             subRun.contextPerStep = childParsed.contextPerStep;
             subRun.activities = childParsed.activities;
+            subRun.toolCalls = childParsed.toolCalls;
             subRun.engineCalls = childParsed.engineCalls;
             subRun.outcome = childParsed.outcome;
             transcriptsAnalyzed.push(formatPath(childPath, opts));
@@ -1715,6 +1737,7 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
           subRun.usageByModel = childParsed.usageByModel;
           subRun.contextPerStep = childParsed.contextPerStep;
           subRun.activities = childParsed.activities;
+          subRun.toolCalls = childParsed.toolCalls;
           subRun.engineCalls = childParsed.engineCalls;
           subRun.outcome = childParsed.outcome;
           transcriptsAnalyzed.push(formatPath(childFile, opts));
@@ -1747,6 +1770,7 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
     usageByModel: coordinatorByModel,
     contextPerStep: coordinatorContext,
     activities: coordinatorActivities,
+    toolCalls: coordinatorToolCalls,
     engineCalls: coordinatorEngineCalls,
     skillsInvoked: Array.from(skillsInvoked),
     launches
@@ -1960,19 +1984,20 @@ export function analyzeWorkflow(declared, observed) {
   /** @type {Array<{ code: string, run: string, count?: number, detail: string }>} */
   const scopeWarnings = [];
   if (bound) {
-    const acts = coord.activities || {};
-    const steps = (/** @type {string} */ a) => (Object.hasOwn(acts, a) ? acts[a].steps : 0);
-    if (steps('edit') > 0) {
-      scopeWarnings.push({ code: 'COORDINATOR_EDITS', run: 'coordinator', count: steps('edit'), detail: 'edits belong to a subagent' });
+    // Counted per tool call, not per step: a command run in the same step as a launch still counts.
+    const calls = coord.toolCalls || {};
+    const callsOf = (/** @type {string} */ a) => (Object.hasOwn(calls, a) ? calls[a] : 0);
+    if (callsOf('edit') > 0) {
+      scopeWarnings.push({ code: 'COORDINATOR_EDITS', run: 'coordinator', count: callsOf('edit'), detail: 'edits belong to a subagent' });
     }
-    if (steps('git') > 0) {
-      scopeWarnings.push({ code: 'COORDINATOR_GIT', run: 'coordinator', count: steps('git'), detail: 'git and PR work belongs to a subagent or the ship script' });
+    if (callsOf('git') > 0) {
+      scopeWarnings.push({ code: 'COORDINATOR_GIT', run: 'coordinator', count: callsOf('git'), detail: 'git and PR work belongs to a subagent or the ship script' });
     }
-    if (steps('command') > 0) {
+    if (callsOf('command') > 0) {
       scopeWarnings.push({
         code: 'COORDINATOR_COMMANDS',
         run: 'coordinator',
-        count: steps('command'),
+        count: callsOf('command'),
         detail: 'commands other than zero-token scripts; one filtered aggregate check per wave is allowed'
       });
     }
@@ -2053,6 +2078,7 @@ export function analyzeWorkflow(declared, observed) {
   return {
     skillsInvoked,
     workflowSkills,
+    toolCalls: { coordinator: coord.toolCalls || {} },
     activities: {
       coordinator: coord.activities || {},
       subagents: observed.subagents.map((sub) => ({
@@ -2363,7 +2389,8 @@ function renderWorkflow(wf) {
   } else {
     lines.push(`- Scope warnings (${wf.scopeWarnings.length}):`);
     for (const w of wf.scopeWarnings) {
-      lines.push(`  - ${w.code} ${w.run}${w.count !== undefined ? ` x${w.count}` : ''}: ${w.detail}`);
+      const unit = w.code === 'UNDECLARED_AGENT_TYPE' ? 'run(s)' : 'call(s)';
+      lines.push(`  - ${w.code} ${w.run}${w.count !== undefined ? ` x${w.count} ${unit}` : ''}: ${w.detail}`);
     }
   }
   if (wf.engines.calls.length === 0) {
