@@ -657,7 +657,7 @@ describe('Telemetry Budgets — OVER_BUDGET per role and coordinator (schema v2,
     // Calibrated defaults from roles.json (docs/budgets.md).
     assert.deepEqual(declared.coordinatorHighTier.budget, { maxSteps: 73, maxNewTokens: 570000, maxOverheadAboveBaselineTokens: 155000 });
     assert.deepEqual(declared.roles['security-scout'].budget, { maxSteps: 7, maxNewTokens: 40000 });
-    assert.equal(declared.roles['lawgiver'].budget, null);
+    assert.deepEqual(declared.roles['lawgiver'].budget, { maxSteps: 18, maxNewTokens: 95000 });
     // Fixed budgets below keep this test about the verdict, not about the current defaults.
     declared.coordinatorHighTier.budget = null;
     declared.roles['security-auditor'].budget = { maxSteps: 10, maxTotalTokens: 250000 };
@@ -724,7 +724,7 @@ describe('Telemetry Budgets — OVER_BUDGET per role and coordinator (schema v2,
     const declared = telemetry.resolveDeclaredModels(ws);
     assert.deepEqual(declared.coordinatorHighTier.budget, { maxSteps: 30 });
     assert.deepEqual(declared.roles['security-scout'].budget, { maxSteps: 5 });
-    assert.equal(declared.roles['security-auditor'].budget.maxNewTokens, 50000, 'falls back to roles.json');
+    assert.equal(declared.roles['security-auditor'].budget.maxNewTokens, 65000, 'falls back to roles.json');
 
     manifest.roles['security-scout'].budget = { maxSteps: -1 };
     fs.writeFileSync(path.join(ws, '.agents', 'roles.json'), JSON.stringify(manifest), 'utf8');
@@ -1325,5 +1325,22 @@ describe('Telemetry engine calls — only real runs, known subcommands, honest s
     ].join('\n');
     const parsed = telemetry.parseSingleTranscript(raw, 's.jsonl');
     assert.deepEqual(parsed.engineCalls.map((c) => c.status), ['error', 'unknown', 'unknown']);
+  });
+});
+
+describe('Telemetry quality — gate verify first attempt counts workers only (proofstack run finding)', () => {
+  it('ignores the lawgiver verify run that fails before the code exists', () => {
+    const observed = {
+      coordinator: { skillsInvoked: ['proofstack'], toolCalls: {}, activities: {}, engineCalls: [], launches: [] },
+      subagents: [
+        { agentType: 'bibman-orchestrator:lawgiver', roleLabel: 'laws', engineCalls: [{ script: 'gate.mjs', subcommand: 'verify', status: 'error' }] },
+        { agentType: 'bibman-orchestrator:worker-lite', roleLabel: 'impl', engineCalls: [
+          { script: 'gate.mjs', subcommand: 'verify', status: 'ok' },
+          { script: 'gate.mjs', subcommand: 'verify', status: 'error' }
+        ] }
+      ]
+    };
+    const wf = telemetry.analyzeWorkflow(telemetry.resolveDeclaredModels(REPO_ROOT), /** @type {any} */ (observed));
+    assert.deepEqual(wf.quality.gateVerifyFirstAttempt, { runners: 1, passed: 1, unknown: 0 });
   });
 });

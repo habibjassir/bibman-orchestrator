@@ -55,6 +55,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Doctor and empty folders:** an empty folder in a bundle (for example an empty `.claude-plugin/` in an Antigravity bundle) no longer counts as a foreign manifest. Only folders that hold files are checked, the same rule the dry run uses.
 
 ### Fixed
+- **The run guard also blocks git chained to the preflight:** a command that starts an orchestration run and also runs `git` or `gh` is denied, so the preflight cannot carry git past the guard. Git chained to the end of a run is still allowed.
+- **`ship.mjs` hardening (from a `/security-audit` run on it, verdict CLEAN):** a remote name can no longer start with `-`, and credentials that `git` or `gh` echo in errors (`user:token@` in URLs, GitHub tokens) are hidden.
+- **`/telemetry` quality signal:** the first `gate.mjs verify` attempt counts only workers (`worker-lite`, `implementer`). A lawgiver's verify before the code exists is expected to fail and is no longer counted.
+- **Budgets:** the security-auditor limit is recalibrated with a third run (65k new tokens), and `lawgiver`, `worker-lite` and `formal-auditor` get preliminary budgets from the first `/proofstack` run. An unpriced total now says why (Haiku is left out of `pricing.json` on purpose).
 - **Worktrees of subagents start from the default branch:** Claude Code creates them from `main` (or the repository's default branch), not from the branch the run works on. `/orchestrator` now asks every worktree brief to merge the run's branch first, which in a measured run would have saved a whole wave.
 - **Worktree cleanup:** `ship.mjs merge-worktree` accepts `"removeWorktree": true`. After a successful merge it removes that worktree and deletes its branch, never forced. A worktree with uncommitted changes is kept and reported.
 - **`/telemetry` engine calls:**
