@@ -137,7 +137,9 @@ describe('Shipping through ship.mjs (ADR 003, increment 3)', () => {
   it('ships only when asked, from a spec, and never works around a refusal', () => {
     assert.match(skill, /### Shipping \(Commits, Pushes, Pull Requests, Worktree Merges\)/);
     assert.match(skill, /Pushing and opening a PR publish work, so neither is ever implied\./);
-    assert.match(skill, /node skills\/orchestrator\/scripts\/ship\.mjs <commit\|push\|pr\|ship\|merge-worktree> --spec \.bibman\/ship\.json --json/);
+    assert.match(skill, /node skills\/orchestrator\/scripts\/ship\.mjs <branch\|commit\|push\|pr\|ship\|merge-worktree> --spec \.bibman\/ship\.json --json/);
+    assert.match(skill, /\*\*Work that arrived through worktree merges is already committed\*\*/);
+    assert.match(skill, /create the run's feature branch with `ship\.mjs branch`/);
     assert.match(skill, /Never work around a refusal with your own git commands\./);
     assert.match(templates, /## 7\. Ship Spec \(`\.bibman\/ship\.json`, for `ship\.mjs`\)/);
     assert.match(checklist, /went through `ship\.mjs` and its result is quoted; no refusal was worked around/);

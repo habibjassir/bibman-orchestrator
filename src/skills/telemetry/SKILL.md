@@ -76,7 +76,7 @@ Format the output into two clear sections without leaking unredacted `<HOME>` wo
      - A subcommand is shown only when the script accepts it.
      - The exit status belongs to the whole command, so it is `unknown` when the command ran more than that one script. A call the skill was expected to make and did not is printed as `MISSING` (all three: `doctor.mjs`; `/security-audit`: `audit-scan.mjs preflight`; `/proofstack`: `gate.mjs verify` and `check-receipt`).
    - **Quality signals, not a score:**
-     - each review's verdict and findings by severity, read from the subagent's final report;
+     - each review's verdict and findings by severity, read from the subagent's final report (`[High]` tags, or bullets that open with the severity, in English or Spanish);
      - the launch timeline (`work`, `fix`, `review` with its verdict);
      - fix rounds (reviews that asked for changes and were followed by fixes);
      - the first attempt of `gate.mjs verify`.

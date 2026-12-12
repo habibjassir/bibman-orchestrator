@@ -161,11 +161,24 @@ describe('ship.mjs — git steps in a temporary repository', () => {
     assert.match(runShip(repo, env, 'push', { protectedBranches: ['develop'] }).out.error, /"develop" is protected/);
   });
 
-  it('reports nothing to commit instead of creating an empty commit', () => {
+  it('reports nothing to commit before touching any branch', () => {
     const { repo, env } = makeRepo();
     const res = runShip(repo, env, 'commit', { message: 'x', files: ['a.txt'], branch: 'f/empty' });
     assert.equal(res.status, 1);
-    assert.match(res.out.error, /Nothing to commit/);
+    assert.match(res.out.error, /Nothing to commit.*already committed: ship it with push and pr/);
+    assert.equal(git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'], env), 'develop', 'still on the original branch');
+    assert.equal(spawnSync('git', ['rev-parse', '--verify', '--quiet', 'refs/heads/f/empty'], { cwd: repo, env }).status, 1, 'no branch created');
+  });
+
+  it('creates the run branch with the branch step, and refuses a protected one', () => {
+    const { repo, env } = makeRepo();
+    const res = runShip(repo, env, 'branch', { branch: 'feature/run' });
+    assert.equal(res.status, 0, JSON.stringify(res.out));
+    assert.deepEqual(res.out.steps[0], { step: 'branch', branch: 'feature/run', from: 'develop' });
+    assert.equal(git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'], env), 'feature/run');
+    assert.equal(runShip(repo, env, 'branch', { branch: 'feature/run' }).status, 0, 'switching to an existing branch is fine');
+    assert.match(runShip(repo, env, 'branch', { branch: 'main' }).out.error, /"main" is protected/);
+    assert.equal(runShip(repo, env, 'branch', {}).status, 2, 'branch needs "branch"');
   });
 
   it('merges a worktree branch with a merge commit and aborts cleanly on a conflict', () => {

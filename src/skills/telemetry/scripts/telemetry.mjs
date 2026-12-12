@@ -1110,10 +1110,22 @@ export function parseRunOutcome(text) {
   let verdict = null;
   for (const m of text.matchAll(VERDICT_RE)) verdict = m[1].toUpperCase().replace(' ', '_');
   if (!verdict) return null;
-  const count = (sev) => (text.match(new RegExp(`\\[${sev}\\]`, 'gi')) || []).length;
+  // A finding is either tagged `[High]` (the reviewer template) or a bullet that opens with the severity,
+  // such as `- **Medium:** …` or `- Bajo: …`, in English or Spanish.
+  /** @param {string} names */
+  const count = (names) => {
+    const tag = new RegExp(`\\[(?:${names})\\]`, 'gi');
+    const bullet = new RegExp(`^\\s*(?:[-*]|\\d+\\.)\\s*\\**\\s*(?:${names})\\s*\\**\\s*[:\u2014\u2013-]`, 'i');
+    return text.split(/\r?\n/).reduce((n, line) => n + ((line.match(tag) || []).length || (bullet.test(line) ? 1 : 0)), 0);
+  };
   return {
     verdict,
-    findings: { critical: count('Critical'), high: count('High'), medium: count('Medium'), low: count('Low') }
+    findings: {
+      critical: count('Critical|Cr[ií]tico|Cr[ií]tica'),
+      high: count('High|Alto|Alta'),
+      medium: count('Medium|Medio|Media'),
+      low: count('Low|Bajo|Baja')
+    }
   };
 }
 

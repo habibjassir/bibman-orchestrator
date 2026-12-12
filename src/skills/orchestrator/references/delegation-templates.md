@@ -280,7 +280,7 @@ Write only the keys the step needs. Unknown keys are a spec error.
 
 | Key | Used by | Meaning |
 | :--- | :--- | :--- |
-| `branch` | `commit`, `push` | Feature branch to commit on. It is created from the current branch if missing. Protected branches are refused. |
+| `branch` | `branch`, `commit`, `push` | Feature branch of the run. `branch` creates it from the current branch (or switches to it) before worktree merges; `commit` creates it the same way. Protected branches are refused. |
 | `message` | `commit` | Commit message. |
 | `files` | `commit` | Exactly the files to commit, from the reports. A folder covers the files under it. `.bibman/` is refused. |
 | `remote` | `push` | Remote name, `origin` by default. |

@@ -12,7 +12,7 @@
  *   - uses the configured git identity and refuses when there is none;
  *   - merges worktree branches with a merge commit and aborts cleanly on a conflict.
  *
- * Subcommands: commit | push | pr | ship (commit, push, pr) | merge-worktree
+ * Subcommands: branch | commit | push | pr | ship (commit, push, pr) | merge-worktree
  * Usage: node ship.mjs <subcommand> --spec <file.json> [--dry-run] [--json]
  * Exit codes: 0 = done, 1 = refused or a git/gh step failed, 2 = usage or spec error.
  */
@@ -49,7 +49,7 @@ export class Refusal extends Error {
   }
 }
 
-export const SUBCOMMANDS = Object.freeze(['commit', 'push', 'pr', 'ship', 'merge-worktree']);
+export const SUBCOMMANDS = Object.freeze(['branch', 'commit', 'push', 'pr', 'ship', 'merge-worktree']);
 const SPEC_KEYS = Object.freeze([
   'branch',
   'message',
@@ -162,6 +162,7 @@ export function normalizeSpec(raw) {
 export function requireFields(subcommand, spec) {
   /** @type {Record<string, Array<keyof ShipSpec>>} */
   const needs = {
+    branch: ['branch'],
     commit: ['message', 'files'],
     push: [],
     pr: ['base', 'title', 'body'],
@@ -266,6 +267,13 @@ export function doCommit(ctx, log, spec) {
   const staged = gitRead(ctx, log, ['diff', '--cached', '--name-only', '-z']).split('\0').filter(Boolean);
   const extra = staged.filter((f) => !inSpec(f));
   if (extra.length > 0) throw new Refusal(`Files outside the spec are already staged: ${extra.join(', ')}`);
+  // Refuse before creating or switching branches, so a refused commit changes nothing.
+  const changed = gitRead(ctx, log, ['status', '--porcelain', '-z', '--untracked-files=all', '--', ...files]);
+  if (!changed) {
+    throw new Refusal(
+      'Nothing to commit: the listed files have no changes. Work merged from worktrees is already committed: ship it with push and pr.'
+    );
+  }
 
   const branch = ensureBranch(ctx, log, spec);
   gitWrite(ctx, log, ['add', '--', ...files]);
@@ -278,6 +286,19 @@ export function doCommit(ctx, log, spec) {
   gitWrite(ctx, log, ['commit', '-m', /** @type {string} */ (spec.message)], env);
   const sha = ctx.dryRun ? null : gitRead(ctx, log, ['rev-parse', '--short', 'HEAD']);
   return { step: 'commit', branch, files: after, commit: sha, identity: { name, email } };
+}
+
+/**
+ * Create the run's feature branch from the current branch, or switch to it, before work is merged into it.
+ * Protected branches are refused.
+ * @param {RunContext} ctx
+ * @param {PlannedCommand[]} log
+ * @param {ShipSpec} spec
+ */
+export function doBranch(ctx, log, spec) {
+  const from = currentBranch(ctx, log);
+  const branch = ensureBranch(ctx, log, spec);
+  return { step: 'branch', branch, from };
 }
 
 /**
@@ -396,7 +417,8 @@ export function runShip(subcommand, spec, ctx) {
   const steps = [];
   const plan = subcommand === 'ship' ? ['commit', 'push', 'pr'] : [subcommand];
   for (const step of plan) {
-    if (step === 'commit') steps.push(doCommit(ctx, commands, spec));
+    if (step === 'branch') steps.push(doBranch(ctx, commands, spec));
+    else if (step === 'commit') steps.push(doCommit(ctx, commands, spec));
     else if (step === 'push') steps.push(doPush(ctx, commands, spec));
     else if (step === 'pr') steps.push(doPr(ctx, commands, spec));
     else steps.push(doMergeWorktree(ctx, commands, spec));
@@ -415,7 +437,7 @@ export function main(argv, opts = {}) {
   let dryRun = false;
   /** @type {string | undefined} */
   let specPath;
-  const usage = 'Usage: ship.mjs <commit|push|pr|ship|merge-worktree> --spec <file.json> [--dry-run] [--json]';
+  const usage = 'Usage: ship.mjs <branch|commit|push|pr|ship|merge-worktree> --spec <file.json> [--dry-run] [--json]';
   /** @param {string} status @param {Record<string, unknown>} extra */
   const emit = (status, extra) => {
     if (json) {
