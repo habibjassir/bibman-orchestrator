@@ -164,7 +164,7 @@ export function validateBundleEntries(harness, has, agents) {
         if (foreign.has(tool)) errors.push(`agents/${file}: tool "${tool}" belongs to another harness.`);
         else if (!own.has(tool)) errors.push(`agents/${file}: unknown tool "${tool}".`);
       }
-      const forbiddenKeys = harness === 'claude' ? ['mainAgent', 'subagent'] : ['disallowedTools', 'maxTurns', 'effort'];
+      const forbiddenKeys = harness === 'claude' ? ['mainAgent', 'subagent'] : ['disallowedTools', 'maxTurns', 'effort', 'omitClaudeMd'];
       for (const key of [...forbiddenKeys, 'access', 'tier']) {
         if (Object.hasOwn(fm, key)) errors.push(`agents/${file}: key "${key}" does not belong in a ${harness} agent.`);
       }

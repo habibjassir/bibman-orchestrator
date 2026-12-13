@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **A repo map before exploring ([ADR 005](docs/decisiones/005-portable-guard-role-models-and-token-controls.md), increment 4).** `/orchestrator` writes `.bibman/repo-map.md` with `repo-map.mjs`, a zero-token script. The map lists the repository's files with their exported symbols, within a size budget. Explorers start from it instead of spending steps listing folders and searching for symbols.
 - **The run guard enforces more of the workflow in Claude Code ([ADR 005](docs/decisiones/005-portable-guard-role-models-and-token-controls.md), increment 3).** During an orchestration run, the guard:
   - launches only the roles the doctor preflight declared;
   - sets each launch to the model the run's table gives its role, keeping a single escalation above it;
@@ -54,6 +55,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - review verdicts, findings by severity, a launch timeline and fix rounds. These are signals, not a quality score.
 
 ### Changed
+- **Turn limits follow the budgets in Claude Code.** Each role's `maxTurns` is now twice its step budget, never under 20. Implementer, reviewer and verifier get more room than before, so a long but legitimate unit is no longer cut off without its report. `explorer`, `verifier` and `security-scout` skip the project's `CLAUDE.md`, since their brief carries what they need.
 - **The coordinator plans and decides; subagents do the work (ADR 003, increment 2):**
   - The coordinator of `/orchestrator` runs only the zero-token scripts and one filtered check per wave. Exploring, integration, shared-file wiring, fixes, docs, and git or PR work go to subagents.
   - Plans write each acceptance criterion as a command with its expected result. The coordinator decides from those results, the reviewer's verdict and the reports, without opening diffs.

@@ -715,17 +715,18 @@ describe('Neutral source → harness bundles (ADR 001, increment 1)', () => {
   const RO = ['Read', 'Grep', 'Glob'];
   const RO_EXEC = ['Read', 'Grep', 'Glob', 'Bash'];
   const NO_WRITE = ['Write', 'Edit', 'NotebookEdit'];
-  /** @type {Record<string, { model: string, tools: string[], disallowed: string[], maxTurns: string }>} */
+  // maxTurns is twice the role's budget maxSteps, never under 20 (ADR 005, D2); omitClaudeMd only on read-only roles (E2).
+  /** @type {Record<string, { model: string, tools: string[], disallowed: string[], maxTurns: string, omit?: boolean }>} */
   const EXPECTED_CLAUDE = {
-    explorer: { model: 'sonnet', tools: RO, disallowed: [...NO_WRITE, 'Bash'], maxTurns: '15' },
-    'security-scout': { model: 'sonnet', tools: RO, disallowed: [...NO_WRITE, 'Bash'], maxTurns: '12' },
-    reviewer: { model: 'sonnet', tools: RO_EXEC, disallowed: NO_WRITE, maxTurns: '15' },
-    verifier: { model: 'sonnet', tools: RO_EXEC, disallowed: NO_WRITE, maxTurns: '10' },
+    explorer: { model: 'sonnet', tools: RO, disallowed: [...NO_WRITE, 'Bash'], maxTurns: '20', omit: true },
+    'security-scout': { model: 'sonnet', tools: RO, disallowed: [...NO_WRITE, 'Bash'], maxTurns: '20', omit: true },
+    reviewer: { model: 'sonnet', tools: RO_EXEC, disallowed: NO_WRITE, maxTurns: '54' },
+    verifier: { model: 'sonnet', tools: RO_EXEC, disallowed: NO_WRITE, maxTurns: '58', omit: true },
     'formal-auditor': { model: 'inherit', tools: RO_EXEC, disallowed: NO_WRITE, maxTurns: '20' },
-    'security-auditor': { model: 'inherit', tools: RO_EXEC, disallowed: NO_WRITE, maxTurns: '10' },
-    implementer: { model: 'sonnet', tools: OWNED, disallowed: [], maxTurns: '25' },
-    lawgiver: { model: 'inherit', tools: OWNED, disallowed: [], maxTurns: '25' },
-    'worker-lite': { model: 'haiku', tools: OWNED, disallowed: [], maxTurns: '25' }
+    'security-auditor': { model: 'inherit', tools: RO_EXEC, disallowed: NO_WRITE, maxTurns: '20' },
+    implementer: { model: 'sonnet', tools: OWNED, disallowed: [], maxTurns: '48' },
+    lawgiver: { model: 'inherit', tools: OWNED, disallowed: [], maxTurns: '36' },
+    'worker-lite': { model: 'haiku', tools: OWNED, disallowed: [], maxTurns: '20' }
   };
   const CLAUDE_TOOL_NAMES = /^\s+-\s+(Read|Write|Edit|Glob|Grep|Bash|NotebookEdit)\s*$/m;
   const AGY_TOOL_NAMES = /^\s+-\s+(read_file|write_file|edit_file|run_command)\s*$/m;
@@ -752,7 +753,7 @@ describe('Neutral source → harness bundles (ADR 001, increment 1)', () => {
     return out;
   }
 
-  it('bundle --target claude reproduces the previous Claude agents exactly (model, tools, disallowedTools, maxTurns)', () => {
+  it('bundle --target claude renders each agent: model, tools, disallowedTools, maxTurns from the budget, omitClaudeMd', () => {
     const out = path.join(makeTempDest(), 'claude');
     const res = runInstaller(['bundle', '--target', 'claude', '--out', out, '--json']);
     assert.equal(res.status, 0, res.stderr);
@@ -763,6 +764,7 @@ describe('Neutral source → harness bundles (ADR 001, increment 1)', () => {
       assert.deepEqual(fm.tools, exp.tools, `${role} tools`);
       assert.deepEqual(fm.disallowedTools || [], exp.disallowed, `${role} disallowedTools`);
       assert.equal(fm.maxTurns, exp.maxTurns, `${role} maxTurns`);
+      assert.equal(fm.omitClaudeMd, exp.omit ? 'true' : undefined, `${role} omitClaudeMd`);
       assert.equal(fm.access, undefined);
       assert.equal(fm.tier, undefined);
     }
@@ -1438,6 +1440,45 @@ describe('skills CLI discovery', () => {
     assert.deepEqual(cfg.paths, ['./src/skills']);
     for (const skill of ['orchestrator', 'proofstack', 'security-audit', 'telemetry']) {
       assert.ok(fs.existsSync(path.join(root, 'src', 'skills', skill, 'SKILL.md')), skill);
+    }
+  });
+});
+
+describe('Limits and token controls (ADR 005, increment 4)', () => {
+  it('derives maxTurns from the step budget: twice maxSteps, never under 20', () => {
+    assert.equal(installer.maxTurnsFromBudget({ maxSteps: 24 }), 48);
+    assert.equal(installer.maxTurnsFromBudget({ maxSteps: 5 }), 20);
+    assert.equal(installer.maxTurnsFromBudget({}), null);
+    assert.equal(installer.maxTurnsFromBudget(undefined), null);
+    assert.equal(installer.maxTurnsFromBudget({ maxSteps: 0 }), null);
+  });
+
+  it('renders maxTurns and omitClaudeMd for Claude Code only, and refuses them in the neutral source', () => {
+    const neutral = '---\nname: explorer\ndescription: d\naccess: read-only\ntier: readOnly\n---\nbody\n';
+    const claude = installer.renderRoleAgent(neutral, { harness: 'claude', model: 'sonnet', maxTurns: 20, omitProjectInstructions: true });
+    assert.match(claude, /\nmaxTurns: 20\n/);
+    assert.match(claude, /\nomitClaudeMd: true\n/);
+    const agy = installer.renderRoleAgent(neutral, { harness: 'antigravity', model: 'flash', maxTurns: 20, omitProjectInstructions: true });
+    assert.doesNotMatch(agy, /maxTurns|omitClaudeMd/);
+    assert.throws(
+      () => installer.renderRoleAgent(neutral.replace('tier: readOnly', 'tier: readOnly\nmaxTurns: 15'), { harness: 'claude', model: 'sonnet' }),
+      /must not declare "maxTurns"/
+    );
+  });
+
+  it('validates omitProjectInstructions in the role catalog', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bibman-omit-'));
+    try {
+      const rolesFile = path.join(dir, 'roles.json');
+      const presetsFile = path.join(dir, 'presets.json');
+      fs.copyFileSync(path.resolve(__dirname, '..', 'src', 'presets.json'), presetsFile);
+      fs.writeFileSync(
+        rolesFile,
+        JSON.stringify({ schemaVersion: '1.0', roles: { explorer: { skill: 'orchestrator', tier: 'readOnly', access: 'read-only', omitProjectInstructions: 'yes' } } })
+      );
+      assert.throws(() => installer.loadPresets(presetsFile, rolesFile), /omitProjectInstructions must be true or false/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

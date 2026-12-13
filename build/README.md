@@ -20,7 +20,7 @@ node build/build.mjs bundle --target agents        # dist/agents: .agents/skills
 
 ### Role Frontmatter and Tool Translation
 
-`src/roles/<role>.md` declares `name`, `description`, `access`, `tier`, and optional `maxTurns`; `access` and `tier` must match `src/roles.json`. The build adds `model` (from the tier) and the tools:
+`src/roles/<role>.md` declares `name`, `description`, `access` and `tier`; `access` and `tier` must match `src/roles.json`. The build adds `model` (from the tier) and the tools. For Claude Code it also adds `maxTurns` (twice the role's `budget.maxSteps`, never under 20), `effort`, and `omitClaudeMd: true` for roles with `omitProjectInstructions` in `src/roles.json`:
 
 | access | Claude Code `tools` / `disallowedTools` | Antigravity `tools` |
 | :--- | :--- | :--- |

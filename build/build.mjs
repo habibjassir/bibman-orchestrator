@@ -11,7 +11,7 @@ import { BUNDLE_MARKER_FILE, validateBundle, validateBundleEntries } from '../sr
  * @typedef {'highTier' | 'midTier' | 'lowTier' | 'readOnly'} TierName
  * @typedef {{ highTier: string, midTier: string, lowTier: string, readOnly: string }} TierModels
  * @typedef {{ maxSteps?: number, maxNewTokens?: number, maxEstimatedCostUsd?: number, maxOverheadAboveBaselineTokens?: number, maxTotalTokens?: number, maxAvgContextTokens?: number }} RunBudget
- * @typedef {{ skill: string, tier: TierName, access: string, budget?: RunBudget }} RoleSpec
+ * @typedef {{ skill: string, tier: TierName, access: string, effort?: string, omitProjectInstructions?: boolean, budget?: RunBudget }} RoleSpec
  * @typedef {{ description: string, highTier: string, midTier?: string, lowTier: string, readOnly: string }} PresetSpec
  * @typedef {{
  *   schemaVersion: string,
@@ -34,6 +34,19 @@ const VALID_TARGETS = new Set(['claude', 'open-skills', 'dual', 'antigravity']);
 const VALID_BUNDLE_TARGETS = new Set(['claude', 'antigravity', 'agents']);
 const VALID_ACCESS = new Set(['read-only', 'read-only-exec', 'owned-write', 'law-write']);
 const VALID_TIERS = new Set(['highTier', 'midTier', 'lowTier', 'readOnly']);
+/**
+ * Claude Code `maxTurns` from a role's step budget (ADR 005, D2). One turn is one model response, the same unit
+ * as a `/telemetry` step (probe of 2026-12-13). A role that reaches its limit stops without a report, so the
+ * limit sits well above the budget: twice `maxSteps`, and never under 20, because several budgets come from one or
+ * two runs. The budget stays the soft report verdict; this is only the hard stop for a runaway.
+ * @param {{ maxSteps?: number } | undefined} budget
+ * @returns {number | null}
+ */
+export function maxTurnsFromBudget(budget) {
+  const steps = budget && Number.isInteger(budget.maxSteps) && /** @type {number} */ (budget.maxSteps) > 0 ? /** @type {number} */ (budget.maxSteps) : null;
+  return steps ? Math.max(20, steps * 2) : null;
+}
+
 /** Reasoning effort a role may declare (ADR 005, E1). Harnesses without the setting ignore it. */
 const VALID_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 const CANONICAL_SKILLS = ['orchestrator', 'proofstack', 'security-audit', 'telemetry'];
@@ -107,6 +120,9 @@ export function loadPresets(presetsPath = DEFAULT_PRESETS_PATH, rolesPath = DEFA
     if (!VALID_TIERS.has(r.tier)) throw new ConfigError(`Role "${name}" has unknown tier "${r.tier}".`);
     if (r.effort !== undefined && !VALID_EFFORTS.has(r.effort)) {
       throw new ConfigError(`Role "${name}" has unknown effort "${r.effort}". Expected: ${[...VALID_EFFORTS].join(', ')}.`);
+    }
+    if (r.omitProjectInstructions !== undefined && typeof r.omitProjectInstructions !== 'boolean') {
+      throw new ConfigError(`Role "${name}" omitProjectInstructions must be true or false.`);
     }
   }
   return {
@@ -374,11 +390,13 @@ export function rewriteAgentFrontmatterForAntigravity(markdownContent, access) {
 
 /**
  * Render a neutral role definition (`src/roles/<role>.md`) as a harness-specific agent file.
- * The neutral frontmatter carries `name`, `description`, `access`, `tier`, and optional `maxTurns`;
- * it must not declare `tools`, `disallowedTools`, or `model`, which are derived here.
+ * The neutral frontmatter carries `name`, `description`, `access` and `tier`; it must not declare `tools`,
+ * `disallowedTools`, `model`, `effort` or `maxTurns`, which are derived here (`maxTurns` from the role's budget).
  * When `expected` is given, the frontmatter `access` and `tier` must match the role catalog.
  * @param {string} neutralMarkdown
- * @param {{ harness: 'claude' | 'antigravity', model: string, effort?: string | null, expected?: { access: string, tier: string } }} opts
+ * `omitProjectInstructions` (ADR 005, E2) skips the project's instruction file (Claude Code `omitClaudeMd`) for roles
+ * whose brief carries everything they need.
+ * @param {{ harness: 'claude' | 'antigravity', model: string, effort?: string | null, maxTurns?: number | null, omitProjectInstructions?: boolean, expected?: { access: string, tier: string } }} opts
  * @returns {string}
  */
 export function renderRoleAgent(neutralMarkdown, opts) {
@@ -392,7 +410,7 @@ export function renderRoleAgent(neutralMarkdown, opts) {
     const idx = line.indexOf(':');
     if (idx === -1) throw new ConfigError(`Invalid neutral role frontmatter line: "${line}"`);
     const key = line.slice(0, idx).trim();
-    if (['tools', 'disallowedTools', 'model', 'effort', 'mainAgent', 'subagent'].includes(key)) {
+    if (['tools', 'disallowedTools', 'model', 'effort', 'maxTurns', 'mainAgent', 'subagent'].includes(key)) {
       throw new ConfigError(`Neutral role frontmatter must not declare "${key}"; the build derives it.`);
     }
     fields[key] = line.slice(idx + 1).trim();
@@ -417,11 +435,12 @@ export function renderRoleAgent(neutralMarkdown, opts) {
     if (spec.disallowedTools.length > 0) {
       out.push('disallowedTools:', ...spec.disallowedTools.map((t) => `  - ${t}`));
     }
-    if (fields.maxTurns) out.push(`maxTurns: ${fields.maxTurns}`);
+    if (opts.maxTurns) out.push(`maxTurns: ${opts.maxTurns}`);
     if (opts.effort) {
       if (!VALID_EFFORTS.has(opts.effort)) throw new ConfigError(`Unknown effort "${opts.effort}".`);
       out.push(`effort: ${opts.effort}`);
     }
+    if (opts.omitProjectInstructions) out.push('omitClaudeMd: true');
   } else if (opts.harness === 'antigravity') {
     const agyTools = Object.hasOwn(ANTIGRAVITY_TOOLS_BY_ACCESS, fields.access)
       ? ANTIGRAVITY_TOOLS_BY_ACCESS[fields.access]
@@ -866,6 +885,8 @@ function installAgentsInto({
       harness: agentFormat,
       model: tierModel,
       effort,
+      maxTurns: maxTurnsFromBudget(spec.budget),
+      omitProjectInstructions: spec.omitProjectInstructions === true,
       expected: { access: spec.access, tier: spec.tier }
     });
     rewritten = rewriteGateCommand(rewritten, gateCommand);

@@ -16,7 +16,7 @@
  */
 
 export const RUN_TTL_MS = 12 * 60 * 60 * 1000;
-const ENGINE_RE = /\b(?:doctor|ship|gate|audit-scan|facts|telemetry)\.mjs\b/;
+const ENGINE_RE = /\b(?:doctor|ship|gate|audit-scan|facts|telemetry|repo-map)\.mjs\b/;
 
 /** Per-launch model names in cost order, per harness. A launch above its table model is an escalation. */
 export const MODEL_RANKS = {

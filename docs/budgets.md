@@ -142,6 +142,10 @@ Each workflow skill was run once on a development build after ADR 003:
 
 The audit ran its doctor preflight, `audit-scan.mjs` preflight, bundle and `validate-verdicts`, and ended `CLEAN`. The proofstack run made every call the skill expects (doctor, `gate.mjs verify`, `check-receipt`). Haiku has no price in `pricing.json` (see its notes), so the proofstack total is reported as unpriced; with Haiku's input and output list prices it would add about one cent.
 
+## Turn limits
+
+Claude Code's `maxTurns` counts the same unit as a step here: one model response, whatever number of tool calls it makes. The build sets each role's `maxTurns` to twice its `maxSteps`, never under 20 ([ADR 005](decisiones/005-portable-guard-role-models-and-token-controls.md), increment 4). A role that reaches the limit stops without a report, so changing a `maxSteps` here also moves that hard stop.
+
 ## Recalibrating
 
 1. Run the scenario with the Claude bundle and a pre-approved plan (`--approved`).
