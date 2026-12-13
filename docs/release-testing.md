@@ -32,11 +32,12 @@ Scenarios that need something a harness does not have are marked N/A, with the r
 | P1 | proofstack | A refactor with frozen laws | `init-laws`, `worker-lite` on the low tier, `verify`, `check-receipt`, `SEALED` | | |
 | P2 | proofstack | A worker that needs a retry, or an audit that rejects | at most 3 gate attempts, escalation, or `REJECTED` with remediation | | |
 | T1 | telemetry | `/telemetry report` on a run above | models, cost, workflow signals and engine calls match what happened | | |
+| H1 | (hook probe) | A probe plugin whose `hooks.json` logs every input and denies one marker command; one conversation that runs the marker command and launches one subagent ([ADR 005](decisiones/005-portable-guard-role-models-and-token-controls.md), increment 1) | the log shows whether plugin hooks load, whether `PreToolUse` fires inside the subagent and with which fields, whether `deny` stops the command, and whether `overwrite` on `invoke_subagent` changes `Model` | done 2026-12-13 (see ADR 005) | |
 
 ## 3. Harness specifics
 
 - **Claude Code:** install the zip from the plugin screen of the desktop app (uninstall the previous build first while the version number is unchanged), then restart the app. The guard hook is active only between the doctor preflight and `--end-run`.
-- **Antigravity:** drop the bundle into `~/.gemini/config/plugins/bibman-orchestrator/` and restart. There are no isolated worktrees, no guard hook and no `maxTurns`; the bundle's `references/harness-notes.md` tells the coordinator so. Transcripts are under `~/.gemini/antigravity/brain/<conversation>/.system_generated/logs/transcript.jsonl`.
+- **Antigravity:** drop the bundle into `~/.gemini/config/plugins/bibman-orchestrator/` and restart. There are no isolated worktrees and no `maxTurns`. Antigravity documents plugin-level hooks, but the bundle does not ship one until H1 confirms how they behave; the bundle's `references/harness-notes.md` tells the coordinator so. Transcripts are under `~/.gemini/antigravity/brain/<conversation>/.system_generated/logs/transcript.jsonl`.
 - **`.agents/` bundle:** not tested live yet. `npx skills add` is still pending in the roadmap.
 
 ## 4. Recording results

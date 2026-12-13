@@ -1,6 +1,6 @@
 # ADR 005: Portable workflow guard, role model assignment and token controls
 
-- **Status:** Proposed
+- **Status:** Accepted (increment 1 in progress: Claude Code probes done, Antigravity probes pending)
 - **Date:** 2026-12-12
 - **Scope:**
   - how each role's model (and reasoning effort) is chosen, shown and enforced on every harness;
@@ -138,11 +138,10 @@ Aider adds one more idea: a **repo map** built without a model, with a token bud
 
 ## Decision
 
-Proposed:
-
 - **A3,** with the doctor's table and the approval gate as the only places the assignment is shown. There is no question at start-up.
 - **B2,** starting with Claude Code and Antigravity.
-- **C1, C2 and C3. C4** only if the probe in increment 1 shows the channel is reliable on both harnesses.
+- **C1, C2 and C3.** In Claude Code, C2 rewrites the model instead of denying the launch (see the probe results).
+- **C4 is dropped in Claude Code:** the probe showed that `UserPromptSubmit` also fires for messages that do not come from the person. In Antigravity it depends on what `lastUserInput` holds (H1).
 - **D2,** after the step and turn measurement.
 - **E1, E2, E3 and E4,** each kept only if telemetry shows the saving without a loss in the quality signals.
 
@@ -153,6 +152,24 @@ Proposed:
 - **More of the workflow lives in code.** The guard and its adapters need tests per harness, and every adapter is one more thing a harness update can break. The release test matrix gets negative scenarios for each new rule.
 - **Per-role effort and skipped instruction files lower subagent cost**, but can lower quality. That is why each is measured before it is kept.
 - **The guard is only as good as what the hook input shows.** Where a harness does not tell the coordinator apart from a subagent (Antigravity documents no such field), coordinator-only rules stay text plus telemetry on that harness.
+
+## Probe results
+
+### Claude Code 2.1.345 (2026-12-13, UTC)
+
+The probe ran in a temporary project with a hook that logged every input. It launched one agent declared on `sonnet` twice, both times with `model: "sonnet"`:
+
+| Question | Result |
+|---|---|
+| Does `updatedInput` on an `Agent` launch change the model that runs? | **Yes.** The launch rewritten to `haiku` ran on `claude-haiku-5-5`; the control launch ran on `claude-sonnet-5-5`. `agent-<id>.meta.json` records the model after the rewrite (`"model": "haiku"`), so `/telemetry` can read the launched model from there. |
+| Does `UserPromptSubmit` fire only for messages from the person? | **No.** It also fired for the brief sent by the session that started this one, and for every subagent hand-back. It cannot prove that a person answered the plan, so C4 is dropped in Claude Code. |
+| Does `SubagentStop` fire, and with which fields? | **Yes,** with `agent_type`. Nothing uses it yet. |
+
+**Consequence for increment 3:** where the resolved table names a model for the role, the guard sets it with `updatedInput` instead of denying the launch. This costs no retry and no tokens. A denial is kept only for what cannot be rewritten: undeclared roles and edits outside the owned files.
+
+### Antigravity
+
+Pending. It runs as scenario H1 in [release testing](../release-testing.md), with the next Antigravity pass. Until then the bundle ships no hook, and the harness notes keep saying so.
 
 ## Increments
 
