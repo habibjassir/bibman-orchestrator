@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **The run guard enforces more of the workflow in Claude Code ([ADR 005](docs/decisiones/005-portable-guard-role-models-and-token-controls.md), increment 3).** During an orchestration run, the guard:
+  - launches only the roles the doctor preflight declared;
+  - sets each launch to the model the run's table gives its role, keeping a single escalation above it;
+  - rejects an implementer brief without its Owned Files list;
+  - stops an implementer from editing outside those files, and `worker-lite` from editing outside its manifest's `ownedFiles` or a frozen law file.
+
+  A second preflight in the same run adds its roles instead of starting over.
 - **Choose each role's model for a run, and see it before the run starts ([ADR 005](docs/decisiones/005-portable-guard-role-models-and-token-controls.md), increment 2).** The doctor preflight prints a table with each role's model, effort, and where that choice came from. The first layer that names a model wins:
   1. `--models role=model` in the request;
   2. the project's `.bibman/models.json`, by role or by tier;

@@ -21,10 +21,13 @@ This bundle was built for Claude Code. These notes say how the harness-neutral r
 
 - The bundle installs a `PreToolUse` hook. The doctor preflight with `--roles` starts a guard for this session, and `doctor.mjs --end-run` ends it. It also ends on its own after 12 hours.
 - While it is active, it denies:
-  - launching an agent type that is not one of the plugin's roles;
+  - launching an agent type that is not one of the plugin's roles, or a role the preflight did not declare;
+  - an `implementer` launch whose brief has no Owned Files list, written as in the Implementer Brief template;
+  - an `implementer` edit outside the Owned Files of the run's briefs, and a `worker-lite` edit outside the frozen manifest's `ownedFiles` or to one of its law files;
   - coordinator edits outside `.bibman/`;
   - `git` or `gh` typed by the coordinator, including git chained to the preflight command.
-- Subagents are never blocked. A denied call comes back as `PreToolUse:<Tool> hook error` with the reason: follow it instead of working around it.
+- It also sets each launch's `model` from the doctor's table (`.bibman/models.resolved.json`). A launch without the table's model gets it, and a lower one is raised to it. A launch above it is kept, as the single-launch escalation. A role whose table model is `inherit` or a full model id launches without `model`.
+- A denied call comes back as `PreToolUse:<Tool> hook error` with the reason: follow it instead of working around it.
 
 ## Paths
 

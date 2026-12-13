@@ -65,8 +65,8 @@ describe('bibman-hook.mjs — decisions (ADR 003, decision E)', () => {
     assert.match(gp.reason, /Never fall back to a built-in agent type/);
     assert.equal(hook.decide({ tool_name: 'Agent', tool_input: {} }, ctx()).action, 'deny', 'a launch without a type is general-purpose');
     assert.equal(hook.decide({ tool_name: 'Agent', tool_input: { subagent_type: 'Explore' } }, ctx()).action, 'deny');
-    assert.equal(hook.decide({ tool_name: 'Agent', tool_input: { subagent_type: 'bibman-orchestrator:implementer' } }, ctx()).action, 'allow');
-    assert.equal(hook.decide({ tool_name: 'Task', tool_input: { subagent_type: 'verifier' } }, ctx()).action, 'allow', 'any installed role, bare name');
+    assert.equal(hook.decide({ tool_name: 'Agent', tool_input: { subagent_type: 'bibman-orchestrator:reviewer' } }, ctx()).action, 'allow');
+    assert.equal(hook.decide({ tool_name: 'Task', tool_input: { subagent_type: 'reviewer' } }, ctx()).action, 'allow', 'a declared role, bare name');
   });
 
   it('blocks coordinator edits outside .bibman/, never subagent edits', () => {

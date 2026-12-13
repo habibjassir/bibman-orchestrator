@@ -918,6 +918,8 @@ describe('Bundle guards — harness marker, build validation, doctor (ADR 001, i
     assert.equal(entry.matcher, 'Agent|Task|Edit|Write|MultiEdit|NotebookEdit|Bash');
     assert.equal(entry.hooks[0].command, 'node "${CLAUDE_PLUGIN_ROOT}/scripts/bibman-hook.mjs"');
     assert.ok(fs.existsSync(path.join(claude, 'scripts', 'bibman-hook.mjs')));
+    for (const name of ['guard-core.mjs', 'guard-state.mjs']) assert.ok(fs.existsSync(path.join(claude, 'scripts', name)), name);
+    assert.equal(fs.existsSync(path.join(claude, 'scripts', 'antigravity-hook.mjs')), false, 'the Antigravity adapter ships after H1');
     const agy = bundleInto(root, 'antigravity');
     assert.equal(fs.existsSync(path.join(agy, 'hooks')), false);
     assert.equal(fs.existsSync(path.join(agy, 'scripts', 'bibman-hook.mjs')), false);

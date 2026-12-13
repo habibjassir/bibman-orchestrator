@@ -133,6 +133,9 @@ export function validateBundleEntries(harness, has, agents) {
     if (!has(path.join('.claude-plugin', 'plugin.json'))) errors.push('Missing .claude-plugin/plugin.json.');
     if (!has(path.join('hooks', 'hooks.json'))) errors.push('Missing hooks/hooks.json (the orchestration guard hook).');
     if (!has(path.join('scripts', 'bibman-hook.mjs'))) errors.push('Missing scripts/bibman-hook.mjs (the orchestration guard hook).');
+    for (const name of ['guard-core.mjs', 'guard-state.mjs']) {
+      if (!has(path.join('scripts', name))) errors.push(`Missing scripts/${name} (imported by the orchestration guard hook).`);
+    }
     if (has('plugin.json')) errors.push('Foreign manifest plugin.json (Antigravity) found in a Claude Code bundle.');
   } else if (harness === 'antigravity') {
     if (!has('plugin.json')) errors.push('Missing plugin.json.');
