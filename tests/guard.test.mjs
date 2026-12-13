@@ -124,6 +124,11 @@ describe('guard core — owned files (ADR 005, C3)', () => {
     assert.deepEqual(core.ownedFilesFromBrief(BRIEF), ['src/math.mjs', 'test/math.test.mjs']);
     assert.deepEqual(core.ownedFilesFromBrief('## Owned Files\n  - src/a.ts\n  - `src/b.ts`\nNext'), ['src/a.ts', 'src/b.ts']);
     assert.equal(core.ownedFilesFromBrief('Edit src/a.ts please.'), null);
+    // Live G1: a free-text brief with an unindented list was denied, which cost a relaunch.
+    assert.deepEqual(core.ownedFilesFromBrief('Owned Files:\n- src/math.mjs\n- test/math.test.mjs\n\nReference Files: package.json'), ['src/math.mjs', 'test/math.test.mjs']);
+    assert.deepEqual(core.ownedFilesFromBrief('**Owned Files:**\n\n- `src/a.ts` — the parser\n- src/b.ts — its test\n- **Reference Files:**\n  - `x.ts`'), ['src/a.ts', 'src/b.ts']);
+    assert.deepEqual(core.ownedFilesFromBrief('Owned Files: `src/a.ts`, `src/a.test.ts`'), ['src/a.ts', 'src/a.test.ts']);
+    assert.equal(core.ownedFilesFromBrief('Owned Files: see below\nNothing listed.'), null);
     assert.equal(core.ownedFilesFromBrief('- **Owned Files:**\n  - `<path/to/owned-file-1>`'), null, 'template placeholders are not files');
   });
 

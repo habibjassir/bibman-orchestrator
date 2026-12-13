@@ -132,8 +132,9 @@ export function doctorProjectDir(command, doctorSegment, cwd) {
 }
 
 /**
- * The Owned Files listed in a brief written from the implementer template: the indented list items under
- * the line that says `Owned Files`. Returns null when the brief has no such list.
+ * The Owned Files listed in a brief: the paths in backticks on the line that says `Owned Files`, and the list
+ * items right under it, indented or not (`- \`src/a.ts\``, `- src/a.ts`, `- src/a.ts — why`). Returns null when
+ * the brief has no such list.
  * @param {string} brief
  * @returns {string[] | null}
  */
@@ -143,11 +144,20 @@ export function ownedFilesFromBrief(brief) {
   if (start < 0) return null;
   /** @type {string[]} */
   const files = [];
+  const keep = (/** @type {string} */ file) => {
+    const f = file.trim();
+    if (f && !/^<.*>$/.test(f)) files.push(f);
+  };
+  // Paths on the header line itself, as in the plan's wave table: `Owned Files: \`a.ts\`, \`b.ts\``.
+  const header = lines[start].replace(/^[^:]*owned files[^:]*:/i, '');
+  for (const m of header.matchAll(/`([^`]+)`/g)) keep(m[1]);
+  let seenItem = false;
   for (const line of lines.slice(start + 1)) {
-    const item = /^\s+[-*]\s+`([^`]+)`|^\s+[-*]\s+(\S+)\s*$/.exec(line);
+    if (!seenItem && !line.trim()) continue;
+    const item = /^\s*[-*]\s+`([^`]+)`|^\s*[-*]\s+([^\s`*]+)(?:\s+[—–-]\s.*)?\s*$/.exec(line);
     if (!item) break;
-    const file = (item[1] || item[2]).trim();
-    if (file && !/^<.*>$/.test(file)) files.push(file);
+    seenItem = true;
+    keep(item[1] || item[2]);
   }
   return files.length > 0 ? files : null;
 }
@@ -263,8 +273,8 @@ export function decide(call, ctx) {
         return {
           action: 'deny',
           reason:
-            'Bibman orchestration: this implementer brief has no Owned Files list. Write the brief from the Implementer Brief template ' +
-            '(`references/delegation-templates.md`), with each owned file as an indented list item under "Owned Files", then launch it again.'
+            'Bibman orchestration: this implementer brief has no Owned Files list. Add a line that says "Owned Files" with each owned file ' +
+            'as a list item under it, as the Implementer Brief template does (`references/delegation-templates.md`), then launch it again.'
         };
       }
       const known = marker.ownedFiles || [];
