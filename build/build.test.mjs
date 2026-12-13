@@ -1359,6 +1359,27 @@ describe('Role models and effort (ADR 005, increment 2)', () => {
     assert.match(runDoctor(claude, project, ['--roles', 'explorer'], env).stdout, /is not valid JSON/);
   });
 
+  it('refuses the bundle folder as the project and gives no launch model on CONFIG_ERROR (live M1)', () => {
+    const claude = bundleInto(makeTempDest(), 'claude');
+    const env = { CLAUDECODE: '1' };
+    // A coordinator that runs `cd <bundle root> && node scripts/doctor.mjs …` never sees the project's models.json.
+    const inBundle = runDoctor(claude, claude, ['--roles', 'implementer', '--models', 'implementer=opus', '--json'], env);
+    assert.equal(inBundle.status, 2, inBundle.stdout);
+    const out = JSON.parse(inBundle.stdout);
+    assert.equal(out.status, 'CONFIG_ERROR');
+    assert.ok(out.configErrors.some((/** @type {string} */ e) => /project folder is the bundle folder/.test(e)), out.configErrors.join('\n'));
+    assert.equal(out.roleModels[0].launchModel, null);
+    assert.ok(!fs.existsSync(path.join(claude, '.bibman')), 'nothing is written inside the bundle');
+    const nested = path.join(claude, 'skills');
+    assert.equal(runDoctor(claude, nested, ['--roles', 'implementer'], env).status, 2);
+
+    const project = makeTempDest();
+    const text = runDoctor(claude, project, ['--roles', 'implementer', '--models', 'implementer=claude-opus-5-5'], env);
+    assert.equal(text.status, 2);
+    assert.match(text.stdout, /implementer: claude-opus-5-5 \(invocation\)/);
+    assert.doesNotMatch(text.stdout, /launch it with model/);
+  });
+
   it('warns about Claude Code environment overrides without failing', () => {
     const claude = bundleInto(makeTempDest(), 'claude');
     const project = makeTempDest();

@@ -42,7 +42,7 @@ Execute `skills/telemetry/scripts/telemetry.mjs` directly via shell before summa
   node skills/telemetry/scripts/telemetry.mjs models [--preset <name>] [--transcript <path>] [--json]
   node skills/telemetry/scripts/telemetry.mjs tokens [--context-window 200000] [--transcript <path>] [--plugin-dir <path>] [--json]
   ```
-- **Plugin installed outside the workspace:** pass `--plugin-dir <path>` (repeatable) so Layer A measures the installed skills and agents. Without it, Layer A reports `NOT_MEASURED` instead of zeros.
+- **Plugin installed outside the workspace:** pass `--plugin-dir <path>` (repeatable) so Layer A measures the installed skills and agents, and the declared models come from the plugin's `roles.json` when the workspace has no `.agents/roles.json`. Without it, Layer A reports `NOT_MEASURED` instead of zeros.
 
 ### 2. Present the Structured Telemetry Summary
 

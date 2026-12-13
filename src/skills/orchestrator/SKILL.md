@@ -64,6 +64,7 @@ These roles must be installed: there are no built-in fallbacks. If the preflight
    node <bundle root>/scripts/doctor.mjs --roles explorer,implementer,reviewer --json
    ```
    - The bundle root is the plugin folder that holds `skills/`, so this skill's folder is `skills/orchestrator/` inside it. In an `.agents/` install, the script is `.agents/scripts/doctor.mjs`.
+   - Run it from the project root, without `cd` into the bundle: the doctor reads the project's `.bibman/models.json` from the folder it runs in.
    - List every role the request or the pre-approved plan names, for example `verifier`, `lawgiver`, `worker-lite` or `formal-auditor`. A role missing from `--roles` is not checked, and its failure only shows up at launch.
    - If the plan you write in Phase 2 adds a role that was not checked, run the doctor again with that role before launching it.
    - **Role models:** the doctor prints each role's model, effort and the layer it came from. The first layer that names a model wins:

@@ -246,6 +246,31 @@ describe('Telemetry Pure Functions — Declared Models & Multi-Harness Transcrip
     assert.equal(telemetry.resolveDeclaredModels(ws).roles.implementer.declaredModel, 'sonnet');
   });
 
+  it('reads declared models from the roles.json of a plugin passed with --plugin-dir', () => {
+    const ws = makeTempDir();
+    const plugin = makeTempDir();
+    fs.writeFileSync(
+      path.join(plugin, 'roles.json'),
+      JSON.stringify({
+        schemaVersion: '1.0',
+        preset: 'default',
+        tiers: { highTier: 'inherit' },
+        roles: { explorer: { skill: 'orchestrator', tier: 'readOnly', model: 'sonnet', access: 'read-only', modelSource: 'preset' } }
+      })
+    );
+    const declared = telemetry.resolveDeclaredModels(ws, { pluginDirs: [plugin] });
+    assert.equal(declared.source, '--plugin-dir roles.json');
+    assert.equal(declared.roles.explorer.declaredModel, 'sonnet');
+    assert.equal(declared.roles.explorer.modelSource, 'preset');
+    // The workspace's own .agents/roles.json still comes first.
+    fs.mkdirSync(path.join(ws, '.agents'), { recursive: true });
+    fs.writeFileSync(
+      path.join(ws, '.agents', 'roles.json'),
+      JSON.stringify({ schemaVersion: '1.0', roles: { explorer: { skill: 'orchestrator', tier: 'readOnly', model: 'haiku', access: 'read-only' } } })
+    );
+    assert.equal(telemetry.resolveDeclaredModels(ws, { pluginDirs: [plugin] }).roles.explorer.declaredModel, 'haiku');
+  });
+
   it('parses Antigravity parent + child subagent transcripts (including double-encoded tool args) and reconciles models', () => {
     const brainDir = makeTempDir();
     const parentId = '11111111-1111-4111-8111-111111111111';
