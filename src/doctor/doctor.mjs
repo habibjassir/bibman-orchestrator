@@ -484,7 +484,14 @@ export function diagnoseBundle(bundleRoot, opts = {}) {
   /** @type {string[]} */
   let warnings = [];
   if (rolesChecked.length > 0) {
-    const run = loadRunModels(opts.projectDir || process.cwd());
+    const projectDir = path.resolve(opts.projectDir || process.cwd());
+    const fromBundle = path.relative(path.resolve(bundleRoot), projectDir);
+    if (fromBundle === '' || (!fromBundle.startsWith('..') && !path.isAbsolute(fromBundle))) {
+      configErrors.push(
+        'the project folder is the bundle folder, so .bibman/models.json cannot be read. Run the doctor from the project root without changing directory, or pass --project <project root>.'
+      );
+    }
+    const run = loadRunModels(projectDir);
     configErrors.push(...run.errors);
     const resolved = resolveRunModels({
       roles: rolesChecked,
@@ -494,7 +501,8 @@ export function diagnoseBundle(bundleRoot, opts = {}) {
       harness: bundleHarness
     });
     configErrors.push(...resolved.errors);
-    roleModels = resolved.rows;
+    // A run that stops on a configuration error launches nothing, so the table gives no launch model.
+    roleModels = configErrors.length > 0 ? resolved.rows.map((r) => ({ ...r, launchModel: null })) : resolved.rows;
     warnings = environmentWarnings(env, bundleHarness);
     if (bundleHarness === 'antigravity' && roleModels.some((r) => r.effort)) {
       notes.push('Antigravity has no per-role effort setting: roles run at the harness default effort.');

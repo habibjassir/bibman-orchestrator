@@ -71,6 +71,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Doctor and empty folders:** an empty folder in a bundle (for example an empty `.claude-plugin/` in an Antigravity bundle) no longer counts as a foreign manifest. Only folders that hold files are checked, the same rule the dry run uses.
 
 ### Fixed
+- **Role models when the doctor runs from the plugin folder:** the doctor reads `.bibman/models.json` from the folder it runs in, so a run started inside the plugin folder ignored the project's models. It now stops with `CONFIG_ERROR` and asks to run it from the project root. A run that stops on `CONFIG_ERROR` no longer shows a launch model, and `/telemetry --plugin-dir` takes the declared models from the installed plugin.
 - **Shipping work merged from worktrees:** `ship.mjs` gains a `branch` step that creates the run's feature branch before worktrees are merged into it, and `/orchestrator` ships that work with `push` and `pr`, since the merges already committed it. A `commit` with nothing to commit is now refused before it creates or switches any branch.
 - **`/telemetry` findings by severity:** findings written as bullets that open with the severity (`- **Medium:** …`, `- Bajo: …`) are counted, besides the `[High]` tags of the reviewer template.
 - **The run guard also blocks git chained to the preflight:** a command that starts an orchestration run and also runs `git` or `gh` is denied, so the preflight cannot carry git past the guard. Git chained to the end of a run is still allowed.

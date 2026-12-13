@@ -753,7 +753,7 @@ export const RESOLVED_MODELS_FILE = path.join('.bibman', 'models.resolved.json')
  * (`.bibman/models.resolved.json`, written by the doctor preflight) wins over the static sources, so a
  * model the person chose for the run is the declared one, not drift.
  * @param {string} workspaceDir
- * @param {{ preset?: string, redact?: boolean, homeDir?: string }} [opts]
+ * @param {{ preset?: string, redact?: boolean, homeDir?: string, pluginDirs?: string[] }} [opts]
  * @returns {DeclaredModelsConfig}
  */
 export function resolveDeclaredModels(workspaceDir, opts = {}) {
@@ -807,9 +807,10 @@ function applyRunModels(base, absWs) {
 }
 
 /**
- * Resolve declared models from `.agents/roles.json`, `agents/*.md`, or presets.
+ * Resolve declared models from `.agents/roles.json`, the `roles.json` of an installed bundle passed with
+ * `--plugin-dir`, `agents/*.md`, or presets.
  * @param {string} workspaceDir
- * @param {{ preset?: string, redact?: boolean, homeDir?: string }} [opts]
+ * @param {{ preset?: string, redact?: boolean, homeDir?: string, pluginDirs?: string[] }} [opts]
  * @returns {DeclaredModelsConfig}
  */
 function resolveStaticDeclaredModels(workspaceDir, opts = {}) {
@@ -859,8 +860,18 @@ function resolveStaticDeclaredModels(workspaceDir, opts = {}) {
     };
   }
 
-  const rolesJsonPath = path.join(absWs, '.agents', 'roles.json');
-  if (fs.existsSync(rolesJsonPath)) {
+  // A Claude Code or Antigravity plugin keeps its roles.json at the bundle root, outside the workspace.
+  const pluginManifest = (opts.pluginDirs || [])
+    .map((dir) => path.join(path.resolve(dir), 'roles.json'))
+    .find((file) => fs.existsSync(file));
+  const manifests = [
+    { file: path.join(absWs, '.agents', 'roles.json'), label: '.agents/roles.json' },
+    ...(pluginManifest ? [{ file: pluginManifest, label: '--plugin-dir roles.json' }] : [])
+  ];
+  const manifest = manifests.find((m) => fs.existsSync(m.file));
+  if (manifest) {
+    const rolesJsonPath = manifest.file;
+    const rolesLabel = manifest.label;
     const raw = JSON.parse(fs.readFileSync(rolesJsonPath, 'utf8'));
     const highModel = (raw.tiers && raw.tiers.highTier) || 'inherit';
     /** @type {Record<string, DeclaredRoleModel>} */
@@ -876,24 +887,24 @@ function resolveStaticDeclaredModels(workspaceDir, opts = {}) {
         // modelSource comes from build.mjs (role | tier | preset); older roles.json files have none.
         modelSource: typeof r.modelSource === 'string' ? r.modelSource : 'unknown',
         inheritsSessionModel: declaredModel === 'inherit',
-        source: '.agents/roles.json',
+        source: rolesLabel,
         budget:
           r.budget !== undefined
-            ? normalizeBudget(r.budget, `.agents/roles.json roles.${roleName}.budget`)
+            ? normalizeBudget(r.budget, `${rolesLabel} roles.${roleName}.budget`)
             : catalogRoleBudget(catalog, roleName)
       };
     }
     return {
       workspace: formatPath(absWs, opts),
       preset: raw.preset || null,
-      source: '.agents/roles.json',
+      source: rolesLabel,
       coordinatorHighTier: {
         declaredModel: String(highModel),
         inheritsSessionModel: String(highModel) === 'inherit',
-        source: '.agents/roles.json',
+        source: rolesLabel,
         budget:
           raw.coordinatorBudget !== undefined
-            ? normalizeBudget(raw.coordinatorBudget, '.agents/roles.json coordinatorBudget', { scope: 'coordinator' })
+            ? normalizeBudget(raw.coordinatorBudget, `${rolesLabel} coordinatorBudget`, { scope: 'coordinator' })
             : catalog.coordinatorBudget
       },
       roles
@@ -2737,7 +2748,7 @@ export function main(argv) {
         : null;
 
     if (subcommand === 'models') {
-      const declared = resolveDeclaredModels(workspaceDir, { preset: flags.preset, redact });
+      const declared = resolveDeclaredModels(workspaceDir, { preset: flags.preset, redact, pluginDirs });
       const reconciliation = reconcileModels(declared, observed, { pricing });
       const workflow = analyzeWorkflow(declared, observed);
       const out = {
@@ -2777,7 +2788,7 @@ export function main(argv) {
       return 0;
     }
 
-    const declared = resolveDeclaredModels(workspaceDir, { preset: flags.preset, redact });
+    const declared = resolveDeclaredModels(workspaceDir, { preset: flags.preset, redact, pluginDirs });
     const reconciliation = reconcileModels(declared, observed, { pricing });
     const workflow = analyzeWorkflow(declared, observed);
     const offlineOverhead = analyzeOfflineOverhead(workspaceDir, { contextWindow, redact, pluginDirs });
