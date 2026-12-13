@@ -1053,7 +1053,7 @@ const BOOKKEEPING_TOOLS = new Set([
 ]);
 
 /** Zero-token deterministic scripts shipped with the skills (ADR 003, T3). */
-export const ENGINE_SCRIPTS = Object.freeze(['doctor.mjs', 'ship.mjs', 'gate.mjs', 'audit-scan.mjs', 'facts.mjs', 'telemetry.mjs']);
+export const ENGINE_SCRIPTS = Object.freeze(['doctor.mjs', 'ship.mjs', 'gate.mjs', 'audit-scan.mjs', 'facts.mjs', 'telemetry.mjs', 'repo-map.mjs']);
 /** Subcommands each zero-token script accepts; any other word after the script name is not a subcommand. */
 const ENGINE_SUBCOMMANDS = Object.freeze({
   'doctor.mjs': [],
@@ -1061,10 +1061,11 @@ const ENGINE_SUBCOMMANDS = Object.freeze({
   'gate.mjs': ['init-laws', 'verify', 'check-receipt', 'profiles'],
   'audit-scan.mjs': ['preflight', 'scan', 'facts', 'bundle', 'validate-verdicts', 'blueprint'],
   'facts.mjs': [],
-  'telemetry.mjs': ['report', 'models', 'tokens']
+  'telemetry.mjs': ['report', 'models', 'tokens'],
+  'repo-map.mjs': []
 });
 const ENGINE_RUN_RE =
-  /^(?:node|node\.exe)\s+(?:"[^"]*?\b(doctor|ship|gate|audit-scan|facts|telemetry)\.mjs"|'[^']*?\b(doctor|ship|gate|audit-scan|facts|telemetry)\.mjs'|\S*?\b(doctor|ship|gate|audit-scan|facts|telemetry)\.mjs)(?=\s|$)(?:\s+(\S+))?/;
+  /^(?:node|node\.exe)\s+(?:"[^"]*?\b(doctor|ship|gate|audit-scan|facts|telemetry|repo-map)\.mjs"|'[^']*?\b(doctor|ship|gate|audit-scan|facts|telemetry|repo-map)\.mjs'|\S*?\b(doctor|ship|gate|audit-scan|facts|telemetry|repo-map)\.mjs)(?=\s|$)(?:\s+(\S+))?/;
 
 /**
  * Split a shell command into its segments (`&&`, `||`, `;`, `|`, newlines), without variable assignments.

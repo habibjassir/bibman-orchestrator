@@ -276,3 +276,23 @@ describe('Portable guard rules in the skill text (ADR 005, increment 3)', () => 
     assert.match(text('src', 'skills', 'proofstack', 'SKILL.md'), /`worker-lite` edits outside `ownedFiles` or to a law file/);
   });
 });
+
+describe('Limits and token controls in the skill text (ADR 005, increment 4)', () => {
+  const ROOT = path.resolve(SKILL_DIR, '..', '..', '..');
+  const text = (/** @type {string[]} */ ...rel) => fs.readFileSync(path.join(ROOT, ...rel), 'utf8').replace(/\r\n/g, '\n');
+
+  it('writes the repo map before exploring and names it in the explorer brief', () => {
+    const skill = text('src', 'skills', 'orchestrator', 'SKILL.md');
+    assert.match(skill, /run `node skills\/orchestrator\/scripts\/repo-map\.mjs --out \.bibman\/repo-map\.md` once/);
+    assert.match(skill, /Do not read it yourself\. Name it in every Explorer Brief\./);
+    assert.match(skill, /`repo-map\.mjs`/);
+    assert.match(text('src', 'skills', 'orchestrator', 'references', 'delegation-templates.md'), /## Start Here\nRead `\.bibman\/repo-map\.md` first/);
+  });
+
+  it('tells the coordinator what a turn limit stop looks like and what skipped instructions mean', () => {
+    for (const skill of ['orchestrator', 'proofstack', 'security-audit']) {
+      assert.match(text('src', 'harness-notes', 'claude', `${skill}.md`), /stops without a report, and the notification says `stopped at its N-turn limit`/, skill);
+    }
+    assert.match(text('src', 'harness-notes', 'claude', 'orchestrator.md'), /`explorer` and `verifier` skip the project's `CLAUDE\.md` \(`omitClaudeMd`\)/);
+  });
+});

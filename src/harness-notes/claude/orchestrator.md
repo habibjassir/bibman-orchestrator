@@ -10,6 +10,8 @@ This bundle was built for Claude Code. These notes say how the harness-neutral r
 - To escalate one launch to the high tier (security-sensitive or design-heavy units), pass `model` on that `Agent` call. Never escalate a whole role.
 - Effort per role is set in the agent files (`effort`), not per launch. The doctor warns when `CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` or `CLAUDE_CODE_SUBAGENT_EFFORT` can override the table.
 - A subagent may deliver its report through a hand-back tool instead of plain text. Treat it the same.
+- A role that reaches its turn limit (`maxTurns` in its agent file, twice its step budget) stops without a report, and the notification says `stopped at its N-turn limit`. Send it one message with `SendMessage` to finish and report, then say in the final report that the unit was too large.
+- `explorer` and `verifier` skip the project's `CLAUDE.md` (`omitClaudeMd`): put every convention or command they need in the brief.
 
 ## Isolated worktrees
 
@@ -32,3 +34,4 @@ This bundle was built for Claude Code. These notes say how the harness-neutral r
 ## Paths
 
 - The bundle root is the plugin folder that holds `skills/` and `scripts/`. The skill's base directory is `<bundle root>/skills/orchestrator`, so the doctor is `<bundle root>/scripts/doctor.mjs`.
+- `skills/orchestrator/scripts/ship.mjs` and `repo-map.mjs` in `SKILL.md` are under the bundle root: run `node "<bundle root>/skills/orchestrator/scripts/<script>" …` from the project root, without `cd` into the bundle.

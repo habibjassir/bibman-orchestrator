@@ -1,6 +1,6 @@
 # ADR 005: Portable workflow guard, role model assignment and token controls
 
-- **Status:** Accepted. Increment 1: Claude Code probes done, Antigravity probes pending (H1). Increment 2: done. Increment 3: done in Claude Code; the Antigravity adapter is written and waits for H1.
+- **Status:** Accepted. Increment 1: Claude Code probes done, Antigravity probes pending (H1). Increment 2: done. Increment 3: done in Claude Code; the Antigravity adapter is written and waits for H1. Increment 4: done.
 - **Date:** 2026-12-12
 - **Scope:**
   - how each role's model (and reasoning effort) is chosen, shown and enforced on every harness;
@@ -167,6 +167,19 @@ The probe ran in a temporary project with a hook that logged every input. It lau
 
 **Consequence for increment 3:** where the resolved table names a model for the role, the guard sets it with `updatedInput` instead of denying the launch. This costs no retry and no tokens. A denial is kept only for what cannot be rewritten: undeclared roles and edits outside the owned files.
 
+### Claude Code: steps against turns (2026-12-13, UTC)
+
+Two agents on Haiku ran echo commands under a low `maxTurns`:
+
+| Agent | `maxTurns` | Asked for | Ran | Ended |
+|---|---|---|---|---|
+| one call per message | 3 | 6 calls, one per message | 3 calls in 3 model responses | stopped at the limit, no report |
+| parallel first | 2 | 3 calls in one message, then 2 alone | 4 calls in 2 model responses | stopped at the limit, no report |
+
+- **One turn is one model response,** the same unit as a `/telemetry` step (one per `message.id`). Parallel tool calls in one response count as one turn.
+- **A role that reaches its limit stops without a report.** The coordinator is told `stopped at its N-turn limit (partial result)` and can send it one message to continue.
+- None of the 80 subagent runs on record reached its limit. The real build in `docs/budgets.md` measured implementers at up to 40 steps, above the old `maxTurns: 25`; they ran as `general-purpose` agents, which have no limit.
+
 ### Antigravity
 
 Pending. It runs as scenario H1 in [release testing](../release-testing.md), with the next Antigravity pass. Until then the bundle ships no hook, and the harness notes keep saying so.
@@ -211,6 +224,12 @@ Pending. It runs as scenario H1 in [release testing](../release-testing.md), wit
    - `maxTurns` from the budgets;
    - `omitClaudeMd` for read-only roles;
    - the repo map script.
+
+   Done. Decided while building it:
+   - **`maxTurns` is twice the role's `maxSteps`, and never under 20.** A limit cuts the report together with the work, so it is only a stop for a runaway, well above the soft budget. Several budgets come from one or two runs, which is why the floor exists. `maxTurns` left the neutral role files: the build computes it from `src/roles.json`.
+   - **`omitClaudeMd` goes to `explorer`, `verifier` and `security-scout`,** as `omitProjectInstructions` in the role catalog. The harness notes tell the coordinator to put every convention or command they need in the brief.
+   - **The repo map is a file, not output.** `repo-map.mjs --out .bibman/repo-map.md` prints one summary line. Explorers read the map; the coordinator does not. It lists files from `git ls-files` with the exported symbols of source files, within 12,000 bytes by default.
+   - **Increment 5 decides whether `omitClaudeMd` and the repo map stay,** from the explorer and verifier steps and new tokens.
 5. **Re-measure and record:**
    - the calibration scenarios on both harnesses;
    - `docs/budgets.md`;

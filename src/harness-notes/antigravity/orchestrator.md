@@ -34,4 +34,5 @@ This bundle was built for Antigravity. These notes say how the harness-neutral r
 ## Paths
 
 - The bundle root is the plugin folder (for example `~/.gemini/config/plugins/bibman-orchestrator/`), which holds `skills/`, `agents/` and `scripts/`. The doctor is `<bundle root>/scripts/doctor.mjs`.
+- `skills/orchestrator/scripts/ship.mjs` and `repo-map.mjs` in `SKILL.md` are under the bundle root: run `node "<bundle root>/skills/orchestrator/scripts/<script>" …` from the project root, without `cd` into the bundle.
 - If the doctor reports `OK_HARNESS_NOT_DETECTED`, run it again with `--harness antigravity`.

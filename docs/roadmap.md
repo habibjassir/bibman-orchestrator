@@ -49,7 +49,8 @@ Planned capabilities and engine implementations for the skills pack.
    - probes: done in Claude Code (the hook can rewrite a launch's model; `UserPromptSubmit` cannot prove a person answered). Antigravity's plugin hooks are checked as scenario H1 with the next Antigravity pass;
    - done: each role's model resolved in layers (`--models`, the project's `.bibman/models.json`, the bundle), shown by the doctor and in the approval gate, with environment warnings and `/telemetry` reading the run's table; effort per role set at build time (`low` for explorer, verifier and security-scout);
    - done in Claude Code: one guard core with an adapter per harness. It allows only the roles the preflight declared, sets each launch's model from the doctor's table, and keeps `implementer` and `worker-lite` edits inside their owned files. The Antigravity adapter is written and ships after H1;
-   - `maxTurns` derived from the budgets, effort per role, project instructions skipped for read-only roles, and a zero-token repo map, each kept only if telemetry shows the saving.
+   - done: `maxTurns` derived from the budgets (one turn is one step, measured), project instructions skipped for `explorer`, `verifier` and `security-scout`, and the zero-token repo map `repo-map.mjs`;
+   - next: re-measure the calibration runs and keep effort, skipped instructions and the repo map only if telemetry shows the saving without a quality loss.
 7. **Harden `build.mjs`:**
    - check that no `gate.mjs` or script path is left unrewritten after copying skills;
    - fail clearly when `--engine rust` is used for a bundle that does not ship the `proofstack-gate` binary;

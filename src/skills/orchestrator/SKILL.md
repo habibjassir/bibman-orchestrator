@@ -12,7 +12,7 @@ Coordinate complex software engineering tasks by delegating focused exploration,
 ## Core Principles
 
 1. **Coordinator Scope — Plan, Instruct, Decide:** You plan, write the briefs, launch subagents, read their reports, decide, and ask the user. You run directly only:
-   - the zero-token scripts (`doctor.mjs`, `ship.mjs`, `gate.mjs`, `audit-scan.mjs`, `facts.mjs`, `telemetry.mjs`);
+   - the zero-token scripts (`doctor.mjs`, `ship.mjs`, `repo-map.mjs`, `gate.mjs`, `audit-scan.mjs`, `facts.mjs`, `telemetry.mjs`);
    - at most **one** aggregate verification command per wave, filtered to exit codes, counts, and failing lines.
 
    Commits, pushes, pull requests and worktree merges go through `ship.mjs` (see Shipping). Everything else goes to a subagent: reading source beyond what reports and briefs give you, edits, shared-file wiring, conflict resolution, fixes, and docs. Never run `git` or `gh` yourself. Never dump raw files or bulky logs into the main thread: every coordinator step re-reads the whole accumulated context, so each bulky paste is paid again on every later step.
@@ -87,8 +87,9 @@ These roles must be installed: there are no built-in fallbacks. If the preflight
 
 1. **Clarify the Goal:** Extract acceptance criteria, constraints, and non-goals from `$ARGUMENTS` and conversation context. If critical requirements are missing, ask concise clarifying questions immediately.
 2. **Partition the Investigation:** Identify 1–3 orthogonal exploration slices (for example: entry points/API, core domain/state, tests/tooling). Skip explorers only when the request or earlier reports already name the relevant files and line ranges. Do not explore yourself: one explorer per slice.
-3. **Launch Parallel Explorers:** Spawn `explorer` agents concurrently using the Explorer Brief template in [references/delegation-templates.md](references/delegation-templates.md). Pass each a bounded slice, concrete questions, and a compact return format with `path:line` citations.
-4. **Synthesize Context Brief:** Merge explorer outputs into a short Context Brief covering relevant entry points, conventions, test commands, and constraints. Resolve any architectural ambiguities with the user before designing the plan.
+3. **Write the Repo Map:** before the first explorer, run `node skills/orchestrator/scripts/repo-map.mjs --out .bibman/repo-map.md` once, from the project root. It prints one summary line; the map (files and their exported symbols, within a size budget) stays on disk. Do not read it yourself. Name it in every Explorer Brief.
+4. **Launch Parallel Explorers:** Spawn `explorer` agents concurrently using the Explorer Brief template in [references/delegation-templates.md](references/delegation-templates.md). Pass each a bounded slice, concrete questions, and a compact return format with `path:line` citations.
+5. **Synthesize Context Brief:** Merge explorer outputs into a short Context Brief covering relevant entry points, conventions, test commands, and constraints. Resolve any architectural ambiguities with the user before designing the plan.
 
 ### Phase 2 — Decomposition & Plan (MANDATORY APPROVAL GATE)
 
