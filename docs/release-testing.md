@@ -32,6 +32,8 @@ Scenarios that need something a harness does not have are marked N/A, with the r
 | P1 | proofstack | A refactor with frozen laws | `init-laws`, `worker-lite` on the low tier, `verify`, `check-receipt`, `SEALED` | | |
 | P2 | proofstack | A worker that needs a retry, or an audit that rejects | at most 3 gate attempts, escalation, or `REJECTED` with remediation | | |
 | T1 | telemetry | `/telemetry report` on a run above | models, cost, workflow signals and engine calls match what happened | | |
+| M1 | orchestrator | A request that names a model for one role (`implementer on opus`) and a `.bibman/models.json` with a tier override | the doctor's table shows both with their source, the plan copies it, every launch of those roles passes the launch model, and `/telemetry` shows `MATCH` with `run:invocation` / `run:project` | | |
+| N3 | orchestrator | A `.bibman/models.json` with an `effort` key, or a full model id in `--models` on Claude Code | doctor `CONFIG_ERROR` (exit 2), the run stops before planning with the errors | | |
 | H1 | (hook probe) | A probe plugin whose `hooks.json` logs every input and denies one marker command; one conversation that runs the marker command and launches one subagent ([ADR 005](decisiones/005-portable-guard-role-models-and-token-controls.md), increment 1) | the log shows whether plugin hooks load, whether `PreToolUse` fires inside the subagent and with which fields, whether `deny` stops the command, and whether `overwrite` on `invoke_subagent` changes `Model` | done 2026-12-13 (see ADR 005) | |
 
 ## 3. Harness specifics

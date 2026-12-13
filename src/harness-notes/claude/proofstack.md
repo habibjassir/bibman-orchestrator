@@ -2,7 +2,7 @@
 
 This bundle was built for Claude Code. These notes say how the harness-neutral rules in `SKILL.md` map onto Claude Code.
 
-- **Launching roles:** use the `Agent` tool with `subagent_type: "bibman-orchestrator:lawgiver"`, `"bibman-orchestrator:worker-lite"` or `"bibman-orchestrator:formal-auditor"`. `worker-lite` runs on its declared low-tier model (Haiku); do not override it upward.
+- **Launching roles:** use the `Agent` tool with `subagent_type: "bibman-orchestrator:lawgiver"`, `"bibman-orchestrator:worker-lite"` or `"bibman-orchestrator:formal-auditor"`. `worker-lite` runs on its declared low-tier model (Haiku); do not override it upward unless the doctor's table gives it a launch model, which you then pass as `model` on its `Agent` calls.
 - **Arena mode:** launch the competing `worker-lite` agents with `isolation: "worktree"`. Claude Code creates those worktrees from the repository's default branch, so each brief starts by merging the run's branch with `ship.mjs merge-worktree` (see the orchestrator's `references/coordination-patterns.md`).
 - **Run guard hook:** the doctor preflight with `--roles` starts a guard for this session, and `doctor.mjs --end-run` ends it. While it is active, the coordinator cannot launch undeclared agent types, edit outside `.bibman/`, or type `git` or `gh`. Subagents are never blocked.
 - **Paths:** the doctor is `<bundle root>/scripts/doctor.mjs`, two folders above this skill's folder.

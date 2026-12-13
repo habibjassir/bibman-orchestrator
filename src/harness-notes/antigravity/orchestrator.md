@@ -7,12 +7,13 @@ This bundle was built for Antigravity. These notes say how the harness-neutral r
 - Launch every role with `invoke_subagent`:
   - `TypeName` is the role's exact name from the plugin's `agents/` folder, for example `implementer`;
   - `Role` is the work unit id and a short description, for example `WU-1 parser`;
-  - `Model` is optional. Set it only to escalate one launch to the high tier (security-sensitive or design-heavy units). Never escalate a whole role.
+  - `Model` is optional. Set it when the doctor's table gives a launch model for the role (on every launch of that role), or to escalate one launch to the high tier (security-sensitive or design-heavy units). Never escalate a whole role on your own.
 - Antigravity launches a subagent per call. Launch the units of a wave together only if your Antigravity version runs subagents in parallel. Otherwise launch them one after another; their `Owned Files` are disjoint, so the order does not matter.
 
 ## Models
 
-- The `antigravity` preset has no mid tier, so `implementer` and `reviewer` run on `inherit` (the coordinator's model) and `explorer` and `verifier` on `flash_lite`. Mid-tier savings from `SKILL.md` do not apply here unless `bibman.config.json` sets a model per role.
+- The `antigravity` preset has no mid tier, so `implementer` and `reviewer` run on `inherit` (the coordinator's model) and `explorer` and `verifier` on `flash_lite`. Mid-tier savings from `SKILL.md` do not apply here unless a model is set for the tier or role: per run in `.bibman/models.json` or with `--models` (the doctor then gives a launch model), or when the bundle is built (`bibman.config.json`).
+- Antigravity has no per-role effort setting; the doctor notes it when a role declares one.
 
 ## No isolated worktrees
 

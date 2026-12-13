@@ -31,7 +31,8 @@ Audit repositories or diffs in **strictly READ-ONLY defensive mode** across arch
 5. **Approval-Gated Bridge to `/proofstack` (`bugfix`):** Every confirmed finding ships with a structured **Proofstack Bugfix Blueprint**, but remediation starts **only** after explicit operator approval at the end of the report.
 6. **Lean Coordinator (Context Is Paid on Every Step):** Every coordinator step re-sends its whole context, so cost grows with *steps × context size*. The coordinator orchestrates and decides; subagents read code. See [Coordinator Context Discipline](#coordinator-context-discipline-token-budget).
 7. **Preflight and No Silent Fallback:** Before the `audit-scan.mjs` preflight, run the bundle doctor with the roles this run uses: `node <bundle root>/scripts/doctor.mjs --roles security-auditor --json` in `--mode facts`, and `--roles security-scout,security-auditor` in `--mode deep`. The bundle root is the plugin folder that holds `skills/`; in an `.agents/` install, use `.agents/scripts/doctor.mjs`.
-   - On `INVALID_BUNDLE` or `HARNESS_MISMATCH`, stop with the doctor's errors and the fix.
+   - On `INVALID_BUNDLE`, `HARNESS_MISMATCH` or `CONFIG_ERROR`, stop with the doctor's errors and the fix.
+   - The doctor prints each role's model and the layer it came from: `--models role=model` when the request names one, then the project's `.bibman/models.json`, then the bundle. When a row says `launch it with model "<m>"`, pass that model on every launch of that role. Report every `WARNING` line. Never choose models on your own.
    - If the script does not exist, state `Doctor preflight: not available` and continue.
    - If a role fails to launch later, stop and report the role, the exact error, the likely cause and the fix, then ask whether to run again.
    - Never relaunch the work on `general-purpose` or another agent type or model.

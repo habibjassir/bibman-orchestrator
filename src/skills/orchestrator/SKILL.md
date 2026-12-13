@@ -66,7 +66,13 @@ These roles must be installed: there are no built-in fallbacks. If the preflight
    - The bundle root is the plugin folder that holds `skills/`, so this skill's folder is `skills/orchestrator/` inside it. In an `.agents/` install, the script is `.agents/scripts/doctor.mjs`.
    - List every role the request or the pre-approved plan names, for example `verifier`, `lawgiver`, `worker-lite` or `formal-auditor`. A role missing from `--roles` is not checked, and its failure only shows up at launch.
    - If the plan you write in Phase 2 adds a role that was not checked, run the doctor again with that role before launching it.
-2. **If the status is `INVALID_BUNDLE` or `HARNESS_MISMATCH`:** stop before planning. Report the doctor's errors and the fix (install the right bundle, or start a new session after installing), and ask whether to run again.
+   - **Role models:** the doctor prints each role's model, effort and the layer it came from. The first layer that names a model wins:
+     1. `--models role=model,…`, which you pass when the request names a model for a role (for example `--models implementer=opus`);
+     2. the project's `.bibman/models.json`;
+     3. the bundle.
+
+     When a row says `launch it with model "<m>"`, pass that model on every launch of that role (the harness notes say how). Copy the table into the plan. Never change a role's model on your own: only the person sets it, in the request or in the approval answer. The one exception is the single-launch escalation in Core Principle 6.
+2. **If the status is `INVALID_BUNDLE` or `HARNESS_MISMATCH`:** stop before planning. Report the doctor's errors and the fix (install the right bundle, or start a new session after installing), and ask whether to run again. **If it is `CONFIG_ERROR`** (an invalid `.bibman/models.json` or `--models`, or a model the harness cannot take per launch): stop, report the errors, and ask how to correct them. Report every `WARNING` line in the plan; never work around it.
 3. **If the script does not exist** (a source checkout or a legacy install): state `Doctor preflight: not available` in one line and continue.
 4. **Run guard (harnesses with a guard hook, see the harness notes):** where the bundle installs one, the preflight also starts a guard for this session. Until the run ends, it blocks:
    - launching an agent type that is not one of the plugin's roles;

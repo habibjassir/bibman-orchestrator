@@ -220,3 +220,42 @@ describe('Harness-neutral skills and harness notes', () => {
     assert.ok(!/`Agent` tool/.test(agy));
   });
 });
+
+describe('Role models from the doctor (ADR 005, increment 2)', () => {
+  const ROOT = path.resolve(SKILL_DIR, '..', '..', '..');
+  const skillText = (/** @type {string} */ name) =>
+    fs.readFileSync(path.join(ROOT, 'src', 'skills', name, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+
+  it('every workflow skill stops on CONFIG_ERROR and passes the launch model the doctor gives', () => {
+    for (const name of ['orchestrator', 'security-audit', 'proofstack']) {
+      const text = skillText(name);
+      assert.match(text, /CONFIG_ERROR/, `${name} stops on CONFIG_ERROR`);
+      assert.match(text, /launch it with model "<m>"/, `${name} passes the launch model`);
+      assert.match(text, /\.bibman\/models\.json/, `${name} names the project layer`);
+      assert.match(text, /WARNING/, `${name} reports doctor warnings`);
+    }
+  });
+
+  it('only the person changes a model; the coordinator keeps the single-launch escalation', () => {
+    const text = skillText('orchestrator');
+    assert.match(text, /Never change a role's model on your own: only the person sets it, in the request or in the approval answer\./);
+    assert.match(text, /single-launch escalation in Core Principle 6/);
+  });
+
+  it('the approval plan shows the role models table and how to change it', () => {
+    const tpl = read('references/delegation-templates.md');
+    assert.match(tpl, /### Role Models \(from the doctor\)/);
+    assert.match(tpl, /\| Role \| Model \| Effort \| Source \| Launch Model \|/);
+    assert.match(tpl, /answer with `role=model`/);
+  });
+
+  it('harness notes say how to pass a launch model on each harness', () => {
+    const claude = fs.readFileSync(path.join(ROOT, 'src', 'harness-notes', 'claude', 'orchestrator.md'), 'utf8');
+    assert.match(claude, /`model` takes `sonnet`, `opus`, `haiku` or `fable`/);
+    assert.match(claude, /CLAUDE_CODE_SUBAGENT_MODEL_FORCE/);
+    for (const name of ['orchestrator', 'security-audit', 'proofstack']) {
+      const agy = fs.readFileSync(path.join(ROOT, 'src', 'harness-notes', 'antigravity', `${name}.md`), 'utf8');
+      assert.match(agy, /launch model/, `antigravity ${name}`);
+    }
+  });
+});

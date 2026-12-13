@@ -24,6 +24,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  *   modelSource: string,
  *   inheritsSessionModel: boolean,
  *   source: string,
+ *   effort?: string | null,
+ *   launchModel?: string | null,
  *   budget?: RunBudget | null
  * }} DeclaredRoleModel
  * @typedef {{
@@ -743,13 +745,74 @@ function catalogRoleBudget(catalog, roleName) {
   return normalizeBudget(catalog.roles[roleName].budget, `roles.json roles.${roleName}.budget`);
 }
 
+/** Table the bundle doctor writes at the start of a run (ADR 005), relative to the workspace. */
+export const RESOLVED_MODELS_FILE = path.join('.bibman', 'models.resolved.json');
+
 /**
- * Resolve declared High-Tier and subagent role models from `.agents/roles.json`, `agents/*.md`, or presets.
+ * Resolve declared High-Tier and subagent role models. Without `--preset`, the run's resolved table
+ * (`.bibman/models.resolved.json`, written by the doctor preflight) wins over the static sources, so a
+ * model the person chose for the run is the declared one, not drift.
  * @param {string} workspaceDir
  * @param {{ preset?: string, redact?: boolean, homeDir?: string }} [opts]
  * @returns {DeclaredModelsConfig}
  */
 export function resolveDeclaredModels(workspaceDir, opts = {}) {
+  const base = resolveStaticDeclaredModels(workspaceDir, opts);
+  if (opts.preset) return base;
+  return applyRunModels(base, path.resolve(workspaceDir));
+}
+
+/**
+ * Overlay the doctor's resolved table on the static declaration. Invalid or missing files leave it unchanged.
+ * @param {DeclaredModelsConfig} base
+ * @param {string} absWs
+ * @returns {DeclaredModelsConfig}
+ */
+function applyRunModels(base, absWs) {
+  /** @type {any} */
+  let doc = null;
+  try {
+    doc = JSON.parse(fs.readFileSync(path.join(absWs, RESOLVED_MODELS_FILE), 'utf8'));
+  } catch {
+    return base;
+  }
+  if (!doc || doc.schemaVersion !== '1.0' || !doc.roles || typeof doc.roles !== 'object') return base;
+  const catalog = loadCatalogWithFallback(absWs);
+  const label = RESOLVED_MODELS_FILE.replace(/\\/g, '/');
+  /** @type {Record<string, DeclaredRoleModel>} */
+  const roles = Object.assign(Object.create(null), base.roles);
+  let applied = 0;
+  for (const [roleName, entry] of Object.entries(doc.roles)) {
+    const r = /** @type {any} */ (entry);
+    if (!r || typeof r.model !== 'string' || !r.model.trim()) continue;
+    const prev = Object.hasOwn(roles, roleName) ? roles[roleName] : null;
+    const spec = Object.hasOwn(catalog.roles, roleName) ? catalog.roles[roleName] : null;
+    const declaredModel = r.model.trim();
+    roles[roleName] = {
+      skill: prev ? prev.skill : spec ? spec.skill : 'unknown',
+      tier: typeof r.tier === 'string' ? r.tier : prev ? prev.tier : spec ? spec.tier : 'highTier',
+      access: prev ? prev.access : spec ? spec.access : 'unknown',
+      declaredModel,
+      modelSource: `run:${typeof r.source === 'string' ? r.source : 'unknown'}`,
+      inheritsSessionModel: declaredModel === 'inherit',
+      source: label,
+      effort: typeof r.effort === 'string' ? r.effort : null,
+      launchModel: typeof r.launchModel === 'string' ? r.launchModel : null,
+      budget: prev && prev.budget !== undefined ? prev.budget : catalogRoleBudget(catalog, roleName)
+    };
+    applied += 1;
+  }
+  if (applied === 0) return base;
+  return { ...base, source: `${base.source} + ${label}`, roles };
+}
+
+/**
+ * Resolve declared models from `.agents/roles.json`, `agents/*.md`, or presets.
+ * @param {string} workspaceDir
+ * @param {{ preset?: string, redact?: boolean, homeDir?: string }} [opts]
+ * @returns {DeclaredModelsConfig}
+ */
+function resolveStaticDeclaredModels(workspaceDir, opts = {}) {
   const absWs = path.resolve(workspaceDir);
   if (!fs.existsSync(absWs)) {
     throw new ConfigError(`Workspace directory does not exist: ${formatPath(absWs, opts)}`);
@@ -869,7 +932,7 @@ export function resolveDeclaredModels(workspaceDir, opts = {}) {
   // Source checkout (src/roles.json + neutral src/roles/*.md): roles declare tiers, not models,
   // so declared models come from the repository default preset.
   if (Object.keys(roles).length === 0 && fs.existsSync(path.join(absWs, 'src', 'roles.json'))) {
-    return resolveDeclaredModels(workspaceDir, { ...opts, preset: 'default' });
+    return resolveStaticDeclaredModels(workspaceDir, { ...opts, preset: 'default' });
   }
 
   const highTierModels = Array.from(
