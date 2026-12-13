@@ -27,7 +27,7 @@
 
 <br />
 
-[**Quick Start**](#quick-start) &nbsp;&bull;&nbsp; [Workflows](docs/workflows.md) &nbsp;&bull;&nbsp; [Installation](docs/installation.md) &nbsp;&bull;&nbsp; [Engines & Tests](docs/engines-and-testing.md) &nbsp;&bull;&nbsp; [Releases](https://github.com/habibjassir/bibman-orchestrator/releases) &nbsp;&bull;&nbsp; [Contributing](CONTRIBUTING.md)
+[**Quick Start**](#quick-start) &nbsp;&bull;&nbsp; [Starter Prompts](docs/starter-prompts.md) &nbsp;&bull;&nbsp; [Workflows](docs/workflows.md) &nbsp;&bull;&nbsp; [Installation](docs/installation.md) &nbsp;&bull;&nbsp; [Engines & Tests](docs/engines-and-testing.md) &nbsp;&bull;&nbsp; [Releases](https://github.com/habibjassir/bibman-orchestrator/releases) &nbsp;&bull;&nbsp; [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -98,12 +98,15 @@ Starting with `v0.3.0-rc.2`, each release publishes one zip per harness. Downloa
 /telemetry report
 ```
 
+For full requests by project type (a website design, a feature across modules, a bug fix, a refactor, a security review) and how to choose models for one run, see [docs/starter-prompts.md](docs/starter-prompts.md).
+
 ---
 
 ## Guides & Reference
 
 | Topic | Document |
 | :--- | :--- |
+| Starter prompts by project type | [docs/starter-prompts.md](docs/starter-prompts.md) |
 | Workflows, diagrams, playbooks & subagent roles | [docs/workflows.md](docs/workflows.md) |
 | Provider setup & portable installer (`build/build.mjs`) | [docs/installation.md](docs/installation.md) |
 | Gate engines (`Node`, `TS`, `Rust`), repo tree & test commands | [docs/engines-and-testing.md](docs/engines-and-testing.md) |

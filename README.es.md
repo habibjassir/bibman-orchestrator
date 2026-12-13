@@ -27,7 +27,7 @@
 
 <br />
 
-[**Inicio rápido**](#inicio-rápido) &nbsp;&bull;&nbsp; [Flujos](docs/workflows.md) &nbsp;&bull;&nbsp; [Instalación](docs/installation.md) &nbsp;&bull;&nbsp; [Motores y tests](docs/engines-and-testing.md) &nbsp;&bull;&nbsp; [Releases](https://github.com/habibjassir/bibman-orchestrator/releases) &nbsp;&bull;&nbsp; [Contribuir](CONTRIBUTING.md)
+[**Inicio rápido**](#inicio-rápido) &nbsp;&bull;&nbsp; [Prompts para empezar](docs/starter-prompts.md) &nbsp;&bull;&nbsp; [Flujos](docs/workflows.md) &nbsp;&bull;&nbsp; [Instalación](docs/installation.md) &nbsp;&bull;&nbsp; [Motores y tests](docs/engines-and-testing.md) &nbsp;&bull;&nbsp; [Releases](https://github.com/habibjassir/bibman-orchestrator/releases) &nbsp;&bull;&nbsp; [Contribuir](CONTRIBUTING.md)
 
 </div>
 
@@ -98,12 +98,15 @@ Desde `v0.3.0-rc.2`, cada release publica un zip por harness. Descarga solo el d
 /telemetry report
 ```
 
+Para solicitudes completas por tipo de proyecto (un diseño web, una funcionalidad que cruza módulos, un bug, un refactor, una auditoría de seguridad) y cómo elegir modelos para una corrida, consulta [docs/starter-prompts.md](docs/starter-prompts.md) (en inglés; las solicitudes se pueden escribir en cualquier idioma).
+
 ---
 
 ## Guías y referencia
 
 | Tema | Documento |
 | :--- | :--- |
+| Prompts para empezar, por tipo de proyecto | [docs/starter-prompts.md](docs/starter-prompts.md) |
 | Flujos, diagramas, playbooks y roles de subagentes | [docs/workflows.md](docs/workflows.md) |
 | Instalación por proveedor e instalador portable (`build/build.mjs`) | [docs/installation.md](docs/installation.md) |
 | Motores (`Node`, `TS`, `Rust`), estructura del repo y comandos de prueba | [docs/engines-and-testing.md](docs/engines-and-testing.md) |

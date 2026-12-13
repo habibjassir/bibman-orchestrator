@@ -2,6 +2,8 @@
 
 Bibman Orchestrator provides composable workflows: **`/orchestrator`** for wave-based parallel execution, **`/proofstack`** for formal-first immutable contracts and zero-token verification gates, **`/security-audit`** for zero-token pre-scanning and 4-proof adversarial security auditing, and **`/telemetry`** for zero-dependency model visibility and token consumption telemetry.
 
+For ready-to-adapt requests by project type, see [starter-prompts.md](starter-prompts.md).
+
 ---
 
 ## 1. `/orchestrator` — Wave-Based Parallel Execution

@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Starter prompts:** [docs/starter-prompts.md](docs/starter-prompts.md) has ready-to-adapt requests by project type: a website design in two steps (decide the design, then build it in waves), a feature across modules, a bug fix, a refactor, a security review and a telemetry report. It also covers what a good request carries, which skill to use, and how to choose models for one run.
 - **A repo map before exploring ([ADR 005](docs/decisiones/005-portable-guard-role-models-and-token-controls.md), increment 4).** `/orchestrator` writes `.bibman/repo-map.md` with `repo-map.mjs`, a zero-token script. The map lists the repository's files with their exported symbols, within a size budget. Explorers start from it instead of spending steps listing folders and searching for symbols.
 - **The run guard enforces more of the workflow in Claude Code ([ADR 005](docs/decisiones/005-portable-guard-role-models-and-token-controls.md), increment 3).** During an orchestration run, the guard:
   - launches only the roles the doctor preflight declared;
