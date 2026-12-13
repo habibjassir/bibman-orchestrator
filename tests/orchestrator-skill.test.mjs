@@ -67,7 +67,7 @@ describe('Coordinator scope, preflight and no silent fallback (ADR 003, incremen
     assert.match(skill, /### Phase 0 — Preflight \(Zero Tokens\)/);
     assert.match(skill, /doctor\.mjs --roles explorer,implementer,reviewer --json/);
     assert.match(skill, /\*\*every role this run will use\*\*\. The example below lists the usual three; it is not a fixed list/);
-    assert.match(skill, /If the plan you write in Phase 2 adds a role that was not checked, run the doctor again with that role before launching it\./);
+    assert.match(skill, /If the plan you write in Phase 2 adds a role that was not checked, run the doctor again with every role of the run, the new one included, before launching it\./);
     assert.match(checklist, /Every role the plan uses passed the doctor/);
     assert.match(skill, /`INVALID_BUNDLE` or `HARNESS_MISMATCH`.*stop before planning/);
     assert.match(skill, /Doctor preflight: not available/);
@@ -257,5 +257,22 @@ describe('Role models from the doctor (ADR 005, increment 2)', () => {
       const agy = fs.readFileSync(path.join(ROOT, 'src', 'harness-notes', 'antigravity', `${name}.md`), 'utf8');
       assert.match(agy, /launch model/, `antigravity ${name}`);
     }
+  });
+});
+
+describe('Portable guard rules in the skill text (ADR 005, increment 3)', () => {
+  const ROOT = path.resolve(SKILL_DIR, '..', '..', '..');
+  const text = (/** @type {string[]} */ ...rel) => fs.readFileSync(path.join(ROOT, ...rel), 'utf8').replace(/\r\n/g, '\n');
+
+  it('names the declared-roles, owned-files and launch-model rules where the guard runs', () => {
+    const skill = text('src', 'skills', 'orchestrator', 'SKILL.md');
+    assert.match(skill, /or a role this run's preflight did not declare/);
+    assert.match(skill, /an `implementer` launch whose brief has no Owned Files list/);
+    assert.match(skill, /sets each launch to the model the doctor's table gives its role; a single escalation above it is kept/);
+    const notes = text('src', 'harness-notes', 'claude', 'orchestrator.md');
+    assert.match(notes, /written as in the Implementer Brief template/);
+    assert.match(notes, /A launch above it is kept, as the single-launch escalation/);
+    assert.doesNotMatch(notes, /Subagents are never blocked/);
+    assert.match(text('src', 'skills', 'proofstack', 'SKILL.md'), /`worker-lite` edits outside `ownedFiles` or to a law file/);
   });
 });

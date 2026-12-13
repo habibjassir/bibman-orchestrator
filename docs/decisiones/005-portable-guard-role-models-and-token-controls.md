@@ -1,6 +1,6 @@
 # ADR 005: Portable workflow guard, role model assignment and token controls
 
-- **Status:** Accepted. Increment 1: Claude Code probes done, Antigravity probes pending (H1). Increment 2: done.
+- **Status:** Accepted. Increment 1: Claude Code probes done, Antigravity probes pending (H1). Increment 2: done. Increment 3: done in Claude Code; the Antigravity adapter is written and waits for H1.
 - **Date:** 2026-12-12
 - **Scope:**
   - how each role's model (and reasoning effort) is chosen, shown and enforced on every harness;
@@ -198,6 +198,14 @@ Pending. It runs as scenario H1 in [release testing](../release-testing.md), wit
    - the Claude Code and Antigravity adapters;
    - plugin-level `hooks.json` in the Antigravity bundle;
    - tests per rule and per adapter.
+
+   Done in Claude Code. The core (`src/hooks/guard-core.mjs`) is pure. `guard-state.mjs` reads the run state, and the Claude Code hook ships with both. Decided while building it:
+   - **Owned Files come from the implementer briefs.** The hook reads the `Owned Files` list of each `implementer` launch and keeps the union for the run. An `implementer` brief without that list is denied, so the coordinator rewrites it from the template. The union is per run, not per unit: Claude Code does not tell which launch a subagent's edit belongs to, so two units of a wave can still edit each other's files. The reviewer's scope check still covers that.
+   - **`worker-lite` limits come from the frozen manifests** (`.proofstack/*.laws.json`) created during the run: its edits must be in `ownedFiles` and never in `lawFiles`.
+   - **The model rewrite follows the table, with one exception.** A launch above the table's model (in cost order: `haiku`, `sonnet`, `opus`, `fable`) is kept, as the single-launch escalation of the orchestrator's Core Principle 6. A role whose table model is `inherit` or a full id launches without `model`.
+   - **Only a table and manifests from this run apply.** The hook records the project folder at the preflight and ignores a table or manifest written before the run started. A role missing from the table keeps its launch model untouched, so a second preflight lists every role of the run.
+   - **A second preflight adds roles to the run** instead of starting a new one.
+   - **Antigravity:** the adapter enforces only the launch rules (C1, C2), because no documented field tells a subagent's call apart from the coordinator's. `overwrite` cannot remove a key, so a launch that must drop `Model` is denied with the reason. It ships in the bundle after H1.
 4. **Limits and token controls (D2, E2, E4):**
    - the step and turn measurement;
    - `maxTurns` from the budgets;
