@@ -51,6 +51,12 @@ The version PR has one table with every scenario ID, per harness: pass, fail (wi
 
 ## 5. Status on 2026-12-13 (before v0.3.0-rc.3)
 
-- **Claude Code**, development builds: O1, O2, O3, O4, O6 (dry-run PR only), N1, N2, S1, P1, T1, M1 and N3 passed. Not yet: O5 (no review asked for changes), a real PR in O6, S2 and P2.
+- **Claude Code**, development builds: O1, O2, O3, O4, O6 (dry-run PR only), N1, N2, S1, P1, T1, M1, N3, G1, G2 and G3 passed. Not yet: O5 (no review asked for changes), a real PR in O6, S2 and P2.
 - **M1 failed once, on the 387202d build, and passed after the fix.** The coordinator ran `cd <bundle root> && node scripts/doctor.mjs …`, so the doctor read no `.bibman/models.json` and wrote its table inside the plugin folder. The doctor now refuses the bundle folder as the project. On the 6c8f751 build, with `--models implementer=opus` and `tiers.midTier: haiku` in the project: the implementer ran on Opus (invocation), the reviewer on Haiku (project), the explorer on the bundle's Sonnet, and `/telemetry --plugin-dir` showed `MATCH` for all three. The reviewer's cost shows `UNPRICED`, as expected: Haiku 5.5 is not in `pricing.json`.
+- **G1–G3 on the da44af1 build (2026-12-13):**
+  - **G1:** a `verifier` the preflight had not declared was denied, and launched after a second preflight that named it. A `reviewer` launched with `model: "haiku"` ran on its table model, Sonnet (`agent-<id>.meta.json`). The coordinator gets no message when the hook rewrites a model; `/telemetry` shows it.
+  - **G2:** a free-text implementer brief was denied for its missing Owned Files list. The implementer's edit to `README.md`, outside its Owned Files, was denied at edit time, and it reported a `BLOCKER` without retrying.
+  - **G3:** a `worker-lite` edit to the frozen law test was denied at edit time. The gate never reported `TAMPERED`, and the run ended `SEALED`.
+  - **Fixed after G1:** the hook denied a brief whose `Owned Files:` list was not indented, which cost a relaunch. It now reads the list indented or not, and paths in backticks on the same line.
+  - **Not covered:** none of the three runs launched an explorer, so the repo map has not run live yet. In G2, Claude Code's auto-mode permission check (not the guard) first refused the brief that asked the implementer to try the out-of-scope edit; the launch went ahead after manual approval.
 - **Antigravity:** nothing tested live yet. The harness notes are the groundwork for it.
