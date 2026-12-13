@@ -45,11 +45,16 @@ Planned capabilities and engine implementations for the skills pack.
    - an evaluation suite of tasks with expected results, so a skill change can be judged better or worse (Claude Code's `claude plugin eval` is a candidate);
    - a side-by-side run of the same task on two models to measure the quality cost of cheaper agents;
    - a run state file (plan, contracts, wave status, verdicts) so a run can resume in a new session between waves, with a small context.
-6. **Harden `build.mjs`:**
+6. **Portable workflow guard, role model assignment and token controls ([ADR 005](decisiones/005-portable-guard-role-models-and-token-controls.md), proposed):**
+   - probes first: plugin hooks in Antigravity, model rewrite on launch in Claude Code;
+   - each role's model and effort resolved in layers (invocation, project file, build, inherit), shown by the doctor and in the approval gate, and checked on every launch;
+   - one guard core with an adapter per harness, which adds declared roles only, model per launch and owned files;
+   - `maxTurns` derived from the budgets, effort per role, project instructions skipped for read-only roles, and a zero-token repo map, each kept only if telemetry shows the saving.
+7. **Harden `build.mjs`:**
    - check that no `gate.mjs` or script path is left unrewritten after copying skills;
    - fail clearly when `--engine rust` is used for a bundle that does not ship the `proofstack-gate` binary;
    - remove the legacy `rewriteAgentFrontmatterModel` and `rewriteAgentFrontmatterForAntigravity` exports and the duplicate tool maps;
    - split `runInstall` by layout so a new harness does not touch one 250-line function;
    - present `bundle` and the release zips, not `install`, as the main path in the docs.
-7. **Homebrew Tap Publishing & Optional Windows Authenticode CA:**
+8. **Homebrew Tap Publishing & Optional Windows Authenticode CA:**
    - Publish `packaging/homebrew/proofstack-gate.rb` with tagged tarball checksums and evaluate an Authenticode signing certificate (such as Certum Open Source or Foundation sponsorship) once project adoption grows.

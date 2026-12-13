@@ -1,0 +1,205 @@
+# ADR 005: Portable workflow guard, role model assignment and token controls
+
+- **Status:** Proposed
+- **Date:** 2026-12-12
+- **Scope:**
+  - how each role's model (and reasoning effort) is chosen, shown and enforced on every harness;
+  - which parts of the workflow are enforced by a deterministic guard instead of skill text, and on which harnesses;
+  - hard per-role limits and per-role token controls borrowed from other agent harnesses.
+- **Builds on:**
+  - [ADR 001](001-harness-specific-bundles.md) (one bundle per harness);
+  - [ADR 003](003-coordinator-scope-no-silent-fallback-and-attribution.md), decision E: "E2 in the Claude bundle, E1 elsewhere". This ADR revisits the "elsewhere" part, because other harnesses now have pre-tool hooks.
+- **Number:** ADR 004 stays reserved for evaluation and durable runs (see the [roadmap](../roadmap.md)).
+- **Affects:**
+  - `src/roles.json`, `src/presets.json`, `src/roles/*.md` and `build/build.mjs`;
+  - `src/doctor/doctor.mjs` and `src/hooks/bibman-hook.mjs`;
+  - the harness notes, the approval gate template and `/telemetry`;
+  - `docs/release-testing.md`, `docs/architecture.md` and `docs/roadmap.md`.
+
+## Context
+
+Two goals drive every workflow change: **spend as few tokens as the task allows**, and **make the harness follow the workflow** instead of hoping the model does. Today:
+
+- **Model assignment is fixed when the bundle is built.**
+  - Presets map tiers to models, and `bibman.config.json` can set a model per role.
+  - An installed plugin cannot be changed per project.
+  - The doctor checks that each role declares a model, but it does not show the resolved table.
+- **The guard hook exists only in the Claude bundle.**
+  - The Antigravity harness notes say "no guard hook", based on what we knew when ADR 003 was written.
+  - Even in Claude Code, the hook checks that a launched role is installed, not that the preflight declared it. It does not check models, owned files or approval.
+- **Hard limits do not match the budgets.**
+  - `maxTurns` in the role files was set by hand. The calibrated budgets in `src/roles.json` came later:
+
+    | Role | `maxTurns` | Budget `maxSteps` |
+    |---|---|---|
+    | explorer | 15 | 7 |
+    | implementer | 25 | 24 |
+    | reviewer | 15 | 27 |
+    | verifier | 10 | 29 |
+    | lawgiver | 25 | 18 |
+    | worker-lite | 25 | 5 |
+    | formal-auditor | 20 | 5 |
+    | security-scout | 12 | 7 |
+    | security-auditor | 10 | 7 |
+
+  - Reviewer and verifier budgets are above their `maxTurns`, so a telemetry step and a harness turn are not the same unit. That has to be measured before one can be derived from the other.
+- **No role sets its reasoning effort.** Every subagent runs at the session's effort, so an explorer can think as long as the coordinator does.
+- **Every subagent loads the project's instruction files** (`CLAUDE.md` in Claude Code), even read-only roles that only need their brief.
+
+### What other harnesses do (surveyed 2026-12-12)
+
+| Harness | Model per agent | Hard limits | Restrictions | Pre-tool hook | Record of what ran |
+|---|---|---|---|---|---|
+| Claude Code | `model` per launch > agent `model` > `CLAUDE_CODE_SUBAGENT_MODEL` > session (since 2.1.251); `_FORCE=1` overrides all. `effort` per agent. | `maxTurns` | `tools`, `disallowedTools`; `omitClaudeMd` | `PreToolUse` (deny; `updatedInput` reported), `SubagentStop`, `UserPromptSubmit`; `agent_id`/`agent_type` inside subagents | transcripts |
+| Antigravity | `Model` per `invoke_subagent` | none known | per-agent tools | `PreToolUse`, `PostToolUse`, `PreInvocation`, `PostInvocation`, `Stop`, `SessionStart`; **plugin-level `hooks.json`**; `decision: "deny"`; `overwrite` merges into the tool args; stdin has `modelName`, `lastUserInput`, `conversationId`; no documented subagent field | `transcriptPath` |
+| Codex CLI | `model` and `model_reasoning_effort` per agent file, defaults under `[agents]` | `max_threads`, `max_depth` | sandbox inherited by subagents | `hooks.json` with `PreToolUse` (deny), `SubagentStart`, `SubagentStop`, `UserPromptSubmit` | transcripts |
+| Gemini CLI | `model` per agent, defaults to the session | `max_turns`, `timeout_mins` | `tools` with wildcards; policy engine (allow, deny, ask) | `BeforeTool` and others | transcripts |
+| OpenCode | `model` per agent (`provider/model#variant`); subagents default to the caller's model | — | per-agent `permission` for `edit`, `bash` patterns, and `task` (which subagent types may be launched) | plugins | sessions |
+| Roo Code | sticky model per mode | — | tool groups per mode, `edit` limited by `fileRegex` | — | `attempt_completion` result only |
+| Hermes Agent | global `delegation.model`, default inherit; plugin `model_map` lets the parent pick a **named** option, never a raw ID | `max_iterations`, `max_spawn_depth` (default 1) | children cannot ask the user, write memory or delegate | — | `route` field with provider, model and fallback |
+| Aider | architect and editor models | — | — | — | — |
+
+Aider adds one more idea: a **repo map** built without a model, with a token budget (`--map-tokens`), so the model does not spend steps exploring.
+
+**What they share:**
+
+1. **No harness asks which models to use at the start of a task.** They read configuration in layers with a clear precedence, and the default is to inherit the parent's model.
+2. **Workflow rules are enforced by deterministic pre-tool hooks**, and Claude Code, Antigravity, Codex and Gemini CLI all have one now. The hook decides allow or deny from the tool name and its input, which is what our `decide` function already does.
+3. **Hard limits per agent:** turns, time, depth and parallel threads.
+4. **Narrow permissions per agent:** by tool, by path (`fileRegex`), by which agents may be launched (`task`), and no nested delegation or questions to the user from children.
+5. **Token controls per agent:** reasoning effort, skipping project instructions, and context built without a model.
+6. **A record of what actually ran**, separate from what was declared.
+
+## Options
+
+### A. Model assignment
+
+- **A1. Ask at the start of every skill.**
+  - Costs one extra coordinator turn: an estimated 2–5 cents on the high tier, and one step of its budget.
+  - Stops every run, including pre-approved runs and runs with no person present.
+  - No surveyed harness does this.
+- **A2. Build time only (today).** Cheap, but an installed plugin cannot be adjusted per project, and the resolved choice is invisible.
+- **A3. Layered precedence, shown and enforced.**
+  - The order, highest first:
+    1. `--models role=model,…` in the invocation;
+    2. a project file, `.bibman/models.json`;
+    3. the preset or `bibman.config.json` used at build time;
+    4. `inherit`.
+  - The doctor prints the resolved table (role, tier, model, effort, which layer it came from). The table also goes into the approval gate plan, so a change costs no extra turn.
+  - Where the harness takes a model per launch, the guard checks each launch against the table (C2).
+
+### B. The guard on other harnesses
+
+- **B1. Skill text plus `/telemetry` after the fact (today, outside Claude Code).**
+- **B2. One harness-neutral guard core with a thin adapter per harness.**
+  - The pure `decide` function takes a normalized call: tool kind (launch, edit, shell, read), role, model, path, command, and whether the caller is the coordinator.
+  - Each adapter maps its harness's hook input and output: Claude Code `PreToolUse` and `permissionDecision`; Antigravity `toolCall` and `decision`.
+  - The build writes the plugin-level `hooks.json` for each bundle that supports one.
+  - Codex and Gemini CLI get adapters when they get bundles.
+
+### C. What the guard enforces (additions)
+
+- **C1. Declared roles only:** a launch must be one of the roles the preflight declared, not just any installed role.
+- **C2. Model per launch:** a launch whose model differs from the resolved table is denied, and the reason names the model to use. Where the harness can rewrite the input (Claude Code `updatedInput`, Antigravity `overwrite`), the guard may set the model instead, after a probe confirms it works.
+- **C3. Owned files:**
+  - Write roles may edit only the files their wave owns. This is the same idea as Roo Code's `fileRegex`.
+  - `worker-lite` may never edit frozen law files.
+  - Today the gate catches these after the fact, which costs a wasted attempt.
+- **C4. Approval before implementation:**
+  - `implementer` and `worker-lite` launches are denied unless a message from the person arrived after the plan file was written. Claude Code's `UserPromptSubmit` and Antigravity's `lastUserInput` are channels the model cannot write to.
+  - This proves a person answered, not what they answered. Whether the answer is an approval is still read by the coordinator.
+
+### D. Hard limits
+
+- **D1. Hand-set `maxTurns` (today).** Inconsistent with the budgets, as the table above shows.
+- **D2. Derive from the budget at build time.** `maxTurns` (and Gemini CLI's `max_turns` when it gets a bundle) is computed from `roles.<name>.budget.maxSteps` with a margin, once telemetry has measured how steps relate to turns.
+
+### E. Token controls per role
+
+- **E1. Reasoning effort per role** in `src/roles.json`.
+  - It is written to Claude Code's `effort` and to Codex's `model_reasoning_effort`.
+  - Harnesses without the setting ignore it, and the doctor says so.
+  - The starting values get calibrated like the budgets: `low` for explorer, verifier and security-scout; the session's effort for the high tier.
+- **E2. Skip project instruction files for read-only roles** (Claude Code `omitClaudeMd`) whose brief carries all they need: explorer, verifier and security-scout. The saving is measured before it is kept.
+- **E3. Warn about overrides in the environment.**
+  - The doctor reports `CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` and `CLAUDE_CODE_SUBAGENT_EFFORT` when they are set, because they can replace the role table without anyone noticing.
+  - This costs no tokens.
+- **E4. A zero-token repo map script:**
+  - a file list with exported symbols and a size budget, in the style of Aider's repo map;
+  - the coordinator and the explorer start from it instead of spending steps on listing and grepping;
+  - kept only if telemetry shows fewer explorer steps.
+
+### Not adopted
+
+- **Preloading skills into subagents** (Claude Code `skills` frontmatter). It injects their full text into every launch.
+- **Nested delegation.** No role may launch agents, the same default as Hermes (`max_spawn_depth` 1) and Codex (`max_depth`).
+- **Background or asynchronous subagents.** They break the order of waves and the approval gate.
+- **A separate architect and editor pair** (Aider). The tiers already split planning from editing.
+
+## Decision
+
+Proposed:
+
+- **A3,** with the doctor's table and the approval gate as the only places the assignment is shown. There is no question at start-up.
+- **B2,** starting with Claude Code and Antigravity.
+- **C1, C2 and C3. C4** only if the probe in increment 1 shows the channel is reliable on both harnesses.
+- **D2,** after the step and turn measurement.
+- **E1, E2, E3 and E4,** each kept only if telemetry shows the saving without a loss in the quality signals.
+
+## Consequences
+
+- **The model table is visible before every run and costs no extra turn.** Changing it for a project is one file or one flag.
+- **On Antigravity, the guard can block what today is only checked afterwards,** if the probes confirm plugin hooks load. The Antigravity harness notes merged with the release test matrix are then outdated on this point, and are corrected in increment 1.
+- **More of the workflow lives in code.** The guard and its adapters need tests per harness, and every adapter is one more thing a harness update can break. The release test matrix gets negative scenarios for each new rule.
+- **Per-role effort and skipped instruction files lower subagent cost**, but can lower quality. That is why each is measured before it is kept.
+- **The guard is only as good as what the hook input shows.** Where a harness does not tell the coordinator apart from a subagent (Antigravity documents no such field), coordinator-only rules stay text plus telemetry on that harness.
+
+## Increments
+
+1. **Probes.** Cheap live checks, with the results written into the harness notes:
+   - **Claude Code:**
+     - does `updatedInput` on an `Agent` launch change the model that runs?
+     - does `UserPromptSubmit` fire for messages sent by another session?
+   - **Antigravity:**
+     - does a `hooks.json` inside the plugin load?
+     - does `PreToolUse` fire inside `invoke_subagent` subagents, and does any field (`conversationId`) tell them apart?
+     - does `overwrite` on `invoke_subagent` change `Model`?
+2. **Model assignment (A3, E1, E3):**
+   - `effort` in the role schema;
+   - `.bibman/models.json` and `--models`;
+   - the doctor's resolved table and environment warnings;
+   - the approval gate template;
+   - `/telemetry` uses the run's resolved table as the declared model, so a legitimate override is not reported as drift.
+3. **Portable guard (B2, C1–C3):**
+   - the normalized `decide` core;
+   - the Claude Code and Antigravity adapters;
+   - plugin-level `hooks.json` in the Antigravity bundle;
+   - tests per rule and per adapter.
+4. **Limits and token controls (D2, E2, E4):**
+   - the step and turn measurement;
+   - `maxTurns` from the budgets;
+   - `omitClaudeMd` for read-only roles;
+   - the repo map script.
+5. **Re-measure and record:**
+   - the calibration scenarios on both harnesses;
+   - `docs/budgets.md`;
+   - new negative scenarios in `docs/release-testing.md`: a wrong model, an edit outside the owned files, and a launch before approval.
+
+## Acceptance criteria
+
+- `doctor.mjs --roles …` prints each role's model, effort and source layer, and warns when an environment variable overrides them.
+- A launch with a model that differs from the resolved table is denied, or rewritten where the probe allowed it. On Claude Code that holds always; on Antigravity it holds if increment 1 confirms plugin hooks.
+- An `implementer` edit outside its wave's owned files and a `worker-lite` edit to a frozen law file are both denied at edit time.
+- A launch of a role the preflight did not declare is denied.
+- In the re-measured runs, read-only roles show fewer new tokens than in `docs/budgets.md`, with no drop in the review verdicts or first-pass results.
+
+## Sources
+
+- Claude Code: [subagents](https://code.claude.com/docs/en/sub-agents), [hooks](https://code.claude.com/docs/en/hooks)
+- Antigravity: [hooks](https://antigravity.google/docs/hooks)
+- Codex CLI: [subagents](https://developers.openai.com/codex/subagents), [hooks](https://developers.openai.com/codex/hooks)
+- Gemini CLI: [subagents](https://www.geminicli.com/docs/core/subagents), [hooks](https://geminicli.com/docs/hooks/), [policy engine](https://geminicli.com/docs/reference/policy-engine/)
+- OpenCode: [agents](https://opencode.ai/docs/en/agents/), [permissions](https://opencode.ai/docs/permissions/)
+- Roo Code: [custom modes](https://docs.roocode.com/features/custom-modes), [boomerang tasks](https://docs.roocode.com/features/boomerang-tasks)
+- Hermes Agent: [delegation](https://hermes-agent.nousresearch.com/docs/user-guide/features/delegation)
+- Aider: [repo map](https://aider.chat/docs/repomap.html), [chat modes](https://aider.chat/docs/usage/modes.html)
