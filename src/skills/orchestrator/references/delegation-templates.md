@@ -73,6 +73,13 @@ Present this structure to the user and **wait for explicit approval** before edi
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `WU-3` | `implementer` | `path/index.ts`, `path/integration.test.ts` | `shared` | `WU-1`, `WU-2` | `<cmd>` |
 
+### Role Models (from the doctor)
+| Role | Model | Effort | Source | Launch Model |
+| :--- | :--- | :--- | :--- | :--- |
+| `implementer` | `<model>` | `<effort or session>` | `bundle` / `project` / `invocation` | `<model to pass, or —>` |
+- **Warnings:** <every `WARNING` line from the doctor, or `none`>
+- To change a role's model, answer with `role=model` (for example `implementer=opus`); the doctor runs again with `--models` before Wave 1.
+
 ### Final Verification & Review Plan
 - **Preflight:** `doctor.mjs --roles <roles>` -> `<status>` (or `not available`)
 - **Aggregate check (run by the coordinator, one per wave):** `<single aggregate command running the Acceptance Commands>`

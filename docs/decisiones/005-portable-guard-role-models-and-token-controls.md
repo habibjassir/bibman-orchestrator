@@ -1,6 +1,6 @@
 # ADR 005: Portable workflow guard, role model assignment and token controls
 
-- **Status:** Accepted (increment 1 in progress: Claude Code probes done, Antigravity probes pending)
+- **Status:** Accepted. Increment 1: Claude Code probes done, Antigravity probes pending (H1). Increment 2: done.
 - **Date:** 2026-12-12
 - **Scope:**
   - how each role's model (and reasoning effort) is chosen, shown and enforced on every harness;
@@ -181,12 +181,18 @@ Pending. It runs as scenario H1 in [release testing](../release-testing.md), wit
      - does a `hooks.json` inside the plugin load?
      - does `PreToolUse` fire inside `invoke_subagent` subagents, and does any field (`conversationId`) tell them apart?
      - does `overwrite` on `invoke_subagent` change `Model`?
-2. **Model assignment (A3, E1, E3):**
+2. **Model assignment (A3, E1, E3).** Done:
    - `effort` in the role schema;
    - `.bibman/models.json` and `--models`;
    - the doctor's resolved table and environment warnings;
    - the approval gate template;
    - `/telemetry` uses the run's resolved table as the declared model, so a legitimate override is not reported as drift.
+
+   Decided while building it:
+   - **Effort is fixed when the bundle is built.** Claude Code takes `effort` only from the agent file, never per launch, and Antigravity has no setting. So `.bibman/models.json` and `--models` change models only, and an `effort` key there is a `CONFIG_ERROR`.
+   - **A per-run model in Claude Code is an alias** (`sonnet`, `opus`, `haiku` or `fable`), the values the `Agent` tool takes. A full model id, or `inherit`, can only be set at build time.
+   - **The bundle's own table is `roles.json`,** shipped at the root of the Claude Code and Antigravity bundles, so the doctor knows each role's tier for a per-tier override.
+   - **Starting effort:** `low` for `explorer`, `verifier` and `security-scout`. It is re-measured in increment 5.
 3. **Portable guard (B2, C1–C3):**
    - the normalized `decide` core;
    - the Claude Code and Antigravity adapters;

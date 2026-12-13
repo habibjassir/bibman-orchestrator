@@ -8,9 +8,13 @@
  * It checks that the bundle is internally consistent (manifest and agent tool names belong to the
  * bundle's harness) and that the harness running it is the one the bundle was built for.
  *
+ * With `--roles` it also resolves each role's model in layers (ADR 005): `--models` given at invocation,
+ * then the project's `.bibman/models.json`, then the bundle. It prints the table, warns about
+ * environment variables that override it, and writes it to `.bibman/models.resolved.json` for `/telemetry`.
+ *
  * Exit codes: 0 = OK (harness matches or could not be detected), 1 = invalid bundle or harness
  * mismatch (including a role passed with `--roles` that is missing or has no model), 2 = usage or
- * configuration error.
+ * configuration error (including an invalid `.bibman/models.json` or `--models`).
  */
 
 import fs from 'node:fs';
@@ -23,6 +27,18 @@ export const VALID_HARNESSES = Object.freeze(['claude', 'antigravity', 'agents']
 /** Tool names each harness understands; a name from another harness means the wrong bundle. */
 const CLAUDE_TOOL_NAMES = new Set(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'NotebookEdit']);
 const ANTIGRAVITY_TOOL_NAMES = new Set(['read_file', 'write_file', 'edit_file', 'run_command']);
+
+/** Models Claude Code's `Agent` tool takes per launch; full model ids are set when the bundle is built. */
+export const CLAUDE_LAUNCH_MODELS = Object.freeze(['sonnet', 'opus', 'haiku', 'fable']);
+const VALID_TIER_NAMES = Object.freeze(['highTier', 'midTier', 'lowTier', 'readOnly']);
+const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
+const ROLE_RE = /^[a-z0-9-]+$/;
+/** Project file with per-run model choices, relative to the project folder. */
+export const RUN_MODELS_FILE = path.join('.bibman', 'models.json');
+/** Resolved table written for `/telemetry`, relative to the project folder. */
+export const RESOLVED_MODELS_FILE = path.join('.bibman', 'models.resolved.json');
+/** Environment variables that let Claude Code replace subagent models or effort. */
+const CLAUDE_MODEL_ENV = Object.freeze(['CLAUDE_CODE_SUBAGENT_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE', 'CLAUDE_CODE_SUBAGENT_EFFORT']);
 
 /**
  * Parse flat YAML frontmatter with simple `- item` lists (the shape the build emits).
@@ -145,7 +161,7 @@ export function validateBundleEntries(harness, has, agents) {
         if (foreign.has(tool)) errors.push(`agents/${file}: tool "${tool}" belongs to another harness.`);
         else if (!own.has(tool)) errors.push(`agents/${file}: unknown tool "${tool}".`);
       }
-      const forbiddenKeys = harness === 'claude' ? ['mainAgent', 'subagent'] : ['disallowedTools', 'maxTurns'];
+      const forbiddenKeys = harness === 'claude' ? ['mainAgent', 'subagent'] : ['disallowedTools', 'maxTurns', 'effort'];
       for (const key of [...forbiddenKeys, 'access', 'tier']) {
         if (Object.hasOwn(fm, key)) errors.push(`agents/${file}: key "${key}" does not belong in a ${harness} agent.`);
       }
@@ -196,6 +212,209 @@ export function validateRoles(bundleRoot, harness, roles) {
 }
 
 /**
+ * @typedef {{ tier: string | null, model: string, effort: string | null }} BundleRole
+ * @typedef {{ role: string, tier: string | null, model: string, effort: string | null, source: 'invocation' | 'project' | 'bundle', launchModel: string | null }} RoleModelRow
+ */
+
+/**
+ * The role table the bundle was built with: `roles.json` (tier, model, effort), or the agent files' frontmatter.
+ * @param {string} bundleRoot
+ * @param {string} harness
+ * @returns {Record<string, BundleRole>}
+ */
+export function readBundleRoles(bundleRoot, harness) {
+  /** @type {Record<string, BundleRole>} */
+  const out = Object.create(null);
+  /** @type {any} */
+  let doc = null;
+  try {
+    doc = JSON.parse(fs.readFileSync(path.join(bundleRoot, 'roles.json'), 'utf8'));
+  } catch {
+    doc = null;
+  }
+  if (doc && doc.roles && typeof doc.roles === 'object') {
+    for (const [role, r] of Object.entries(doc.roles)) {
+      const e = /** @type {any} */ (r);
+      if (!e || typeof e.model !== 'string' || !e.model.trim()) continue;
+      out[role] = {
+        tier: typeof e.tier === 'string' ? e.tier : null,
+        model: e.model.trim(),
+        effort: typeof e.effort === 'string' ? e.effort : null
+      };
+    }
+    return out;
+  }
+  if (harness === 'agents') return out;
+  const agentsDir = path.join(bundleRoot, 'agents');
+  if (!fs.existsSync(agentsDir)) return out;
+  for (const file of fs.readdirSync(agentsDir).filter((f) => f.endsWith('.md'))) {
+    const fm = parseAgentFrontmatter(fs.readFileSync(path.join(agentsDir, file), 'utf8'));
+    const model = fm && Object.hasOwn(fm, 'model') ? fm.model : undefined;
+    if (typeof model !== 'string' || !model.trim()) continue;
+    const effort = fm && Object.hasOwn(fm, 'effort') ? fm.effort : undefined;
+    out[file.slice(0, -3)] = { tier: null, model: model.trim(), effort: typeof effort === 'string' && effort ? effort : null };
+  }
+  return out;
+}
+
+/**
+ * Parse `--models role=model,role=model`.
+ * @param {string} value
+ * @returns {{ models: Record<string, string>, errors: string[] }}
+ */
+export function parseModelsFlag(value) {
+  /** @type {Record<string, string>} */
+  const models = Object.create(null);
+  /** @type {string[]} */
+  const errors = [];
+  for (const part of String(value).split(',').map((p) => p.trim()).filter(Boolean)) {
+    const eq = part.indexOf('=');
+    const role = eq === -1 ? '' : part.slice(0, eq).trim();
+    const model = eq === -1 ? '' : part.slice(eq + 1).trim();
+    if (!ROLE_RE.test(role) || !MODEL_RE.test(model)) {
+      errors.push(`--models: "${part}" must be role=model, for example implementer=opus.`);
+      continue;
+    }
+    models[role] = model;
+  }
+  if (Object.keys(models).length === 0 && errors.length === 0) errors.push('--models: no role=model pair given.');
+  return { models, errors };
+}
+
+/**
+ * Read the project's `.bibman/models.json`: `{ "schemaVersion": "1.0", "tiers": { "<tier>": "<model>" },
+ * "roles": { "<role>": { "model": "<model>" } } }`. Missing file: no config. Fails closed on anything else.
+ * @param {string} projectDir
+ * @returns {{ config: { tiers: Record<string, string>, roles: Record<string, string> } | null, errors: string[] }}
+ */
+export function loadRunModels(projectDir) {
+  const file = path.join(projectDir, RUN_MODELS_FILE);
+  const label = RUN_MODELS_FILE.replace(/\\/g, '/');
+  if (!fs.existsSync(file)) return { config: null, errors: [] };
+  /** @type {any} */
+  let raw;
+  try {
+    raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return { config: null, errors: [`${label} is not valid JSON.`] };
+  }
+  /** @type {string[]} */
+  const errors = [];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { config: null, errors: [`${label} must be a JSON object.`] };
+  for (const key of Object.keys(raw)) {
+    if (!['$schema', 'schemaVersion', 'tiers', 'roles'].includes(key)) errors.push(`${label} has unknown key "${key}". Allowed: schemaVersion, tiers, roles.`);
+  }
+  if (raw.schemaVersion !== '1.0') errors.push(`${label} must have schemaVersion "1.0".`);
+  /** @type {Record<string, string>} */
+  const tiers = Object.create(null);
+  if (raw.tiers !== undefined) {
+    if (!raw.tiers || typeof raw.tiers !== 'object' || Array.isArray(raw.tiers)) errors.push(`${label}: "tiers" must be an object.`);
+    else {
+      for (const [tier, model] of Object.entries(raw.tiers)) {
+        if (!VALID_TIER_NAMES.includes(tier)) errors.push(`${label}: unknown tier "${tier}". Expected: ${VALID_TIER_NAMES.join(', ')}.`);
+        else if (typeof model !== 'string' || !MODEL_RE.test(model.trim())) errors.push(`${label}: tiers.${tier} must be a model name.`);
+        else tiers[tier] = model.trim();
+      }
+    }
+  }
+  /** @type {Record<string, string>} */
+  const roles = Object.create(null);
+  if (raw.roles !== undefined) {
+    if (!raw.roles || typeof raw.roles !== 'object' || Array.isArray(raw.roles)) errors.push(`${label}: "roles" must be an object.`);
+    else {
+      for (const [role, entry] of Object.entries(raw.roles)) {
+        const e = /** @type {any} */ (entry);
+        if (!ROLE_RE.test(role)) errors.push(`${label}: "${role}" is not a valid role name.`);
+        else if (e && typeof e === 'object' && Object.hasOwn(e, 'effort')) {
+          errors.push(`${label}: roles.${role}.effort cannot change per run; set it in bibman.config.json and rebuild the bundle.`);
+        } else if (!e || typeof e !== 'object' || Array.isArray(e) || Object.keys(e).some((k) => k !== 'model')) {
+          errors.push(`${label}: roles.${role} must be { "model": "<model>" }.`);
+        } else if (typeof e.model !== 'string' || !MODEL_RE.test(e.model.trim())) errors.push(`${label}: roles.${role}.model must be a model name.`);
+        else roles[role] = e.model.trim();
+      }
+    }
+  }
+  return errors.length > 0 ? { config: null, errors } : { config: { tiers, roles }, errors: [] };
+}
+
+/**
+ * Resolve the model of each role a run declares. The first layer that names a model wins:
+ * `--models` (invocation), then `.bibman/models.json` (project: a role, then its tier), then the bundle.
+ * `launchModel` is what the coordinator must pass on that role's launches; null means the bundle's own model.
+ * @param {{ roles: string[], bundleRoles: Record<string, BundleRole>, runConfig: { tiers: Record<string, string>, roles: Record<string, string> } | null, cliModels: Record<string, string>, harness: string }} opts
+ * @returns {{ rows: RoleModelRow[], errors: string[] }}
+ */
+export function resolveRunModels(opts) {
+  /** @type {RoleModelRow[]} */
+  const rows = [];
+  /** @type {string[]} */
+  const errors = [];
+  for (const role of Object.keys(opts.cliModels)) {
+    if (!opts.roles.includes(role)) errors.push(`--models names "${role}", which is not one of the roles passed with --roles.`);
+  }
+  if (opts.runConfig) {
+    for (const role of Object.keys(opts.runConfig.roles)) {
+      if (!Object.hasOwn(opts.bundleRoles, role)) errors.push(`${RUN_MODELS_FILE.replace(/\\/g, '/')} names "${role}", which this bundle does not install.`);
+    }
+  }
+  for (const role of opts.roles) {
+    if (!Object.hasOwn(opts.bundleRoles, role)) continue; // validateRoles reports it
+    const b = opts.bundleRoles[role];
+    let model = b.model;
+    /** @type {RoleModelRow['source']} */
+    let source = 'bundle';
+    const cfg = opts.runConfig;
+    if (cfg && b.tier && Object.hasOwn(cfg.tiers, b.tier)) {
+      model = cfg.tiers[b.tier];
+      source = 'project';
+    }
+    if (cfg && Object.hasOwn(cfg.roles, role)) {
+      model = cfg.roles[role];
+      source = 'project';
+    }
+    if (Object.hasOwn(opts.cliModels, role)) {
+      model = opts.cliModels[role];
+      source = 'invocation';
+    }
+    const launchModel = source !== 'bundle' && model !== b.model ? model : null;
+    if (launchModel === 'inherit') {
+      errors.push(`${role}: "inherit" cannot be set per launch; set it in bibman.config.json and rebuild the bundle.`);
+    } else if (launchModel && opts.harness === 'claude' && !CLAUDE_LAUNCH_MODELS.includes(launchModel)) {
+      errors.push(
+        `${role}: Claude Code launches take only ${CLAUDE_LAUNCH_MODELS.join(', ')}; "${launchModel}" can only be set in bibman.config.json when the bundle is built.`
+      );
+    }
+    rows.push({ role, tier: b.tier, model, effort: b.effort, source, launchModel });
+  }
+  return { rows, errors };
+}
+
+/**
+ * Environment variables that can replace the role table without anyone noticing.
+ * @param {Record<string, string | undefined>} env
+ * @param {string} harness
+ * @returns {string[]}
+ */
+export function environmentWarnings(env, harness) {
+  if (harness !== 'claude') return [];
+  /** @type {string[]} */
+  const out = [];
+  const forced = env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE && env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE !== '0';
+  const model = env.CLAUDE_CODE_SUBAGENT_MODEL;
+  if (model && forced) {
+    out.push(`CLAUDE_CODE_SUBAGENT_MODEL=${model} with CLAUDE_CODE_SUBAGENT_MODEL_FORCE is set: every role runs on ${model}, whatever this table says.`);
+  } else if (model) {
+    out.push(`CLAUDE_CODE_SUBAGENT_MODEL=${model} is set: roles declared "inherit" may run on ${model}, and Claude Code before 2.1.251 lets it replace every role's model.`);
+  } else if (forced) {
+    out.push('CLAUDE_CODE_SUBAGENT_MODEL_FORCE is set without CLAUDE_CODE_SUBAGENT_MODEL; check the harness settings.');
+  }
+  if (env.CLAUDE_CODE_SUBAGENT_EFFORT) {
+    out.push(`CLAUDE_CODE_SUBAGENT_EFFORT=${env.CLAUDE_CODE_SUBAGENT_EFFORT} is set: roles without their own effort run at that effort.`);
+  }
+  return out;
+}
+
+/**
  * Detect the harness running this process.
  * @param {{ env?: Record<string, string | undefined>, bundleRoot?: string, flag?: string }} [opts]
  * @returns {{ harness: string | null, detectedFrom: string }}
@@ -213,7 +432,7 @@ export function detectHarness(opts = {}) {
 /**
  * Run all checks for one bundle and summarize them.
  * @param {string} bundleRoot
- * @param {{ env?: Record<string, string | undefined>, harnessFlag?: string, roles?: string[] }} [opts]
+ * @param {{ env?: Record<string, string | undefined>, harnessFlag?: string, roles?: string[], projectDir?: string, cliModels?: Record<string, string> }} [opts]
  */
 export function diagnoseBundle(bundleRoot, opts = {}) {
   const markerPath = path.join(bundleRoot, BUNDLE_MARKER_FILE);
@@ -224,6 +443,9 @@ export function diagnoseBundle(bundleRoot, opts = {}) {
       runningHarness: null,
       detectedFrom: 'not detected',
       errors: [`Missing ${BUNDLE_MARKER_FILE}: this folder is not a generated Bibman bundle.`],
+      configErrors: [],
+      warnings: [],
+      roleModels: [],
       notes: []
     };
   }
@@ -242,6 +464,9 @@ export function diagnoseBundle(bundleRoot, opts = {}) {
       runningHarness: null,
       detectedFrom: 'not detected',
       errors: [`${BUNDLE_MARKER_FILE} has no valid "harness".`],
+      configErrors: [],
+      warnings: [],
+      roleModels: [],
       notes: []
     };
   }
@@ -249,10 +474,36 @@ export function diagnoseBundle(bundleRoot, opts = {}) {
   const rolesChecked = opts.roles || [];
   errors.push(...validateRoles(bundleRoot, bundleHarness, rolesChecked));
   const notes = Array.isArray(marker.notes) ? marker.notes.filter((n) => typeof n === 'string') : [];
-  const detected = detectHarness({ env: opts.env, bundleRoot, flag: opts.harnessFlag });
+  const env = opts.env || process.env;
+  const detected = detectHarness({ env, bundleRoot, flag: opts.harnessFlag });
+
+  /** @type {string[]} */
+  const configErrors = [];
+  /** @type {RoleModelRow[]} */
+  let roleModels = [];
+  /** @type {string[]} */
+  let warnings = [];
+  if (rolesChecked.length > 0) {
+    const run = loadRunModels(opts.projectDir || process.cwd());
+    configErrors.push(...run.errors);
+    const resolved = resolveRunModels({
+      roles: rolesChecked,
+      bundleRoles: readBundleRoles(bundleRoot, bundleHarness),
+      runConfig: run.config,
+      cliModels: opts.cliModels || {},
+      harness: bundleHarness
+    });
+    configErrors.push(...resolved.errors);
+    roleModels = resolved.rows;
+    warnings = environmentWarnings(env, bundleHarness);
+    if (bundleHarness === 'antigravity' && roleModels.some((r) => r.effort)) {
+      notes.push('Antigravity has no per-role effort setting: roles run at the harness default effort.');
+    }
+  }
 
   let status = 'OK';
-  if (errors.length > 0) status = 'INVALID_BUNDLE';
+  if (configErrors.length > 0) status = 'CONFIG_ERROR';
+  else if (errors.length > 0) status = 'INVALID_BUNDLE';
   else if (detected.harness && bundleHarness !== 'agents' && detected.harness !== bundleHarness) status = 'HARNESS_MISMATCH';
   else if (!detected.harness && bundleHarness !== 'agents') status = 'OK_HARNESS_NOT_DETECTED';
 
@@ -262,9 +513,33 @@ export function diagnoseBundle(bundleRoot, opts = {}) {
     runningHarness: detected.harness,
     detectedFrom: detected.detectedFrom,
     rolesChecked,
+    roleModels,
     errors,
+    configErrors,
+    warnings,
     notes
   };
+}
+
+/**
+ * Write the resolved table for `/telemetry`. Best effort: a failure is returned, never thrown.
+ * @param {string} projectDir
+ * @param {{ harness: string, rows: RoleModelRow[], now?: Date }} opts
+ * @returns {string | null} an error message, or null when written
+ */
+export function writeResolvedModels(projectDir, opts) {
+  try {
+    const file = path.join(projectDir, RESOLVED_MODELS_FILE);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    /** @type {Record<string, object>} */
+    const roles = {};
+    for (const r of opts.rows) roles[r.role] = { tier: r.tier, model: r.model, effort: r.effort, source: r.source, launchModel: r.launchModel };
+    const doc = { schemaVersion: '1.0', writtenAt: (opts.now || new Date()).toISOString(), harness: opts.harness, roles };
+    fs.writeFileSync(file, JSON.stringify(doc, null, 2) + '\n', 'utf8');
+    return null;
+  } catch (e) {
+    return `could not write ${RESOLVED_MODELS_FILE.replace(/\\/g, '/')}: ${e instanceof Error ? e.message : String(e)}`;
+  }
 }
 
 /**
@@ -279,12 +554,16 @@ export function main(argv) {
   let bundleArg;
   /** @type {string[]} */
   let roles = [];
+  /** @type {string | undefined} */
+  let modelsArg;
+  /** @type {string | undefined} */
+  let projectArg;
   let endRun = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') json = true;
     else if (a === '--end-run') endRun = true;
-    else if (a === '--harness' || a === '--bundle' || a === '--roles') {
+    else if (a === '--harness' || a === '--bundle' || a === '--roles' || a === '--models' || a === '--project') {
       const v = argv[i + 1];
       if (v === undefined || v.startsWith('--')) {
         process.stderr.write(`[bibman-doctor] CONFIG_ERROR: missing value for ${a}\n`);
@@ -292,10 +571,14 @@ export function main(argv) {
       }
       if (a === '--harness') harnessFlag = v;
       else if (a === '--roles') roles = v.split(',').map((r) => r.trim()).filter(Boolean);
+      else if (a === '--models') modelsArg = v;
+      else if (a === '--project') projectArg = v;
       else bundleArg = v;
       i++;
     } else if (a === '--help' || a === '-h') {
-      process.stdout.write('Usage: doctor.mjs [--harness claude|antigravity|agents] [--bundle <dir>] [--roles <role,role>] [--end-run] [--json]\n');
+      process.stdout.write(
+        'Usage: doctor.mjs [--harness claude|antigravity|agents] [--bundle <dir>] [--roles <role,role>] [--models <role=model,…>] [--project <dir>] [--end-run] [--json]\n'
+      );
       return 0;
     } else {
       process.stderr.write(`[bibman-doctor] CONFIG_ERROR: unknown argument "${a}"\n`);
@@ -311,9 +594,28 @@ export function main(argv) {
     process.stderr.write(`[bibman-doctor] CONFIG_ERROR: --harness must be one of ${VALID_HARNESSES.join(', ')}\n`);
     return 2;
   }
+  /** @type {Record<string, string>} */
+  let cliModels = {};
+  if (modelsArg !== undefined) {
+    if (roles.length === 0) {
+      process.stderr.write('[bibman-doctor] CONFIG_ERROR: --models needs --roles\n');
+      return 2;
+    }
+    const parsed = parseModelsFlag(modelsArg);
+    if (parsed.errors.length > 0) {
+      process.stderr.write(parsed.errors.map((e) => `[bibman-doctor] CONFIG_ERROR: ${e}`).join('\n') + '\n');
+      return 2;
+    }
+    cliModels = parsed.models;
+  }
   const scriptDir = path.dirname(fileURLToPath(import.meta.url));
   const bundleRoot = path.resolve(bundleArg || path.join(scriptDir, '..'));
-  const result = diagnoseBundle(bundleRoot, { harnessFlag, roles });
+  const projectDir = path.resolve(projectArg || process.cwd());
+  const result = diagnoseBundle(bundleRoot, { harnessFlag, roles, projectDir, cliModels });
+  if ((result.status === 'OK' || result.status === 'OK_HARNESS_NOT_DETECTED') && result.roleModels.length > 0 && result.bundleHarness) {
+    const failed = writeResolvedModels(projectDir, { harness: result.bundleHarness, rows: result.roleModels });
+    if (failed) result.notes.push(failed);
+  }
 
   if (json) {
     process.stdout.write(JSON.stringify({ schemaVersion: '1.0', ...result }, null, 2) + '\n');
@@ -324,13 +626,24 @@ export function main(argv) {
       `- Running harness: ${result.runningHarness || 'not detected'} (${result.detectedFrom})`,
       ...(result.rolesChecked && result.rolesChecked.length > 0 ? [`- Roles checked: ${result.rolesChecked.join(', ')}`] : [])
     ];
+    if (result.roleModels.length > 0) {
+      lines.push('- Role models (first layer that names one wins: --models, .bibman/models.json, bundle):');
+      for (const r of result.roleModels) {
+        const effort = r.effort ? `, effort ${r.effort}` : '';
+        const launch = r.launchModel ? `; launch it with model "${r.launchModel}"` : '';
+        lines.push(`  - ${r.role}: ${r.model}${effort} (${r.source}${launch})`);
+      }
+    }
+    for (const e of result.configErrors) lines.push(`- CONFIG_ERROR: ${e}`);
     for (const e of result.errors) lines.push(`- ERROR: ${e}`);
+    for (const w of result.warnings) lines.push(`- WARNING: ${w}`);
     for (const n of result.notes) lines.push(`- NOTE: ${n}`);
     if (result.status === 'HARNESS_MISMATCH') {
       lines.push(`- FIX: install the ${result.runningHarness} bundle instead of the ${result.bundleHarness} one.`);
     }
     process.stdout.write(lines.join('\n') + '\n');
   }
+  if (result.status === 'CONFIG_ERROR') return 2;
   return result.status === 'INVALID_BUNDLE' || result.status === 'HARNESS_MISMATCH' ? 1 : 0;
 }
 

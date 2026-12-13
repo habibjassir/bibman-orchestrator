@@ -7,6 +7,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Choose each role's model for a run, and see it before the run starts ([ADR 005](docs/decisiones/005-portable-guard-role-models-and-token-controls.md), increment 2).** The doctor preflight prints a table with each role's model, effort, and where that choice came from. The first layer that names a model wins:
+  1. `--models role=model` in the request;
+  2. the project's `.bibman/models.json`, by role or by tier;
+  3. the installed bundle.
+
+  The coordinator copies the table into the approval plan, and you can change a model in your answer (`implementer=opus`). When a run changes a role's model, the table tells the coordinator which model to pass on that role's launches. In Claude Code that is `sonnet`, `opus`, `haiku` or `fable`; a full model id is still set when the bundle is built.
+  - An invalid `.bibman/models.json` or `--models` stops the run with `CONFIG_ERROR`, instead of running on the wrong models.
+  - In Claude Code, the doctor warns when `CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` or `CLAUDE_CODE_SUBAGENT_EFFORT` can override the table.
+  - `/telemetry` takes the table of the run (`.bibman/models.resolved.json`) as the declared models, so a model you chose is no longer reported as drift.
+- **Reasoning effort per role.** `explorer`, `verifier` and `security-scout` now run at `low` effort in Claude Code, instead of the session's effort. `bibman.config.json` can set `effort` per role when the bundle is built. Antigravity has no such setting, and the doctor says so.
 - **Harness notes per bundle.** The workflow skills (`/orchestrator`, `/proofstack`, `/security-audit`) no longer describe Claude Code mechanics in their shared text. Each bundle carries `references/harness-notes.md` for its own harness:
   - how to launch a role and escalate its model;
   - whether isolated worktrees and a guard hook exist;

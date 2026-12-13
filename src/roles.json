@@ -10,6 +10,7 @@
       "skill": "orchestrator",
       "tier": "readOnly",
       "access": "read-only",
+      "effort": "low",
       "budget": {
         "maxSteps": 7,
         "maxNewTokens": 40000
@@ -37,6 +38,7 @@
       "skill": "orchestrator",
       "tier": "readOnly",
       "access": "read-only-exec",
+      "effort": "low",
       "budget": {
         "maxSteps": 29,
         "maxNewTokens": 80000
@@ -73,6 +75,7 @@
       "skill": "security-audit",
       "tier": "readOnly",
       "access": "read-only",
+      "effort": "low",
       "budget": {
         "maxSteps": 7,
         "maxNewTokens": 40000

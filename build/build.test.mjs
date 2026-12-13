@@ -863,9 +863,11 @@ describe('Bundle guards — harness marker, build validation, doctor (ADR 001, i
     const env = { ...process.env, ...extraEnv };
     delete env.CLAUDECODE;
     Object.assign(env, extraEnv);
+    // A temporary project folder, so the resolved role table never lands in this repository.
     const res = spawnSync(process.execPath, [path.join(bundleRoot, 'scripts', 'doctor.mjs'), ...args], {
       encoding: 'utf8',
-      env
+      env,
+      cwd: makeTempDest()
     });
     return { status: res.status ?? -1, stdout: res.stdout || '', stderr: res.stderr || '' };
   }
@@ -1154,11 +1156,11 @@ describe('Per-role models — bibman.config.json (ADR 001, increment 3)', () => 
       roles: { explorer: { model: 'qwen2.5-coder:14b' } }
     };
     const r = installer.resolveRoleModels(catalog, 'default', { config, cliTiers: { lowTier: 'flag-low' } });
-    assert.deepEqual(r.roleModels.explorer, { model: 'qwen2.5-coder:14b', modelSource: 'role' });
+    assert.deepEqual(r.roleModels.explorer, { model: 'qwen2.5-coder:14b', modelSource: 'role', effort: 'low' });
     assert.deepEqual(r.roleModels['worker-lite'], { model: 'flag-low', modelSource: 'tier' });
     assert.deepEqual(r.roleModels.lawgiver, { model: 'opus', modelSource: 'tier' });
     assert.deepEqual(r.roleModels.implementer, { model: 'sonnet', modelSource: 'preset' });
-    assert.deepEqual(r.roleModels.verifier, { model: 'sonnet', modelSource: 'preset' });
+    assert.deepEqual(r.roleModels.verifier, { model: 'sonnet', modelSource: 'preset', effort: 'low' });
 
     // antigravity has no midTier: implementer follows highTier and its source.
     const agy = installer.resolveRoleModels(catalog, 'antigravity', { config: { preset: null, tiers: { highTier: 'pro' }, roles: {} } });
@@ -1227,6 +1229,163 @@ describe('Per-role models — bibman.config.json (ADR 001, increment 3)', () => 
     }
     const missing = runInstaller(['bundle', '--target', 'claude', '--out', path.join(makeTempDest(), 'x'), '--config', path.join(makeTempDest(), 'none.json')]);
     assert.equal(missing.status, 2);
+  });
+});
+
+describe('Role models and effort (ADR 005, increment 2)', () => {
+  /** @param {string} root @param {string} target */
+  function bundleInto(root, target) {
+    const out = path.join(root, target);
+    const res = runInstaller(['bundle', '--target', target, '--out', out, '--json']);
+    assert.equal(res.status, 0, res.stderr);
+    return target === 'agents' ? path.join(out, '.agents') : out;
+  }
+  /**
+   * @param {string} bundleRoot
+   * @param {string} projectDir
+   * @param {string[]} args
+   * @param {Record<string, string>} [extraEnv]
+   */
+  function runDoctor(bundleRoot, projectDir, args, extraEnv = {}) {
+    const env = { ...process.env };
+    for (const k of ['CLAUDECODE', 'CLAUDE_CODE_SUBAGENT_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE', 'CLAUDE_CODE_SUBAGENT_EFFORT']) delete env[k];
+    Object.assign(env, extraEnv);
+    const res = spawnSync(process.execPath, [path.join(bundleRoot, 'scripts', 'doctor.mjs'), '--project', projectDir, ...args], {
+      encoding: 'utf8',
+      env,
+      cwd: projectDir
+    });
+    return { status: res.status ?? -1, stdout: res.stdout || '', stderr: res.stderr || '' };
+  }
+  /** @param {string} dir @param {object} doc */
+  function writeRunModels(dir, doc) {
+    fs.mkdirSync(path.join(dir, '.bibman'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.bibman', 'models.json'), JSON.stringify(doc));
+  }
+
+  it('renders effort into Claude agents only, and ships the resolved role table in each plugin bundle', () => {
+    const root = makeTempDest();
+    const claude = bundleInto(root, 'claude');
+    const agy = bundleInto(root, 'antigravity');
+    assert.match(fs.readFileSync(path.join(claude, 'agents', 'explorer.md'), 'utf8'), /^effort: low$/m);
+    assert.match(fs.readFileSync(path.join(claude, 'agents', 'security-scout.md'), 'utf8'), /^effort: low$/m);
+    assert.doesNotMatch(fs.readFileSync(path.join(claude, 'agents', 'implementer.md'), 'utf8'), /^effort:/m);
+    assert.doesNotMatch(fs.readFileSync(path.join(agy, 'agents', 'explorer.md'), 'utf8'), /^effort:/m);
+    const roles = JSON.parse(fs.readFileSync(path.join(claude, 'roles.json'), 'utf8')).roles;
+    assert.deepEqual([roles.explorer.tier, roles.explorer.model, roles.explorer.effort], ['readOnly', 'sonnet', 'low']);
+    assert.equal(roles.explorer.skillEntry, 'skills/orchestrator/SKILL.md');
+    assert.equal(roles.implementer.effort, undefined);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(agy, 'roles.json'), 'utf8')).roles.explorer.model, 'flash_lite');
+  });
+
+  it('validates effort in the role catalog and in bibman.config.json', async () => {
+    const catalog = installer.loadPresets();
+    const cfgFile = path.join(makeTempDest(), 'bibman.config.json');
+    fs.writeFileSync(cfgFile, JSON.stringify({ schemaVersion: '1.0', roles: { implementer: { effort: 'medium' } } }));
+    const cfg = installer.loadProjectConfig(cfgFile, catalog);
+    const r = installer.resolveRoleModels(catalog, 'default', { config: cfg });
+    assert.deepEqual(r.roleModels.implementer, { model: 'sonnet', modelSource: 'preset', effort: 'medium' });
+    fs.writeFileSync(cfgFile, JSON.stringify({ schemaVersion: '1.0', roles: { implementer: { effort: 'turbo' } } }));
+    assert.throws(() => installer.loadProjectConfig(cfgFile, catalog), /effort must be one of low, medium, high, xhigh, max/);
+    fs.writeFileSync(cfgFile, JSON.stringify({ schemaVersion: '1.0', roles: { implementer: {} } }));
+    assert.throws(() => installer.loadProjectConfig(cfgFile, catalog), /at least one of the two/);
+
+    const dir = makeTempDest();
+    const rolesFile = path.join(dir, 'roles.json');
+    const presetsFile = path.join(dir, 'presets.json');
+    fs.copyFileSync(path.resolve(__dirname, '..', 'src', 'presets.json'), presetsFile);
+    fs.writeFileSync(
+      rolesFile,
+      JSON.stringify({ schemaVersion: '1.0', roles: { explorer: { skill: 'orchestrator', tier: 'readOnly', access: 'read-only', effort: 'fast' } } })
+    );
+    assert.throws(() => installer.loadPresets(presetsFile, rolesFile), /unknown effort "fast"/);
+
+    const { validateBundleEntries } = await import('../src/doctor/doctor.mjs');
+    const agent = '---\nname: explorer\ndescription: x\nmodel: flash_lite\ntools:\n  - read_file\neffort: low\n---\nbody\n';
+    const { errors } = validateBundleEntries('antigravity', (rel) => rel === 'plugin.json', [{ file: 'explorer.md', content: agent }]);
+    assert.ok(errors.some((e) => /key "effort" does not belong in a antigravity agent/.test(e)), errors.join('\n'));
+  });
+
+  it('resolves models in layers (--models, .bibman/models.json, bundle) and writes the table for telemetry', () => {
+    const claude = bundleInto(makeTempDest(), 'claude');
+    const project = makeTempDest();
+    writeRunModels(project, { schemaVersion: '1.0', tiers: { midTier: 'opus' }, roles: { verifier: { model: 'haiku' } } });
+    const res = runDoctor(claude, project, ['--roles', 'explorer,implementer,reviewer,verifier', '--models', 'reviewer=fable', '--json'], {
+      CLAUDECODE: '1'
+    });
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    const out = JSON.parse(res.stdout);
+    const row = (/** @type {string} */ role) => out.roleModels.find((/** @type {any} */ r) => r.role === role);
+    assert.deepEqual(row('explorer'), { role: 'explorer', tier: 'readOnly', model: 'sonnet', effort: 'low', source: 'bundle', launchModel: null });
+    assert.deepEqual([row('implementer').model, row('implementer').source, row('implementer').launchModel], ['opus', 'project', 'opus']);
+    assert.deepEqual([row('reviewer').model, row('reviewer').source, row('reviewer').launchModel], ['fable', 'invocation', 'fable']);
+    assert.deepEqual([row('verifier').model, row('verifier').source], ['haiku', 'project']);
+    const written = JSON.parse(fs.readFileSync(path.join(project, '.bibman', 'models.resolved.json'), 'utf8'));
+    assert.equal(written.harness, 'claude');
+    assert.deepEqual(written.roles.reviewer, { tier: 'midTier', model: 'fable', effort: null, source: 'invocation', launchModel: 'fable' });
+
+    // The text output names the launch model.
+    const text = runDoctor(claude, project, ['--roles', 'implementer'], { CLAUDECODE: '1' });
+    assert.match(text.stdout, /implementer: opus \(project; launch it with model "opus"\)/);
+  });
+
+  it('stops with CONFIG_ERROR (exit 2) on invalid run models', () => {
+    const claude = bundleInto(makeTempDest(), 'claude');
+    const project = makeTempDest();
+    const env = { CLAUDECODE: '1' };
+    const fullId = runDoctor(claude, project, ['--roles', 'implementer', '--models', 'implementer=claude-opus-5-5', '--json'], env);
+    assert.equal(fullId.status, 2);
+    assert.equal(JSON.parse(fullId.stdout).status, 'CONFIG_ERROR');
+    assert.match(fullId.stdout, /Claude Code launches take only sonnet, opus, haiku, fable/);
+    assert.ok(!fs.existsSync(path.join(project, '.bibman', 'models.resolved.json')));
+
+    const notDeclared = runDoctor(claude, project, ['--roles', 'implementer', '--models', 'reviewer=opus', '--json'], env);
+    assert.equal(notDeclared.status, 2);
+    assert.match(notDeclared.stdout, /--models names \\"reviewer\\", which is not one of the roles passed with --roles/);
+
+    assert.equal(runDoctor(claude, project, ['--roles', 'implementer', '--models', 'implementer'], env).status, 2);
+    assert.equal(runDoctor(claude, project, ['--models', 'implementer=opus'], env).status, 2);
+
+    writeRunModels(project, { schemaVersion: '1.0', roles: { explorer: { effort: 'high' } } });
+    const effort = runDoctor(claude, project, ['--roles', 'explorer'], env);
+    assert.equal(effort.status, 2);
+    assert.match(effort.stdout, /effort cannot change per run/);
+
+    writeRunModels(project, { schemaVersion: '1.0', tiers: { topTier: 'opus' } });
+    assert.match(runDoctor(claude, project, ['--roles', 'explorer'], env).stdout, /unknown tier "topTier"/);
+    writeRunModels(project, { schemaVersion: '1.0', roles: { integrator: { model: 'opus' } } });
+    assert.match(runDoctor(claude, project, ['--roles', 'explorer'], env).stdout, /names "integrator", which this bundle does not install/);
+    fs.writeFileSync(path.join(project, '.bibman', 'models.json'), '{ not json');
+    assert.match(runDoctor(claude, project, ['--roles', 'explorer'], env).stdout, /is not valid JSON/);
+  });
+
+  it('warns about Claude Code environment overrides without failing', () => {
+    const claude = bundleInto(makeTempDest(), 'claude');
+    const project = makeTempDest();
+    const res = runDoctor(claude, project, ['--roles', 'explorer', '--json'], {
+      CLAUDECODE: '1',
+      CLAUDE_CODE_SUBAGENT_MODEL: 'haiku',
+      CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1',
+      CLAUDE_CODE_SUBAGENT_EFFORT: 'low'
+    });
+    assert.equal(res.status, 0, res.stdout);
+    const warnings = JSON.parse(res.stdout).warnings;
+    assert.equal(warnings.length, 2);
+    assert.match(warnings[0], /every role runs on haiku/);
+    assert.match(warnings[1], /CLAUDE_CODE_SUBAGENT_EFFORT=low/);
+    const plain = runDoctor(claude, project, ['--roles', 'explorer', '--json'], { CLAUDECODE: '1' });
+    assert.deepEqual(JSON.parse(plain.stdout).warnings, []);
+  });
+
+  it('on Antigravity, accepts any model name per launch and notes that effort does not apply', () => {
+    const agy = bundleInto(makeTempDest(), 'antigravity');
+    const project = makeTempDest();
+    const res = runDoctor(agy, project, ['--harness', 'antigravity', '--roles', 'explorer,implementer', '--models', 'implementer=pro', '--json']);
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    const out = JSON.parse(res.stdout);
+    assert.equal(out.roleModels.find((/** @type {any} */ r) => r.role === 'implementer').launchModel, 'pro');
+    assert.ok(out.notes.some((/** @type {string} */ n) => /no per-role effort setting/.test(n)));
+    assert.deepEqual(out.warnings, []);
   });
 });
 

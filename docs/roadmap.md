@@ -47,7 +47,8 @@ Planned capabilities and engine implementations for the skills pack.
    - a run state file (plan, contracts, wave status, verdicts) so a run can resume in a new session between waves, with a small context.
 6. **Portable workflow guard, role model assignment and token controls ([ADR 005](decisiones/005-portable-guard-role-models-and-token-controls.md)):**
    - probes: done in Claude Code (the hook can rewrite a launch's model; `UserPromptSubmit` cannot prove a person answered). Antigravity's plugin hooks are checked as scenario H1 with the next Antigravity pass;
-   - each role's model and effort resolved in layers (invocation, project file, build, inherit), shown by the doctor and in the approval gate, and checked on every launch;
+   - done: each role's model resolved in layers (`--models`, the project's `.bibman/models.json`, the bundle), shown by the doctor and in the approval gate, with environment warnings and `/telemetry` reading the run's table; effort per role set at build time (`low` for explorer, verifier and security-scout);
+   - next: checking the model on every launch, with the portable guard;
    - one guard core with an adapter per harness, which adds declared roles only, model per launch and owned files;
    - `maxTurns` derived from the budgets, effort per role, project instructions skipped for read-only roles, and a zero-token repo map, each kept only if telemetry shows the saving.
 7. **Harden `build.mjs`:**

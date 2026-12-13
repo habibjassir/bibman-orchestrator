@@ -34,6 +34,8 @@ const VALID_TARGETS = new Set(['claude', 'open-skills', 'dual', 'antigravity']);
 const VALID_BUNDLE_TARGETS = new Set(['claude', 'antigravity', 'agents']);
 const VALID_ACCESS = new Set(['read-only', 'read-only-exec', 'owned-write', 'law-write']);
 const VALID_TIERS = new Set(['highTier', 'midTier', 'lowTier', 'readOnly']);
+/** Reasoning effort a role may declare (ADR 005, E1). Harnesses without the setting ignore it. */
+const VALID_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 const CANONICAL_SKILLS = ['orchestrator', 'proofstack', 'security-audit', 'telemetry'];
 const VALID_INDIVIDUAL_SKILLS = new Set(CANONICAL_SKILLS);
 const VALID_ENGINES = new Set(['node', 'ts', 'rust']);
@@ -103,6 +105,9 @@ export function loadPresets(presetsPath = DEFAULT_PRESETS_PATH, rolesPath = DEFA
     const r = /** @type {any} */ (spec);
     if (!VALID_ACCESS.has(r.access)) throw new ConfigError(`Role "${name}" has unknown access "${r.access}".`);
     if (!VALID_TIERS.has(r.tier)) throw new ConfigError(`Role "${name}" has unknown tier "${r.tier}".`);
+    if (r.effort !== undefined && !VALID_EFFORTS.has(r.effort)) {
+      throw new ConfigError(`Role "${name}" has unknown effort "${r.effort}". Expected: ${[...VALID_EFFORTS].join(', ')}.`);
+    }
   }
   return {
     schemaVersion: '1.0',
@@ -140,9 +145,11 @@ export function resolveModelTiers(catalog, presetName, overrides = {}) {
 }
 
 /** @typedef {'role' | 'tier' | 'preset'} ModelSource */
-/** @typedef {{ preset: string | null, tiers: Partial<TierModels>, roles: Record<string, { model: string }> }} ProjectConfig */
+/** @typedef {{ preset: string | null, tiers: Partial<TierModels>, roles: Record<string, { model?: string, effort?: string }> }} ProjectConfig */
 
 const TIER_NAMES = /** @type {const} */ (['highTier', 'midTier', 'lowTier', 'readOnly']);
+
+/** @typedef {{ model: string, modelSource: ModelSource, effort?: string }} RoleModel */
 
 /**
  * Load and validate a project model configuration (`bibman.config.json`). Fails closed:
@@ -188,7 +195,7 @@ export function loadProjectConfig(configPath, catalog) {
       tiers[/** @type {keyof TierModels} */ (tier)] = model.trim();
     }
   }
-  /** @type {Record<string, { model: string }>} */
+  /** @type {Record<string, { model?: string, effort?: string }>} */
   const roles = Object.create(null);
   if (raw.roles !== undefined) {
     if (!raw.roles || typeof raw.roles !== 'object' || Array.isArray(raw.roles)) {
@@ -199,27 +206,45 @@ export function loadProjectConfig(configPath, catalog) {
         throw new ConfigError(`Project config has unknown role "${role}". Expected: ${Object.keys(catalog.roles).join(', ')}.`);
       }
       const e = /** @type {any} */ (entry);
-      if (!e || typeof e !== 'object' || Array.isArray(e) || Object.keys(e).some((k) => k !== 'model')) {
-        throw new ConfigError(`Project config roles.${role} must be { "model": "<id>" }.`);
+      if (
+        !e ||
+        typeof e !== 'object' ||
+        Array.isArray(e) ||
+        Object.keys(e).length === 0 ||
+        Object.keys(e).some((k) => k !== 'model' && k !== 'effort')
+      ) {
+        throw new ConfigError(`Project config roles.${role} must be { "model": "<id>", "effort": "<level>" } with at least one of the two.`);
       }
-      if (typeof e.model !== 'string' || !e.model.trim()) {
-        throw new ConfigError(`Project config roles.${role}.model must be a non-empty model id.`);
+      /** @type {{ model?: string, effort?: string }} */
+      const out = {};
+      if (e.model !== undefined) {
+        if (typeof e.model !== 'string' || !e.model.trim()) {
+          throw new ConfigError(`Project config roles.${role}.model must be a non-empty model id.`);
+        }
+        out.model = e.model.trim();
       }
-      roles[role] = { model: e.model.trim() };
+      if (e.effort !== undefined) {
+        if (typeof e.effort !== 'string' || !VALID_EFFORTS.has(e.effort)) {
+          throw new ConfigError(`Project config roles.${role}.effort must be one of ${[...VALID_EFFORTS].join(', ')}.`);
+        }
+        out.effort = e.effort;
+      }
+      roles[role] = out;
     }
   }
   return { preset, tiers, roles };
 }
 
 /**
- * Resolve tiers and the final model of every role.
- * Precedence, highest first: `roles.<role>.model` in the project config; the tier set by a CLI flag
+ * Resolve tiers and the final model and effort of every role.
+ * Model precedence, highest first: `roles.<role>.model` in the project config; the tier set by a CLI flag
  * (`--high-model`…) or by `tiers` in the project config (flags win); the preset; for `midTier`
  * missing from the preset, whatever `highTier` resolved to.
+ * Effort: `roles.<role>.effort` in the project config, then the role catalog; none means the session's effort.
  * @param {PresetsCatalog} catalog
  * @param {string} presetName
  * @param {{ config?: ProjectConfig | null, cliTiers?: Partial<TierModels> }} [opts]
- * @returns {{ tiers: TierModels, tierSources: Record<string, ModelSource>, roleModels: Record<string, { model: string, modelSource: ModelSource }> }}
+ * @returns {{ tiers: TierModels, tierSources: Record<string, ModelSource>, roleModels: Record<string, RoleModel> }}
  */
 export function resolveRoleModels(catalog, presetName, opts = {}) {
   const config = opts.config || null;
@@ -237,16 +262,22 @@ export function resolveRoleModels(catalog, presetName, opts = {}) {
   if (!explicit.midTier && !(base && base.midTier && base.midTier.trim())) {
     tierSources.midTier = tierSources.highTier;
   }
-  /** @type {Record<string, { model: string, modelSource: ModelSource }>} */
+  /** @type {Record<string, RoleModel>} */
   const roleModels = Object.create(null);
   for (const [roleName, spec] of Object.entries(catalog.roles)) {
-    if (config && Object.hasOwn(config.roles, roleName)) {
-      roleModels[roleName] = { model: config.roles[roleName].model, modelSource: 'role' };
+    const own = config && Object.hasOwn(config.roles, roleName) ? config.roles[roleName] : null;
+    /** @type {RoleModel} */
+    let entry;
+    if (own && own.model) {
+      entry = { model: own.model, modelSource: 'role' };
     } else {
       const tierModel = Object.hasOwn(tiers, spec.tier) ? tiers[spec.tier] : 'inherit';
       const source = Object.hasOwn(tierSources, spec.tier) ? tierSources[spec.tier] : 'preset';
-      roleModels[roleName] = { model: tierModel, modelSource: source };
+      entry = { model: tierModel, modelSource: source };
     }
+    const effort = own && own.effort ? own.effort : typeof spec.effort === 'string' ? spec.effort : null;
+    if (effort) entry.effort = effort;
+    roleModels[roleName] = entry;
   }
   return { tiers, tierSources, roleModels };
 }
@@ -347,7 +378,7 @@ export function rewriteAgentFrontmatterForAntigravity(markdownContent, access) {
  * it must not declare `tools`, `disallowedTools`, or `model`, which are derived here.
  * When `expected` is given, the frontmatter `access` and `tier` must match the role catalog.
  * @param {string} neutralMarkdown
- * @param {{ harness: 'claude' | 'antigravity', model: string, expected?: { access: string, tier: string } }} opts
+ * @param {{ harness: 'claude' | 'antigravity', model: string, effort?: string | null, expected?: { access: string, tier: string } }} opts
  * @returns {string}
  */
 export function renderRoleAgent(neutralMarkdown, opts) {
@@ -361,7 +392,7 @@ export function renderRoleAgent(neutralMarkdown, opts) {
     const idx = line.indexOf(':');
     if (idx === -1) throw new ConfigError(`Invalid neutral role frontmatter line: "${line}"`);
     const key = line.slice(0, idx).trim();
-    if (['tools', 'disallowedTools', 'model', 'mainAgent', 'subagent'].includes(key)) {
+    if (['tools', 'disallowedTools', 'model', 'effort', 'mainAgent', 'subagent'].includes(key)) {
       throw new ConfigError(`Neutral role frontmatter must not declare "${key}"; the build derives it.`);
     }
     fields[key] = line.slice(idx + 1).trim();
@@ -387,6 +418,10 @@ export function renderRoleAgent(neutralMarkdown, opts) {
       out.push('disallowedTools:', ...spec.disallowedTools.map((t) => `  - ${t}`));
     }
     if (fields.maxTurns) out.push(`maxTurns: ${fields.maxTurns}`);
+    if (opts.effort) {
+      if (!VALID_EFFORTS.has(opts.effort)) throw new ConfigError(`Unknown effort "${opts.effort}".`);
+      out.push(`effort: ${opts.effort}`);
+    }
   } else if (opts.harness === 'antigravity') {
     const agyTools = Object.hasOwn(ANTIGRAVITY_TOOLS_BY_ACCESS, fields.access)
       ? ANTIGRAVITY_TOOLS_BY_ACCESS[fields.access]
@@ -497,11 +532,13 @@ export function ensureGitignoreEntry(existingContent, entry = '.proofstack/') {
  *   preset: string,
  *   tiers: TierModels,
  *   gateCommand: string | null,
- *   roleModels?: Record<string, { model: string, modelSource: ModelSource }>
+ *   roleModels?: Record<string, RoleModel>,
+ *   skillRootRel?: string
  * }} opts
  * @returns {object}
  */
 export function buildRolesManifest(opts) {
+  const skillRoot = (opts.skillRootRel || '.agents/skills').replace(/\/+$/, '');
   const skillSet = new Set(opts.skills);
   /** @type {Record<string, object>} */
   const roles = Object.create(null);
@@ -515,8 +552,9 @@ export function buildRolesManifest(opts) {
       tier: spec.tier,
       model,
       ...(resolved ? { modelSource: resolved.modelSource } : {}),
+      ...(resolved && resolved.effort ? { effort: resolved.effort } : !resolved && spec.effort ? { effort: spec.effort } : {}),
       access: spec.access,
-      skillEntry: `.agents/skills/${spec.skill}/SKILL.md`,
+      skillEntry: `${skillRoot}/${spec.skill}/SKILL.md`,
       ...(spec.budget ? { budget: spec.budget } : {})
     };
   }
@@ -786,7 +824,7 @@ function installSkillsInto({
  *   dstAgentsRoot: string,
  *   skillRootRel: string,
  *   tiers: TierModels,
- *   roleModels?: Record<string, { model: string, modelSource: ModelSource }>,
+ *   roleModels?: Record<string, RoleModel>,
  *   gateCommand: string,
  *   agentFormat?: 'claude' | 'antigravity',
  *   dryRun: boolean,
@@ -818,9 +856,16 @@ function installAgentsInto({
         : Object.hasOwn(tiers, spec.tier)
           ? tiers[spec.tier]
           : 'inherit';
+    const effort =
+      roleModels && Object.hasOwn(roleModels, roleName) && roleModels[roleName].effort
+        ? roleModels[roleName].effort
+        : typeof spec.effort === 'string'
+          ? spec.effort
+          : null;
     let rewritten = renderRoleAgent(rawAgent, {
       harness: agentFormat,
       model: tierModel,
+      effort,
       expected: { access: spec.access, tier: spec.tier }
     });
     rewritten = rewriteGateCommand(rewritten, gateCommand);
@@ -1217,6 +1262,23 @@ function runInstall(flags, dest, target, displayTarget) {
     const harness = installClaudePlugin ? 'claude' : installAntigravity ? 'antigravity' : 'agents';
     const bundleRoot = harness === 'agents' ? path.join(dest, '.agents') : dest;
     writeHarnessNotes({ bundleRoot, harness, selectedSkills, dryRun, writtenAbsPaths });
+    if (harness !== 'agents') {
+      // The resolved role table (tier, model, effort, budget) the doctor and telemetry read at run time (ADR 005).
+      const pluginGate = resolveGateCommand(engine, 'skills');
+      const manifest = buildRolesManifest({
+        catalog,
+        skills: selectedSkills,
+        engine,
+        preset,
+        tiers,
+        roleModels,
+        skillRootRel: 'skills',
+        gateCommand: selectedSkillSet.has('proofstack') ? pluginGate : null
+      });
+      const rolesPath = path.join(bundleRoot, 'roles.json');
+      writtenAbsPaths.push(rolesPath);
+      if (!dryRun) fs.writeFileSync(rolesPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+    }
     writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths, agentContents });
   }
 

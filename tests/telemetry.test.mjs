@@ -194,6 +194,58 @@ describe('Telemetry Pure Functions — Declared Models & Multi-Harness Transcrip
     assert.equal(repoDeclared.roles['worker-lite'].declaredModel, 'haiku');
   });
 
+  it('the doctor table in .bibman/models.resolved.json is the declared model for the run, unless --preset is given (ADR 005)', () => {
+    const ws = makeTempDir();
+    fs.mkdirSync(path.join(ws, '.agents'), { recursive: true });
+    fs.writeFileSync(
+      path.join(ws, '.agents', 'roles.json'),
+      JSON.stringify({
+        schemaVersion: '1.0',
+        tiers: { highTier: 'inherit' },
+        roles: { implementer: { skill: 'orchestrator', tier: 'midTier', model: 'sonnet', access: 'owned-write' } }
+      })
+    );
+    fs.mkdirSync(path.join(ws, '.bibman'), { recursive: true });
+    fs.writeFileSync(
+      path.join(ws, '.bibman', 'models.resolved.json'),
+      JSON.stringify({
+        schemaVersion: '1.0',
+        writtenAt: '2026-12-13T00:00:00.000Z',
+        harness: 'claude',
+        roles: {
+          implementer: { tier: 'midTier', model: 'opus', effort: null, source: 'invocation', launchModel: 'opus' },
+          explorer: { tier: 'readOnly', model: 'sonnet', effort: 'low', source: 'bundle', launchModel: null }
+        }
+      })
+    );
+    const declared = telemetry.resolveDeclaredModels(ws);
+    assert.equal(declared.roles.implementer.declaredModel, 'opus');
+    assert.equal(declared.roles.implementer.modelSource, 'run:invocation');
+    assert.equal(declared.roles.implementer.launchModel, 'opus');
+    assert.equal(declared.roles.explorer.declaredModel, 'sonnet');
+    assert.equal(declared.roles.explorer.effort, 'low');
+    assert.equal(declared.roles.explorer.skill, 'orchestrator');
+    assert.match(declared.source, /\.bibman\/models\.resolved\.json$/);
+
+    const usage = { inputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 5, thinkingTokens: 0, totalTokens: 15 };
+    const observed = {
+      harnessesDetected: ['claude-code'],
+      coordinator: { observedModels: [], steps: 0, usage: { ...usage, totalTokens: 0 }, stepContexts: [] },
+      subagents: [
+        { agentType: 'bibman-orchestrator:implementer', roleLabel: null, requestedModel: 'opus', observedModels: ['claude-opus-5-5'], steps: 2, usage, stepContexts: [] }
+      ],
+      failedLaunches: []
+    };
+    const rec = telemetry.reconcileModels(declared, /** @type {any} */ (observed));
+    assert.equal(rec.subagentInvocations[0].status, 'MATCH');
+
+    // An explicit preset is a what-if view: the run table does not apply.
+    assert.equal(telemetry.resolveDeclaredModels(ws, { preset: 'default' }).roles.implementer.declaredModel, 'sonnet');
+    // A malformed table is ignored, not fatal.
+    fs.writeFileSync(path.join(ws, '.bibman', 'models.resolved.json'), '{ nope');
+    assert.equal(telemetry.resolveDeclaredModels(ws).roles.implementer.declaredModel, 'sonnet');
+  });
+
   it('parses Antigravity parent + child subagent transcripts (including double-encoded tool args) and reconciles models', () => {
     const brainDir = makeTempDir();
     const parentId = '11111111-1111-4111-8111-111111111111';
