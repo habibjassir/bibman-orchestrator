@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Run guard in the Antigravity plugin ([ADR 005](docs/decisiones/005-portable-guard-role-models-and-token-controls.md), increment 3).** After live probe H1 confirmed plugin hooks on Antigravity, the Antigravity bundle now ships a root `hooks.json` running `scripts/bibman-hook.mjs` (`src/hooks/antigravity-hook.mjs` with the shared guard core). During an orchestration run (from `doctor.mjs --roles` to `--end-run`), it launches only declared roles, sets each launch's `Model` from the run's table via `overwrite` (keeping single escalations), and blocks coordinator edits outside `.bibman/` and coordinator `git` or `gh` (using `rootConversationId` to leave subagents unblocked). The doctor reports an Antigravity bundle without its hook files as `INVALID_BUNDLE`.
 - **Starter prompts:** [docs/starter-prompts.md](docs/starter-prompts.md) has ready-to-adapt requests by project type: a website design in two steps (decide the design, then build it in waves), a feature across modules, a bug fix, a refactor, a security review and a telemetry report. It also covers what a good request carries, which skill to use, and how to choose models for one run.
 - **A repo map before exploring ([ADR 005](docs/decisiones/005-portable-guard-role-models-and-token-controls.md), increment 4).** `/orchestrator` writes `.bibman/repo-map.md` with `repo-map.mjs`, a zero-token script. The map lists the repository's files with their exported symbols, within a size budget. Explorers start from it instead of spending steps listing folders and searching for symbols.
 - **The run guard enforces more of the workflow in Claude Code ([ADR 005](docs/decisiones/005-portable-guard-role-models-and-token-controls.md), increment 3).** During an orchestration run, the guard:
@@ -31,7 +32,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - whether isolated worktrees and a guard hook exist;
   - where the doctor lives.
 
-  The Antigravity bundle now tells the coordinator to use `invoke_subagent`, to work in the shared tree without worktrees, that there is no guard hook, and that the preset has no mid tier.
+  The Antigravity bundle tells the coordinator to use `invoke_subagent`, to work in the shared tree without worktrees, how the run guard behaves, and that the preset has no mid tier.
 - **A run guard in the Claude Code plugin ([ADR 003](docs/decisiones/003-coordinator-scope-no-silent-fallback-and-attribution.md), increment 4).** The plugin installs a `PreToolUse` hook that acts only while an orchestration runs, from the doctor preflight until `doctor.mjs --end-run`, for at most 12 hours. During that time it blocks:
   - launching an agent type that is not one of the plugin's roles, so a run can no longer fall back to `general-purpose` agents on the coordinator's model;
   - edits by the coordinator outside `.bibman/`;

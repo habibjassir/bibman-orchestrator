@@ -46,9 +46,9 @@ Planned capabilities and engine implementations for the skills pack.
    - a side-by-side run of the same task on two models to measure the quality cost of cheaper agents;
    - a run state file (plan, contracts, wave status, verdicts) so a run can resume in a new session between waves, with a small context.
 6. **Portable workflow guard, role model assignment and token controls ([ADR 005](decisiones/005-portable-guard-role-models-and-token-controls.md)):**
-   - probes: done in Claude Code (the hook can rewrite a launch's model; `UserPromptSubmit` cannot prove a person answered). Antigravity's plugin hooks are checked as scenario H1 with the next Antigravity pass;
+   - probes: done in Claude Code and Antigravity (H1 confirmed root `hooks.json`, `deny`, `overwrite` on `Model`, `PLUGIN_DATA` and `rootConversationId` to tell coordinator and subagents apart);
    - done: each role's model resolved in layers (`--models`, the project's `.bibman/models.json`, the bundle), shown by the doctor and in the approval gate, with environment warnings and `/telemetry` reading the run's table; effort per role set at build time (`low` for explorer, verifier and security-scout);
-   - done in Claude Code: one guard core with an adapter per harness. It allows only the roles the preflight declared, sets each launch's model from the doctor's table, and keeps `implementer` and `worker-lite` edits inside their owned files. The Antigravity adapter is written and ships after H1;
+   - done in Claude Code and Antigravity: one guard core with an adapter per harness. Both bundles allow only the roles the preflight declared, set each launch's model from the doctor's table, and block coordinator edits outside `.bibman/` and coordinator `git`/`gh`; Claude Code also keeps `implementer` and `worker-lite` edits inside their owned files;
    - done: `maxTurns` derived from the budgets (one turn is one step, measured), project instructions skipped for `explorer`, `verifier` and `security-scout`, and the zero-token repo map `repo-map.mjs`;
    - next: re-measure the calibration runs and keep effort, skipped instructions and the repo map only if telemetry shows the saving without a quality loss.
 7. **Harden `build.mjs`:**

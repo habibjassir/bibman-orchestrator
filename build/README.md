@@ -35,7 +35,7 @@ Antigravity agents get `mainAgent: false` and `subagent: true`. `maxTurns` has n
 - **Harness marker:** every bundle carries `bibman-bundle.json` (`harness`, `name`, `version`, `notes`), in the bundle root or in `.agents/` for `agents`.
 - **Build-time validation:** after writing a bundle, the build checks that it holds only its own harness's manifest and tool names, and exits 2 otherwise (`validateBundle` in `src/doctor/doctor.mjs`).
 - **Doctor:** `scripts/doctor.mjs` ships in every bundle. It re-runs the validation and compares the bundle's harness with the running one (`--harness`, `CLAUDECODE=1`, or an install path under `.gemini/` or `.claude/`). Statuses: `OK`, `OK_HARNESS_NOT_DETECTED`, `HARNESS_MISMATCH`, `INVALID_BUNDLE`. With `--roles <role,role>` it also checks that those roles are installed and declare a model; the workflow skills run it as their preflight (ADR 003).
-- **Run guard (Claude Code):** `hooks/hooks.json` runs `scripts/bibman-hook.mjs`, which imports `scripts/guard-core.mjs` and `scripts/guard-state.mjs`. The doctor reports a Claude bundle without them as `INVALID_BUNDLE`.
+- **Run guard (Claude Code & Antigravity):** Claude Code ships `hooks/hooks.json` and Antigravity ships root `hooks.json`, both running `scripts/bibman-hook.mjs` with `scripts/guard-core.mjs` and `scripts/guard-state.mjs`. The doctor reports either plugin bundle without its hook files as `INVALID_BUNDLE`.
 - **Claude marketplace:** the Claude bundle includes `.claude-plugin/marketplace.json` (marketplace `bibman`, plugin source `./`, version pinned to the plugin manifest).
 
 ### Per-Role Models (`bibman.config.json`)

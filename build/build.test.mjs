@@ -912,7 +912,7 @@ describe('Bundle guards — harness marker, build validation, doctor (ADR 001, i
     assert.equal(dry.status, 0, dry.stderr);
   });
 
-  it('the Claude bundle carries the orchestration guard hook; other bundles do not (ADR 003, decision E)', () => {
+  it('Claude and Antigravity bundles carry their orchestration guard hook; agents bundle does not (ADR 003, ADR 005)', () => {
     const root = makeTempDest();
     const claude = bundleInto(root, 'claude');
     const hooks = JSON.parse(fs.readFileSync(path.join(claude, 'hooks', 'hooks.json'), 'utf8'));
@@ -921,16 +921,32 @@ describe('Bundle guards — harness marker, build validation, doctor (ADR 001, i
     assert.equal(entry.hooks[0].command, 'node "${CLAUDE_PLUGIN_ROOT}/scripts/bibman-hook.mjs"');
     assert.ok(fs.existsSync(path.join(claude, 'scripts', 'bibman-hook.mjs')));
     for (const name of ['guard-core.mjs', 'guard-state.mjs']) assert.ok(fs.existsSync(path.join(claude, 'scripts', name)), name);
-    assert.equal(fs.existsSync(path.join(claude, 'scripts', 'antigravity-hook.mjs')), false, 'the Antigravity adapter ships after H1');
-    const agy = bundleInto(root, 'antigravity');
-    assert.equal(fs.existsSync(path.join(agy, 'hooks')), false);
-    assert.equal(fs.existsSync(path.join(agy, 'scripts', 'bibman-hook.mjs')), false);
+    assert.equal(fs.existsSync(path.join(claude, 'hooks.json')), false);
 
-    // The doctor reports a Claude bundle without its hook, and ends a run without checking anything.
+    const agy = bundleInto(root, 'antigravity');
+    const agyHooks = JSON.parse(fs.readFileSync(path.join(agy, 'hooks.json'), 'utf8'));
+    const agyEntry = agyHooks['bibman-guard'].PreToolUse[0];
+    assert.equal(agyEntry.matcher, 'invoke_subagent|edit_file|write_file|run_command');
+    assert.equal(agyEntry.hooks[0].command, 'node ./scripts/bibman-hook.mjs');
+    assert.equal(fs.existsSync(path.join(agy, 'hooks')), false);
+    assert.ok(fs.existsSync(path.join(agy, 'scripts', 'bibman-hook.mjs')));
+    for (const name of ['guard-core.mjs', 'guard-state.mjs']) assert.ok(fs.existsSync(path.join(agy, 'scripts', name)), name);
+
+    const agents = bundleInto(root, 'agents');
+    assert.equal(fs.existsSync(path.join(agents, 'hooks.json')), false);
+    assert.equal(fs.existsSync(path.join(agents, 'scripts', 'bibman-hook.mjs')), false);
+
+    // The doctor reports a Claude or Antigravity bundle without its hook, and ends a run without checking anything.
     fs.rmSync(path.join(claude, 'hooks'), { recursive: true });
     const broken = runDoctor(claude, ['--json'], { CLAUDECODE: '1' });
     assert.equal(broken.status, 1);
     assert.match(broken.stdout, /Missing hooks\/hooks\.json/);
+
+    fs.rmSync(path.join(agy, 'hooks.json'));
+    const brokenAgy = runDoctor(agy, ['--harness', 'antigravity', '--json']);
+    assert.equal(brokenAgy.status, 1);
+    assert.match(brokenAgy.stdout, /Missing hooks\.json/);
+
     const ended = runDoctor(claude, ['--end-run', '--json']);
     assert.equal(ended.status, 0);
     assert.equal(JSON.parse(ended.stdout).status, 'RUN_ENDED');

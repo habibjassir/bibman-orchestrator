@@ -988,7 +988,22 @@ export const CLAUDE_HOOKS_CONFIG = Object.freeze({
   }
 });
 
-/** Modules the Claude Code hook imports, copied next to it in `scripts/`. */
+/**
+ * `hooks.json` at the root of the Antigravity bundle: one PreToolUse hook over subagent launches, edits and
+ * shell commands. Runs with the plugin folder as cwd and only acts while an orchestration run is active.
+ */
+export const ANTIGRAVITY_HOOKS_CONFIG = Object.freeze({
+  'bibman-guard': {
+    PreToolUse: [
+      {
+        matcher: 'invoke_subagent|edit_file|write_file|run_command',
+        hooks: [{ type: 'command', command: 'node ./scripts/bibman-hook.mjs', timeout: 10 }]
+      }
+    ]
+  }
+});
+
+/** Modules each harness hook imports, copied next to it in `scripts/`. */
 const GUARD_MODULES = ['guard-core.mjs', 'guard-state.mjs'];
 
 /**
@@ -1015,12 +1030,12 @@ function writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths, agent
   const markerPath = path.join(bundleRoot, BUNDLE_MARKER_FILE);
   const doctorPath = path.join(bundleRoot, 'scripts', 'doctor.mjs');
   writtenAbsPaths.push(markerPath, doctorPath);
-  // Claude Code only: a PreToolUse hook enforces the coordinator scope at runtime (ADR 003, decision E).
-  const hookConfigPath = path.join(bundleRoot, 'hooks', 'hooks.json');
+  // Plugin bundles (Claude Code and Antigravity) ship a PreToolUse guard hook backed by the shared guard core (ADR 003, ADR 005).
+  const hookConfigPath = harness === 'claude' ? path.join(bundleRoot, 'hooks', 'hooks.json') : path.join(bundleRoot, 'hooks.json');
   const hookScriptPath = path.join(bundleRoot, 'scripts', 'bibman-hook.mjs');
-  // The hook imports the harness-neutral guard core and its run-state readers (ADR 005, B2).
   const guardModules = GUARD_MODULES.map((name) => path.join(bundleRoot, 'scripts', name));
-  if (harness === 'claude') writtenAbsPaths.push(hookConfigPath, hookScriptPath, ...guardModules);
+  const hasHook = harness === 'claude' || harness === 'antigravity';
+  if (hasHook) writtenAbsPaths.push(hookConfigPath, hookScriptPath, ...guardModules);
   if (dryRun) {
     throwIfBundleInvalid(harness, validatePlannedBundle(bundleRoot, harness, writtenAbsPaths, agentContents).errors);
     return;
@@ -1028,10 +1043,12 @@ function writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths, agent
   fs.mkdirSync(path.dirname(doctorPath), { recursive: true });
   fs.writeFileSync(markerPath, JSON.stringify(marker, null, 2) + '\n', 'utf8');
   fs.copyFileSync(path.join(SRC_ROOT, 'doctor', 'doctor.mjs'), doctorPath);
-  if (harness === 'claude') {
+  if (hasHook) {
     fs.mkdirSync(path.dirname(hookConfigPath), { recursive: true });
-    fs.writeFileSync(hookConfigPath, JSON.stringify(CLAUDE_HOOKS_CONFIG, null, 2) + '\n', 'utf8');
-    fs.copyFileSync(path.join(SRC_ROOT, 'hooks', 'claude-hook.mjs'), hookScriptPath);
+    const hookConfig = harness === 'claude' ? CLAUDE_HOOKS_CONFIG : ANTIGRAVITY_HOOKS_CONFIG;
+    const hookSource = harness === 'claude' ? 'claude-hook.mjs' : 'antigravity-hook.mjs';
+    fs.writeFileSync(hookConfigPath, JSON.stringify(hookConfig, null, 2) + '\n', 'utf8');
+    fs.copyFileSync(path.join(SRC_ROOT, 'hooks', hookSource), hookScriptPath);
     for (const [i, name] of GUARD_MODULES.entries()) fs.copyFileSync(path.join(SRC_ROOT, 'hooks', name), guardModules[i]);
   }
   const { errors } = validateBundle(bundleRoot, harness);

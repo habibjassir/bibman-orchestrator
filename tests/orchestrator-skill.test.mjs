@@ -216,7 +216,8 @@ describe('Harness-neutral skills and harness notes', () => {
     const agy = fs.readFileSync(path.join(ROOT, 'src', 'harness-notes', 'antigravity', 'orchestrator.md'), 'utf8');
     assert.match(agy, /invoke_subagent/);
     assert.match(agy, /## No isolated worktrees/);
-    assert.match(agy, /## No guard hook/);
+    assert.match(agy, /## Run guard/);
+    assert.match(agy, /hooks\.json/);
     assert.ok(!/`Agent` tool/.test(agy));
   });
 });
