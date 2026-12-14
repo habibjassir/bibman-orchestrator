@@ -12,7 +12,7 @@
 - **Number:** ADR 004 stays reserved for evaluation and durable runs (see the [roadmap](../roadmap.md)).
 - **Affects:**
   - `src/roles.json`, `src/presets.json`, `src/roles/*.md` and `build/build.mjs`;
-  - `src/doctor/doctor.mjs` and `src/hooks/bibman-hook.mjs`;
+  - `src/doctor/doctor.mjs` and `src/hooks/claude-hook.mjs`;
   - the harness notes, the approval gate template and `/telemetry`;
   - `docs/release-testing.md`, `docs/architecture.md` and `docs/roadmap.md`.
 
