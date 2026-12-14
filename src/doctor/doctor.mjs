@@ -303,7 +303,7 @@ export function loadRunModels(projectDir) {
   /** @type {any} */
   let raw;
   try {
-    raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    raw = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
   } catch {
     return { config: null, errors: [`${label} is not valid JSON.`] };
   }

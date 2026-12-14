@@ -22,6 +22,11 @@ export function markerPath(dir, sessionId) {
   return path.join(dir, `${sessionId}.json`);
 }
 
+/** @param {string} file */
+function readJsonFile(file) {
+  return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+}
+
 /**
  * Read a run marker, or null when there is none or it cannot be read.
  * @param {string} file
@@ -29,7 +34,7 @@ export function markerPath(dir, sessionId) {
  */
 export function readMarker(file) {
   try {
-    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const raw = readJsonFile(file);
     if (raw && typeof raw.sessionId === 'string' && Array.isArray(raw.roles) && typeof raw.startedAt === 'string') return raw;
   } catch {
     // no marker
@@ -56,7 +61,7 @@ export function writeMarker(file, marker) {
 export function readRunTable(marker, harness) {
   if (!marker || !marker.projectDir) return null;
   try {
-    const doc = JSON.parse(fs.readFileSync(path.join(marker.projectDir, '.bibman', 'models.resolved.json'), 'utf8'));
+    const doc = readJsonFile(path.join(marker.projectDir, '.bibman', 'models.resolved.json'));
     if (!doc || doc.schemaVersion !== '1.0' || doc.harness !== harness || !doc.roles || typeof doc.roles !== 'object') return null;
     if (!(Date.parse(doc.writtenAt) >= Date.parse(marker.startedAt))) return null;
     /** @type {Record<string, TableRow>} */
@@ -85,7 +90,7 @@ export function readRunManifests(marker) {
     for (const name of fs.readdirSync(dir)) {
       if (!name.endsWith('.laws.json')) continue;
       try {
-        const doc = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
+        const doc = readJsonFile(path.join(dir, name));
         if (!(Date.parse(doc.createdAt) >= Date.parse(marker.startedAt))) continue;
         out.push({
           ownedFiles: Array.isArray(doc.ownedFiles) ? doc.ownedFiles.filter((/** @type {unknown} */ f) => typeof f === 'string') : [],
@@ -120,7 +125,7 @@ export function installedRoles(pluginRoot) {
  */
 export function pluginName(pluginRoot, manifestRel) {
   try {
-    return JSON.parse(fs.readFileSync(path.join(pluginRoot, manifestRel), 'utf8')).name || 'bibman-orchestrator';
+    return readJsonFile(path.join(pluginRoot, manifestRel)).name || 'bibman-orchestrator';
   } catch {
     return 'bibman-orchestrator';
   }

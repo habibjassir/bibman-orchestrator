@@ -1036,7 +1036,7 @@ export const STEP_ACTIVITIES = Object.freeze([
   'answer'
 ]);
 
-const DELEGATION_TOOLS = new Set(['agent', 'task', 'sendmessage', 'invoke_subagent']);
+const DELEGATION_TOOLS = new Set(['agent', 'task', 'sendmessage', 'send_message', 'invoke_subagent']);
 const EDIT_TOOLS = new Set([
   'edit', 'write', 'multiedit', 'notebookedit', 'apply_patch',
   'write_file', 'edit_file', 'write_to_file', 'replace_file_content', 'multi_replace_file_content'
@@ -1049,7 +1049,7 @@ const READ_TOOLS = new Set([
 const SHELL_TOOLS = new Set(['bash', 'powershell', 'run_command', 'shell', 'exec_command', 'local_shell']);
 const BOOKKEEPING_TOOLS = new Set([
   'todowrite', 'toolsearch', 'skill', 'taskcreate', 'taskupdate', 'tasklist', 'taskget', 'task_boundary',
-  'schedulewakeup', 'monitor'
+  'schedulewakeup', 'monitor', 'update_focus', 'update_steps'
 ]);
 
 /** Zero-token deterministic scripts shipped with the skills (ADR 003, T3). */
@@ -1057,7 +1057,7 @@ export const ENGINE_SCRIPTS = Object.freeze(['doctor.mjs', 'ship.mjs', 'gate.mjs
 /** Subcommands each zero-token script accepts; any other word after the script name is not a subcommand. */
 const ENGINE_SUBCOMMANDS = Object.freeze({
   'doctor.mjs': [],
-  'ship.mjs': ['commit', 'push', 'pr', 'ship', 'merge-worktree'],
+  'ship.mjs': ['branch', 'commit', 'push', 'pr', 'ship', 'merge-worktree'],
   'gate.mjs': ['init-laws', 'verify', 'check-receipt', 'profiles'],
   'audit-scan.mjs': ['preflight', 'scan', 'facts', 'bundle', 'validate-verdicts', 'blueprint'],
   'facts.mjs': [],
@@ -1154,8 +1154,8 @@ export function classifyToolCall(toolName, command = null, filePath = null) {
  */
 function hasNonEngineCommand(cmd) {
   return commandSegments(cmd).some((seg) => {
-    // Output filters after a pipe (head, tail, grep) and cd/export/set/echo do not count as other commands.
-    if (/^(?:cd|export|set|echo|head|tail|grep|sort|uniq|wc|cat)\b/.test(seg)) return false;
+    // Output filters after a pipe (head, tail, grep) and cd/Set-Location/export/set/echo do not count as other commands.
+    if (/^(?:cd|Set-Location|Push-Location|Pop-Location|export|set|echo|head|tail|grep|sort|uniq|wc|cat)\b/i.test(seg)) return false;
     return engineCallsFromCommand(seg).length === 0;
   });
 }
@@ -1240,7 +1240,9 @@ export function sanitizeLabel(value) {
 }
 
 const READ_TOOL_NAMES = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead']);
-const HOOK_DENIAL_RE = /PreToolUse:[A-Za-z_]+ hook/;
+const HOOK_DENIAL_RE = /PreToolUse:[A-Za-z_]+ hook|tool call denied by pre-tool hook/i;
+const AGY_SKILL_PROMPT_RE = /(?:^|[\s>])\/(orchestrator|proofstack|security-audit|telemetry)(?=\s|$)/gi;
+const AGY_SKILL_FILE_RE = /(?:^|[\\/])skills[\\/](orchestrator|proofstack|security-audit|telemetry)[\\/]SKILL\.md$/i;
 
 /**
  * Text of a tool_result block's content (string, or an array of text blocks).
@@ -1408,8 +1410,8 @@ export function parseSingleTranscript(rawContent, filePath) {
   }
 
   const lines = trimmed.split(/\r?\n/);
-  /** @type {Array<{ agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean, blockedByHook?: boolean }>} */
-  const pendingAgySubagents = [];
+  /** @type {Array<{ act: string, subagentCall: { agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean, blockedByHook?: boolean } | null, exactEngineCall: { script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown', toolUseId?: string | null } | null }>} */
+  const pendingAgyTools = [];
 
   /**
    * Claude Code emits multiple JSONL lines with the same `message.id` as content streams.
@@ -1443,10 +1445,14 @@ export function parseSingleTranscript(rawContent, filePath) {
     // 1. Antigravity transcript.jsonl
     if (typeof obj.step_index === 'number' && typeof obj.type === 'string') {
       harness = 'antigravity';
-      if (obj.type === 'PLANNER_RESPONSE') {
+      if (obj.type === 'USER_INPUT' && typeof obj.content === 'string') {
+        for (const m of obj.content.matchAll(AGY_SKILL_PROMPT_RE)) skillsInvoked.add(m[1].toLowerCase());
+      } else if (obj.type === 'PLANNER_RESPONSE') {
+        pendingAgyTools.length = 0;
         steps += 1;
         const aModel = typeof obj.model === 'string' && obj.model.trim() ? obj.model.trim() : null;
         if (aModel) models.add(aModel);
+        if (typeof obj.content === 'string' && obj.content.trim()) finalText = obj.content;
         recordStep(aModel, {
           inputTokens: Number(obj.input_tokens || 0),
           cacheReadTokens: Number(obj.cache_read_tokens || 0),
@@ -1461,11 +1467,45 @@ export function parseSingleTranscript(rawContent, filePath) {
             if (!tc || typeof tc.name !== 'string') continue;
             const args = tc.args && typeof tc.args === 'object' ? tc.args : {};
             const cmd = unwrapArgString(args.CommandLine) || unwrapArgString(args.command) || unwrapArgString(args.Command);
-            const target = unwrapArgString(args.TargetFile) || unwrapArgString(args.AbsolutePath) || unwrapArgString(args.path);
+            const target =
+              unwrapArgString(args.Path) ||
+              unwrapArgString(args.TargetFile) ||
+              unwrapArgString(args.AbsolutePath) ||
+              unwrapArgString(args.path);
             const act = classifyToolCall(tc.name, cmd, target);
             stepActs.push(act);
             countCall(act);
-            if (cmd) for (const c of engineCallsFromCommand(cmd)) engineCalls.push({ ...c, status: 'unknown' });
+            if ((tc.name === 'read_file' || tc.name === 'view_file') && target) {
+              const sm = AGY_SKILL_FILE_RE.exec(target);
+              if (sm) skillsInvoked.add(sm[1].toLowerCase());
+            }
+            if (tc.name === 'send_message') {
+              const msg = unwrapArgString(args.Message);
+              if (msg) finalText = msg;
+            }
+            /** @type {{ script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown', toolUseId?: string | null } | null} */
+            let exactEngineCall = null;
+            if (cmd) {
+              const found = engineCallsFromCommand(cmd);
+              const exact = found.length === 1 && !hasNonEngineCommand(cmd);
+              for (const c of found) {
+                /** @type {{ script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown', toolUseId?: string | null }} */
+                const rec = { ...c, status: 'unknown' };
+                engineCalls.push(rec);
+                if (exact) exactEngineCall = rec;
+              }
+            }
+            let subagentCall = null;
+            if (tc.name === 'invoke_subagent' && tc.args) {
+              subagentCall = {
+                agentType: unwrapArgString(tc.args.TypeName) || 'subagent',
+                roleLabel: unwrapArgString(tc.args.Role),
+                requestedModel: unwrapArgString(tc.args.Model),
+                childConversationId: null
+              };
+              subagentCalls.push(subagentCall);
+            }
+            pendingAgyTools.push({ act, subagentCall, exactEngineCall });
           }
         }
         addActivity(
@@ -1473,28 +1513,30 @@ export function parseSingleTranscript(rawContent, filePath) {
           stepActivity(stepActs),
           Number(obj.input_tokens || 0) + Number(obj.cache_creation_tokens || 0) + Number(obj.output_tokens || 0) + Number(obj.thinking_tokens || 0)
         );
-        if (Array.isArray(obj.tool_calls)) {
-          for (const tc of obj.tool_calls) {
-            if (tc && tc.name === 'invoke_subagent' && tc.args) {
-              const callRec = {
-                agentType: unwrapArgString(tc.args.TypeName) || 'subagent',
-                roleLabel: unwrapArgString(tc.args.Role),
-                requestedModel: unwrapArgString(tc.args.Model),
-                childConversationId: null
-              };
-              subagentCalls.push(callRec);
-              pendingAgySubagents.push(callRec);
+      } else if (obj.type === 'GENERIC' && typeof obj.content === 'string') {
+        const pending = pendingAgyTools.shift();
+        if (pending) {
+          if (HOOK_DENIAL_RE.test(obj.content)) {
+            if (toolCalls[pending.act] > 0) toolCalls[pending.act] -= 1;
+            blockedCalls[pending.act] = (blockedCalls[pending.act] || 0) + 1;
+            if (pending.subagentCall) {
+              pending.subagentCall.blockedByHook = true;
+              pending.subagentCall.launchError = true;
             }
+          } else if (pending.subagentCall) {
+            const idMatch =
+              /conversationId["'\s:=]+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(
+                obj.content
+              );
+            if (idMatch) {
+              pending.subagentCall.childConversationId = idMatch[1];
+            } else if (/Encountered error/i.test(obj.content)) {
+              pending.subagentCall.launchError = true;
+            }
+          } else if (pending.exactEngineCall) {
+            const exitMatch = /Command exited with code (\d+)/.exec(obj.content);
+            if (exitMatch) pending.exactEngineCall.status = exitMatch[1] === '0' ? 'ok' : 'error';
           }
-        }
-      } else if (obj.type === 'GENERIC' && typeof obj.content === 'string' && pendingAgySubagents.length > 0) {
-        const idMatch =
-          /conversationId["'\s:=]+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(
-            obj.content
-          );
-        if (idMatch) {
-          const nextPending = pendingAgySubagents.shift();
-          if (nextPending) nextPending.childConversationId = idMatch[1];
         }
       }
       continue;
@@ -1874,6 +1916,14 @@ export function parseTranscriptTree(transcriptPaths, opts = {}) {
 
     if (parsed.harness === 'antigravity') {
       for (const call of parsed.subagentCalls) {
+        if (call.blockedByHook || call.launchError) {
+          failedLaunches.push({
+            agentType: call.agentType,
+            roleLabel: call.roleLabel,
+            reason: call.blockedByHook ? 'blocked-by-hook' : 'launch-error'
+          });
+          continue;
+        }
         /** @type {ObservedSubagentRun} */
         const subRun = {
           agentType: call.agentType,

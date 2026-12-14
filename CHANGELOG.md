@@ -82,6 +82,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Doctor and empty folders:** an empty folder in a bundle (for example an empty `.claude-plugin/` in an Antigravity bundle) no longer counts as a foreign manifest. Only folders that hold files are checked, the same rule the dry run uses.
 
 ### Fixed
+- **`/telemetry` on Antigravity transcripts (from the Antigravity live release-testing pass):**
+  - hook-denied `invoke_subagent` calls are reported under `Failed Subagent Launches` (`blocked-by-hook`) instead of shifting later subagents' transcripts onto the blocked launch;
+  - invoked skills are detected from `USER_INPUT` slash commands and `SKILL.md` reads so scope checks run on Antigravity;
+  - `args.Path` is read for `edit_file` and `write_file` (so `.bibman/` writes count as `engine`), `Command exited with code N.` sets engine call exit statuses (including PowerShell `Set-Location` prefixes and `ship.mjs branch`), and subagent `send_message` verdicts are captured.
+- **UTF-8 BOM in `.bibman/models.json`:** `doctor.mjs` and `guard-state.mjs` now strip an optional leading UTF-8 BOM (`\uFEFF`) before parsing JSON, so files written by Windows PowerShell 5.1 load without `CONFIG_ERROR`.
 - **Role models when the doctor runs from the plugin folder:** the doctor reads `.bibman/models.json` from the folder it runs in, so a run started inside the plugin folder ignored the project's models. It now stops with `CONFIG_ERROR` and asks to run it from the project root. A run that stops on `CONFIG_ERROR` no longer shows a launch model, and `/telemetry --plugin-dir` takes the declared models from the installed plugin.
 - **Shipping work merged from worktrees:** `ship.mjs` gains a `branch` step that creates the run's feature branch before worktrees are merged into it, and `/orchestrator` ships that work with `push` and `pr`, since the merges already committed it. A `commit` with nothing to commit is now refused before it creates or switches any branch.
 - **`/telemetry` findings by severity:** findings written as bullets that open with the severity (`- **Medium:** …`, `- Bajo: …`) are counted, besides the `[High]` tags of the reviewer template.

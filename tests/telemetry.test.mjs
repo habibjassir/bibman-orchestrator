@@ -1436,3 +1436,102 @@ describe('Telemetry quality — findings written as severity bullets (combined r
     assert.deepEqual(telemetry.parseRunOutcome(text).findings, { critical: 0, high: 1, medium: 1, low: 2 });
   });
 });
+
+describe('Telemetry Antigravity workflow signals (live matrix findings)', () => {
+  it('detects skills, hook-blocked calls/launches without shifting transcripts, Path edits, PowerShell engine exit codes and send_message verdicts', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bibman-agy-wf-'));
+    try {
+      const parentId = '11111111-1111-1111-1111-111111111111';
+      const childId = '22222222-2222-2222-2222-222222222222';
+      const parentDir = path.join(tmp, parentId, '.system_generated', 'logs');
+      const childDir = path.join(tmp, childId, '.system_generated', 'logs');
+      fs.mkdirSync(parentDir, { recursive: true });
+      fs.mkdirSync(childDir, { recursive: true });
+
+      const parentPath = path.join(parentDir, 'transcript.jsonl');
+      const childPath = path.join(childDir, 'transcript.jsonl');
+
+      fs.writeFileSync(
+        parentPath,
+        [
+          JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: '<USER_REQUEST>\n/orchestrator --approved test\n</USER_REQUEST>' }),
+          JSON.stringify({
+            step_index: 1,
+            type: 'PLANNER_RESPONSE',
+            model: 'gemini-2.5-pro',
+            input_tokens: 1000,
+            output_tokens: 100,
+            tool_calls: [
+              { name: 'run_command', args: { CommandLine: '"Set-Location \\"/proj\\"; node \\"/p/scripts/doctor.mjs\\" --roles implementer --json"' } },
+              { name: 'write_file', args: { Path: '"/proj/.bibman/plan.md"' } }
+            ]
+          }),
+          JSON.stringify({ step_index: 2, type: 'GENERIC', content: 'Command exited with code 0.\n{"status":"OK"}' }),
+          JSON.stringify({ step_index: 3, type: 'GENERIC', content: 'Created file.' }),
+          JSON.stringify({
+            step_index: 4,
+            type: 'PLANNER_RESPONSE',
+            model: 'gemini-2.5-pro',
+            input_tokens: 800,
+            output_tokens: 80,
+            tool_calls: [
+              { name: 'edit_file', args: { Path: '"/proj/src/a.mjs"' } },
+              { name: 'invoke_subagent', args: { TypeName: '"verifier"', Role: '"blocked"', Model: '"flash_lite"' } }
+            ]
+          }),
+          JSON.stringify({ step_index: 5, type: 'GENERIC', content: 'Encountered error in step execution: tool call denied by pre-tool hook: coordinator does not edit.' }),
+          JSON.stringify({ step_index: 6, type: 'GENERIC', content: 'Encountered error in step execution: tool call denied by pre-tool hook: verifier was not declared.' }),
+          JSON.stringify({
+            step_index: 7,
+            type: 'PLANNER_RESPONSE',
+            model: 'gemini-2.5-pro',
+            input_tokens: 900,
+            output_tokens: 90,
+            tool_calls: [
+              { name: 'invoke_subagent', args: { TypeName: '"reviewer"', Role: '"Review"', Model: '"flash"' } },
+              { name: 'run_command', args: { CommandLine: '"node \\"/p/skills/orchestrator/scripts/ship.mjs\\" branch --spec .bibman/ship.json"' } }
+            ]
+          }),
+          JSON.stringify({ step_index: 8, type: 'GENERIC', content: `Created the following subagent:\n{"conversationId": "${childId}"}` }),
+          JSON.stringify({ step_index: 9, type: 'GENERIC', content: 'Command exited with code 0.' })
+        ].join('\n') + '\n',
+        'utf8'
+      );
+
+      fs.writeFileSync(
+        childPath,
+        [
+          JSON.stringify({
+            step_index: 0,
+            type: 'PLANNER_RESPONSE',
+            model: 'gemini-2.5-flash',
+            input_tokens: 500,
+            output_tokens: 60,
+            tool_calls: [
+              { name: 'send_message', args: { Recipient: `"${parentId}"`, Message: '"## Review\n- **Verdict:** APPROVE\n- Findings: None"' } }
+            ]
+          }),
+          JSON.stringify({ step_index: 1, type: 'GENERIC', content: 'Message sent.' })
+        ].join('\n') + '\n',
+        'utf8'
+      );
+
+      const observed = telemetry.parseTranscriptTree([parentPath], { followSubagents: true });
+      assert.deepEqual(observed.coordinator.skillsInvoked, ['orchestrator']);
+      assert.equal(observed.coordinator.toolCalls.edit || 0, 0, '.bibman write is engine and denied edit is blocked, not executed');
+      assert.equal(observed.coordinator.blockedCalls.edit, 1);
+      assert.equal(observed.coordinator.blockedCalls.delegation, 1);
+      assert.deepEqual(observed.failedLaunches, [{ agentType: 'verifier', roleLabel: 'blocked', reason: 'blocked-by-hook' }]);
+      assert.equal(observed.subagents.length, 1);
+      assert.equal(observed.subagents[0].agentType, 'reviewer');
+      assert.deepEqual(observed.subagents[0].observedModels, ['gemini-2.5-flash']);
+      assert.equal(observed.subagents[0].outcome.verdict, 'APPROVE');
+      assert.deepEqual(
+        observed.coordinator.engineCalls.map((c) => `${c.script}${c.subcommand ? ' ' + c.subcommand : ''}:${c.status}`),
+        ['doctor.mjs:ok', 'ship.mjs branch:ok']
+      );
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
