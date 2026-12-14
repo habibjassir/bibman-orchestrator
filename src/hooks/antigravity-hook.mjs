@@ -2,16 +2,17 @@
 // @ts-check
 
 /**
- * Bibman PreToolUse hook for Antigravity: the Antigravity adapter of the guard core (ADR 005, B2).
+ * Bibman PreToolUse hook for the Antigravity bundle (zero dependencies, zero tokens): the Antigravity adapter
+ * of the guard core (ADR 003, decision E; ADR 005, B2 and C1–C2). The rules live in `guard-core.mjs`.
  *
- * Not shipped in the Antigravity bundle yet. It is written against Antigravity's documented hook format
- * (stdin `toolCall { id, name, args }` and `conversationId`; stdout `decision`, `reason` and `overwrite`, which is
- * shallow-merged into the tool's arguments) and goes into the bundle after the live probe H1 confirms that a
- * plugin-level `hooks.json` loads and that `overwrite` changes an `invoke_subagent` launch's `Model`.
+ * Antigravity passes `conversationId` and `rootConversationId` in every PreToolUse payload: they match in the
+ * coordinator and differ inside a subagent (`rootConversationId` is the coordinator's conversation id). The run
+ * marker is keyed by `rootConversationId || conversationId` and stored in `PLUGIN_DATA/runs` (or
+ * `BIBMAN_RUNS_DIR`, or the system temp folder).
  *
- * Antigravity documents no field that tells a subagent's call apart from the coordinator's, so this adapter
- * enforces only the launch rules: declared roles (C1) and the model per launch (C2). Coordinator-only rules
- * and owned files stay skill text plus `/telemetry` on Antigravity.
+ * Because Antigravity does not pass a subagent's role name, this adapter enforces launch rules (declared roles
+ * and launch model via `overwrite`) and coordinator scope (no coordinator edits outside `.bibman/`, no `git` or
+ * `gh` typed by the coordinator). Per-role subagent edit checks stay text + gate/telemetry on Antigravity.
  */
 
 import os from 'node:os';
@@ -23,8 +24,21 @@ import * as core from './guard-core.mjs';
 import { installedRoles, markerPath, pluginName as readPluginName, readMarker, readRunTable, writeMarker } from './guard-state.mjs';
 
 /**
- * @typedef {{ toolCall?: { id?: string, name?: string, args?: Record<string, unknown> }, conversationId?: string, cwd?: string }} AntigravityInput
+ * @typedef {{
+ *   toolCall?: { id?: string, name?: string, args?: Record<string, unknown> },
+ *   conversationId?: string,
+ *   rootConversationId?: string,
+ *   cwd?: string,
+ *   hookEventName?: string
+ * }} AntigravityInput
  */
+
+/** @param {NodeJS.ProcessEnv} env */
+export function runsDir(env) {
+  if (env.BIBMAN_RUNS_DIR) return env.BIBMAN_RUNS_DIR;
+  if (env.PLUGIN_DATA) return path.join(env.PLUGIN_DATA, 'runs');
+  return path.join(os.tmpdir(), 'bibman-runs-antigravity');
+}
 
 /**
  * Turn an Antigravity hook input into the guard's normalized call.
@@ -35,13 +49,25 @@ export function normalize(input) {
   const call = input.toolCall || {};
   const args = call.args && typeof call.args === 'object' ? call.args : {};
   const str = (/** @type {unknown} */ v) => (typeof v === 'string' ? v : '');
-  const base = { sessionId: str(input.conversationId), cwd: str(input.cwd) || process.cwd(), caller: /** @type {const} */ ('unknown'), callerRole: null };
+  const convId = str(input.conversationId);
+  const rootId = str(input.rootConversationId);
+  /** @type {'coordinator' | 'subagent' | 'unknown'} */
+  const caller = rootId && convId ? (rootId === convId ? 'coordinator' : 'subagent') : 'unknown';
+  const base = { sessionId: rootId || convId, cwd: str(input.cwd) || process.cwd(), caller, callerRole: null };
   const name = str(call.name);
   if (name === 'invoke_subagent') {
-    return { ...base, kind: 'launch', ...(str(args.TypeName) ? { agentType: str(args.TypeName) } : {}), model: str(args.Model) || null };
+    return {
+      ...base,
+      kind: 'launch',
+      ...(str(args.TypeName) ? { agentType: str(args.TypeName) } : {}),
+      model: str(args.Model) || null,
+      brief: str(args.Prompt)
+    };
   }
   if (name === 'run_command') return { ...base, kind: 'shell', command: str(args.CommandLine) };
-  if (name === 'edit_file' || name === 'write_file') return { ...base, kind: 'edit', path: str(args.TargetFile) || str(args.path) };
+  if (name === 'edit_file' || name === 'write_file') {
+    return { ...base, kind: 'edit', path: str(args.Path) || str(args.TargetFile) || str(args.path) };
+  }
   return { ...base, kind: 'other' };
 }
 
@@ -71,11 +97,12 @@ export function handle(stdin, opts = {}) {
     const env = opts.env || process.env;
     /** @type {AntigravityInput} */
     const input = JSON.parse(stdin);
+    if (input.hookEventName && input.hookEventName !== 'PreToolUse') return null;
     if (!input.toolCall) return null;
-    const pluginRoot = opts.pluginRoot || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const pluginRoot = opts.pluginRoot || env.PLUGIN_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
     const call = normalize(input);
     const sessionId = core.safeSessionId(call.sessionId);
-    const file = sessionId ? markerPath(path.join(env.BIBMAN_RUNS_DIR || os.tmpdir(), 'bibman-runs-antigravity'), sessionId) : null;
+    const file = sessionId ? markerPath(runsDir(env), sessionId) : null;
     const marker = file ? readMarker(file) : null;
     const decision = core.decide(call, {
       harness: 'antigravity',

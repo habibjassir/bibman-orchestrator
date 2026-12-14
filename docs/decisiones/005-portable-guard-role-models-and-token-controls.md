@@ -1,6 +1,6 @@
 # ADR 005: Portable workflow guard, role model assignment and token controls
 
-- **Status:** Accepted. Increment 1: Claude Code probes done, Antigravity probes pending (H1). Increment 2: done. Increment 3: done in Claude Code; the Antigravity adapter is written and waits for H1. Increment 4: done.
+- **Status:** Accepted. Increment 1: Claude Code and Antigravity probes done. Increment 2: done. Increment 3: done in Claude Code and Antigravity. Increment 4: done.
 - **Date:** 2026-12-12
 - **Scope:**
   - how each role's model (and reasoning effort) is chosen, shown and enforced on every harness;
@@ -180,9 +180,20 @@ Two agents on Haiku ran echo commands under a low `maxTurns`:
 - **A role that reaches its limit stops without a report.** The coordinator is told `stopped at its N-turn limit (partial result)` and can send it one message to continue.
 - None of the 80 subagent runs on record reached its limit. The real build in `docs/budgets.md` measured implementers at up to 40 steps, above the old `maxTurns: 25`; they ran as `general-purpose` agents, which have no limit.
 
-### Antigravity
+### Antigravity (2026-12-14, UTC)
 
-Pending. It runs as scenario H1 in [release testing](../release-testing.md), with the next Antigravity pass. Until then the bundle ships no hook, and the harness notes keep saying so.
+The probe plugin (`hooks.json` at the plugin root, `matcher: "*"`) ran in a live Antigravity conversation: one marker `run_command` to deny, plus two `research` subagents launched with `Model: "flash"` — one control and one rewritten to `"flash_lite"`.
+
+| Question | Result |
+|---|---|
+| Does `hooks.json` inside a plugin load? | **Yes.** It must sit at the plugin root (`<plugin>/hooks.json`, not `hooks/hooks.json`) and takes effect on the next turn without restarting. The hook runs with `cwd` in the plugin folder and receives `PLUGIN_ROOT` and `PLUGIN_DATA`. |
+| Does `decision: "deny"` stop a tool call? | **Yes.** The marker `run_command` was hard-blocked (`tool call denied by pre-tool hook`). |
+| Does `overwrite` on `invoke_subagent` change the model that runs? | **Yes.** The control launch ran on `gemini-4-hydrogen-tiered-high`; the launch overwritten to `flash_lite` ran on `gemini-3.5-flash-lite` (confirmed in both subagent transcripts). Antigravity also tells the caller `Changed: Model`. |
+| Does `PreToolUse` fire inside subagents, and does any field tell them apart? | **Yes, both.** `PreToolUse` fires on every subagent tool call and carries `rootConversationId`: in the coordinator `conversationId === rootConversationId`; inside a subagent `conversationId !== rootConversationId` (`rootConversationId` is the coordinator's id). No role name (`agent_type`) is included. |
+| What does `lastUserInput` hold? | The human prompt in the coordinator (unchanged after subagent return messages), and `""` inside subagents. |
+| What argument name do file tools use? | `Path` (capital P), not `TargetFile` or `path`. |
+
+**Consequence for increment 3:** `antigravity-hook.mjs` ships in the Antigravity bundle (root `hooks.json` -> `scripts/bibman-hook.mjs`), uses `rootConversationId` to separate the coordinator from subagents and share the run marker under `PLUGIN_DATA/runs`, reads `args.Path`, and enforces both launch rules (C1, C2) and coordinator scope (no coordinator edits outside `.bibman/`, no coordinator `git` or `gh`). Per-role subagent edit checks (C3) remain text plus gate/telemetry because no subagent role field is passed.
 
 ## Increments
 
@@ -218,7 +229,7 @@ Pending. It runs as scenario H1 in [release testing](../release-testing.md), wit
    - **The model rewrite follows the table, with one exception.** A launch above the table's model (in cost order: `haiku`, `sonnet`, `opus`, `fable`) is kept, as the single-launch escalation of the orchestrator's Core Principle 6. A role whose table model is `inherit` or a full id launches without `model`.
    - **Only a table and manifests from this run apply.** The hook records the project folder at the preflight and ignores a table or manifest written before the run started. A role missing from the table keeps its launch model untouched, so a second preflight lists every role of the run.
    - **A second preflight adds roles to the run** instead of starting a new one.
-   - **Antigravity:** the adapter enforces only the launch rules (C1, C2), because no documented field tells a subagent's call apart from the coordinator's. `overwrite` cannot remove a key, so a launch that must drop `Model` is denied with the reason. It ships in the bundle after H1.
+   - **Antigravity:** after H1 confirmed root `hooks.json`, `overwrite` on `Model`, `PLUGIN_DATA`, and `rootConversationId`, the adapter enforces launch rules (C1, C2) and coordinator scope (no coordinator edits outside `.bibman/`, no coordinator `git` or `gh`), using `rootConversationId` to separate coordinator calls from subagents and share the run marker. `overwrite` cannot remove a key, so a launch that must drop `Model` is denied with the reason. Subagent per-role edit rules (C3) remain text plus gate/telemetry because no role name is passed. It now ships in the Antigravity bundle.
 4. **Limits and token controls (D2, E2, E4):**
    - the step and turn measurement;
    - `maxTurns` from the budgets;

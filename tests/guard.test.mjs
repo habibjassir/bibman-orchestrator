@@ -249,12 +249,34 @@ describe('Claude Code adapter — files and output', () => {
   });
 });
 
-describe('Antigravity adapter (not shipped until H1)', () => {
-  it('normalizes invoke_subagent, run_command and edits, with an unknown caller', () => {
-    const l = agy.normalize({ conversationId: 'c1', toolCall: { name: 'invoke_subagent', args: { TypeName: 'implementer', Role: 'WU-1', Model: 'flash' } } });
-    assert.deepEqual([l.kind, l.agentType, l.model, l.caller], ['launch', 'implementer', 'flash', 'unknown']);
+describe('Antigravity adapter (ADR 005, H1 confirmed)', () => {
+  it('normalizes invoke_subagent, run_command and edits, distinguishing coordinator from subagents via rootConversationId', () => {
+    const coord = agy.normalize({
+      conversationId: 'c1',
+      rootConversationId: 'c1',
+      toolCall: { name: 'invoke_subagent', args: { TypeName: 'implementer', Role: 'WU-1', Model: 'flash', Prompt: 'do work' } }
+    });
+    assert.deepEqual([coord.kind, coord.agentType, coord.model, coord.caller, coord.sessionId], ['launch', 'implementer', 'flash', 'coordinator', 'c1']);
+
+    const sub = agy.normalize({
+      conversationId: 'sub1',
+      rootConversationId: 'c1',
+      toolCall: { name: 'edit_file', args: { Path: 'src/a.ts' } }
+    });
+    assert.deepEqual([sub.kind, sub.path, sub.caller, sub.sessionId], ['edit', 'src/a.ts', 'subagent', 'c1']);
+
+    const legacy = agy.normalize({
+      conversationId: 'c2',
+      toolCall: { name: 'write_file', args: { TargetFile: 'b.ts' } }
+    });
+    assert.deepEqual([legacy.kind, legacy.path, legacy.caller, legacy.sessionId], ['edit', 'b.ts', 'unknown', 'c2']);
     assert.equal(agy.normalize({ toolCall: { name: 'run_command', args: { CommandLine: 'git status' } } }).command, 'git status');
-    assert.equal(agy.normalize({ toolCall: { name: 'write_file', args: { TargetFile: 'a.ts' } } }).kind, 'edit');
+  });
+
+  it('resolves runsDir from BIBMAN_RUNS_DIR, then PLUGIN_DATA/runs, then the temp folder', () => {
+    assert.equal(agy.runsDir({ BIBMAN_RUNS_DIR: '/r', PLUGIN_DATA: '/d' }), '/r');
+    assert.equal(agy.runsDir({ PLUGIN_DATA: '/d' }), path.join('/d', 'runs'));
+    assert.match(agy.runsDir({}), /bibman-runs-antigravity$/);
   });
 
   it('maps decisions to Antigravity output: deny, overwrite of Model, and deny when the model must be removed', () => {
@@ -264,28 +286,47 @@ describe('Antigravity adapter (not shipped until H1)', () => {
     assert.equal(agy.toOutput({ action: 'allow' }), null);
   });
 
-  it('runs a whole run: start, undeclared role, model overwrite, no coordinator-only rules, end', () => {
+  it('runs a whole run: start, undeclared role, model overwrite, coordinator scope, subagent pass-through, end', () => {
     const pluginRoot = tmp();
-    const runs = tmp();
+    const data = tmp();
     const project = tmp();
     fs.mkdirSync(path.join(pluginRoot, 'agents'), { recursive: true });
     fs.writeFileSync(path.join(pluginRoot, 'plugin.json'), JSON.stringify({ name: 'bibman-orchestrator' }));
     for (const r of ROLES) fs.writeFileSync(path.join(pluginRoot, 'agents', `${r}.md`), '---\nname: x\n---\n');
-    const env = { BIBMAN_RUNS_DIR: runs };
-    const run = (/** @type {object} */ toolCall) => agy.handle(JSON.stringify({ conversationId: 'c1', cwd: project, toolCall }), { env, now: NOW, pluginRoot });
+    const env = { PLUGIN_DATA: data };
+    const coord = (/** @type {object} */ toolCall) =>
+      agy.handle(JSON.stringify({ conversationId: 'c1', rootConversationId: 'c1', cwd: project, hookEventName: 'PreToolUse', toolCall }), { env, now: NOW, pluginRoot });
+    const sub = (/** @type {object} */ toolCall) =>
+      agy.handle(JSON.stringify({ conversationId: 'sub1', rootConversationId: 'c1', cwd: project, hookEventName: 'PreToolUse', toolCall }), { env, now: NOW, pluginRoot });
 
-    assert.equal(run({ name: 'run_command', args: { CommandLine: 'node scripts/doctor.mjs --roles implementer,reviewer --json' } }), null);
+    assert.equal(coord({ name: 'run_command', args: { CommandLine: 'node scripts/doctor.mjs --roles implementer,reviewer --json' } }), null);
     fs.mkdirSync(path.join(project, '.bibman'), { recursive: true });
     fs.writeFileSync(
       path.join(project, '.bibman', 'models.resolved.json'),
       JSON.stringify({ schemaVersion: '1.0', writtenAt: new Date(NOW).toISOString(), harness: 'antigravity', roles: { implementer: { model: 'pro', launchModel: 'pro' } } })
     );
-    assert.match(/** @type {string} */ (run({ name: 'invoke_subagent', args: { TypeName: 'verifier' } })), /was not declared/);
-    assert.deepEqual(JSON.parse(/** @type {string} */ (run({ name: 'invoke_subagent', args: { TypeName: 'implementer', Model: 'flash' } }))).overwrite, { Model: 'pro' });
-    // No caller field: edits and git are not blocked on Antigravity.
-    assert.equal(run({ name: 'write_file', args: { TargetFile: 'src/a.ts' } }), null);
-    assert.equal(run({ name: 'run_command', args: { CommandLine: 'git status' } }), null);
-    assert.equal(run({ name: 'run_command', args: { CommandLine: 'node scripts/doctor.mjs --end-run' } }), null);
-    assert.equal(run({ name: 'invoke_subagent', args: { TypeName: 'general-purpose' } }), null, 'no run, no rule');
+
+    assert.match(/** @type {string} */ (coord({ name: 'invoke_subagent', args: { TypeName: 'verifier' } })), /was not declared/);
+    assert.deepEqual(JSON.parse(/** @type {string} */ (coord({ name: 'invoke_subagent', args: { TypeName: 'implementer', Model: 'flash' } }))).overwrite, { Model: 'pro' });
+
+    // Coordinator edits outside .bibman/ and coordinator git/gh are denied.
+    assert.equal(JSON.parse(/** @type {string} */ (coord({ name: 'edit_file', args: { Path: path.join(project, 'src', 'a.ts') } }))).decision, 'deny');
+    assert.equal(coord({ name: 'write_file', args: { Path: path.join(project, '.bibman', 'plan.md') } }), null);
+    assert.equal(JSON.parse(/** @type {string} */ (coord({ name: 'run_command', args: { CommandLine: 'git status' } }))).decision, 'deny');
+
+    // Subagents (rootConversationId !== conversationId) are not blocked by coordinator rules.
+    assert.equal(sub({ name: 'edit_file', args: { Path: path.join(project, 'src', 'a.ts') } }), null);
+    assert.equal(sub({ name: 'run_command', args: { CommandLine: 'git status' } }), null);
+
+    // Without rootConversationId (caller unknown), coordinator-only rules fall back to allow.
+    const unknown = agy.handle(
+      JSON.stringify({ conversationId: 'c1', cwd: project, toolCall: { name: 'write_file', args: { Path: 'src/a.ts' } } }),
+      { env, now: NOW, pluginRoot }
+    );
+    assert.equal(unknown, null);
+
+    assert.equal(coord({ name: 'run_command', args: { CommandLine: 'node scripts/doctor.mjs --end-run' } }), null);
+    assert.equal(coord({ name: 'invoke_subagent', args: { TypeName: 'general-purpose' } }), null, 'no run, no rule');
+    assert.equal(coord({ name: 'run_command', args: { CommandLine: 'git status' } }), null, 'no run, no rule');
   });
 });

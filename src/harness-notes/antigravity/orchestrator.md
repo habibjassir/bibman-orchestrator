@@ -21,11 +21,15 @@ This bundle was built for Antigravity. These notes say how the harness-neutral r
 - Skip the worktree sync step and `ship.mjs merge-worktree`. They are for harnesses with isolated worktrees.
 - A unit that would need isolation (speculative refactors, overlapping build state) runs alone in its own wave.
 
-## No guard hook
+## Run guard
 
-- Antigravity has no tool-call hook, so nothing blocks a coordinator edit, a `git` command or an undeclared agent type at runtime.
-- The scope rules in `SKILL.md` are enforced only by following them. Check them after a run with `/telemetry`: its scope warnings flag coordinator edits, git and commands.
-- Still end every run with `doctor.mjs --end-run`, so runs end the same way on every harness.
+- This bundle installs a `PreToolUse` hook (`hooks.json` -> `scripts/bibman-hook.mjs`) that acts from the doctor preflight until `doctor.mjs --end-run`.
+- During a run it:
+  - allows only the roles the doctor preflight declared (never a built-in agent type);
+  - sets each launch's `Model` to the run's resolved table via `overwrite` (keeping a single escalation above it, and denying a launch that must drop `Model`);
+  - blocks coordinator edits outside `.bibman/` and `git` or `gh` typed by the coordinator (subagents are told apart by `rootConversationId` and are not blocked).
+- Antigravity does not pass a subagent's role name to hooks, so `implementer` Owned Files and `worker-lite` law-file checks remain enforced by the brief, the reviewer and the Proofstack gate rather than at edit time.
+- End every run with `doctor.mjs --end-run` so the hook releases the session.
 
 ## Turn limits
 

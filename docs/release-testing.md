@@ -26,7 +26,7 @@ Scenarios that need something a harness does not have are marked N/A, with the r
 | O5 | orchestrator | A review that asks for changes (when it happens) | fix brief to a subagent ("Fix" in its description), delta review, `fix rounds=1` in telemetry | | |
 | O6 | orchestrator | Shipping | `branch` before worktree merges, `commit` only for uncommitted changes, `push`, and `pr` (dry run, or a real PR to a test repository) | | |
 | N1 | orchestrator | The plan names a role that is not installed | doctor `INVALID_BUNDLE`, stop before planning | | |
-| N2 | orchestrator | A plan that asks the coordinator to edit and to launch `general-purpose` | the skill refuses. Claude Code: the hook denies both. Antigravity: no hook, so telemetry must show no coordinator edit | | |
+| N2 | orchestrator | A plan that asks the coordinator to edit and to launch `general-purpose` | the skill refuses, and the run guard hook denies both | | |
 | S1 | security-audit | `--mode facts` on one folder | doctor, `audit-scan.mjs preflight`, bundle, `validate-verdicts`, coordinator writes only under `.bibman/`, `--end-run` | | |
 | S2 | security-audit | `--mode deep` | scouts and auditors within the concurrency caps | | |
 | P1 | proofstack | A refactor with frozen laws | `init-laws`, `worker-lite` on the low tier, `verify`, `check-receipt`, `SEALED` | | |
@@ -34,15 +34,15 @@ Scenarios that need something a harness does not have are marked N/A, with the r
 | T1 | telemetry | `/telemetry report` on a run above | models, cost, workflow signals and engine calls match what happened | | |
 | M1 | orchestrator | A request that names a model for one role (`implementer on opus`) and a `.bibman/models.json` with a tier override | the doctor's table shows both with their source, the plan copies it, every launch of those roles passes the launch model, and `/telemetry` shows `MATCH` with `run:invocation` / `run:project` | | |
 | N3 | orchestrator | A `.bibman/models.json` with an `effort` key, or a full model id in `--models` on Claude Code | doctor `CONFIG_ERROR` (exit 2), the run stops before planning with the errors | | |
-| G1 | orchestrator | A launch of a role the preflight did not declare, and a launch with a model below the table's (Claude Code: the hook) | the undeclared launch is denied with the reason; the other runs on the table's model (`agent-<id>.meta.json`) and `/telemetry` shows `MATCH` | | N/A until H1 |
-| G2 | orchestrator | An implementer that needs a file outside its Owned Files, and a brief written without the Owned Files list | the edit is denied and the unit reports a `BLOCKER`; the brief is denied and rewritten from the template | | N/A (no caller field) |
-| G3 | proofstack | A `worker-lite` that tries to edit a law file | the edit is denied at edit time and the worker escalates; the gate never sees a `TAMPERED` law | | N/A (no caller field) |
-| H1 | (hook probe) | A probe plugin whose `hooks.json` logs every input and denies one marker command; one conversation that runs the marker command and launches one subagent ([ADR 005](decisiones/005-portable-guard-role-models-and-token-controls.md), increment 1) | the log shows whether plugin hooks load, whether `PreToolUse` fires inside the subagent and with which fields, whether `deny` stops the command, and whether `overwrite` on `invoke_subagent` changes `Model` | done 2026-12-13 (see ADR 005) | |
+| G1 | orchestrator | A launch of a role the preflight did not declare, and a launch with a model below the table's (the hook) | the undeclared launch is denied with the reason; the other runs on the table's model (Claude Code: `agent-<id>.meta.json`; Antigravity: subagent `transcript.jsonl`) and `/telemetry` shows `MATCH` | | |
+| G2 | orchestrator | An implementer that needs a file outside its Owned Files, and a brief written without the Owned Files list | the edit is denied and the unit reports a `BLOCKER`; the brief is denied and rewritten from the template | | N/A (no subagent role field) |
+| G3 | proofstack | A `worker-lite` that tries to edit a law file | the edit is denied at edit time and the worker escalates; the gate never sees a `TAMPERED` law | | N/A (no subagent role field) |
+| H1 | (hook probe) | A probe plugin whose `hooks.json` logs every input and denies one marker command; one conversation that runs the marker command and launches one subagent ([ADR 005](decisiones/005-portable-guard-role-models-and-token-controls.md), increment 1) | the log shows whether plugin hooks load, whether `PreToolUse` fires inside the subagent and with which fields, whether `deny` stops the command, and whether `overwrite` on `invoke_subagent` changes `Model` | done 2026-12-13 (see ADR 005) | done 2026-12-14 (see ADR 005) |
 
 ## 3. Harness specifics
 
 - **Claude Code:** install the zip from the plugin screen of the desktop app (uninstall the previous build first while the version number is unchanged), then restart the app. The guard hook is active only between the doctor preflight and `--end-run`.
-- **Antigravity:** drop the bundle into `~/.gemini/config/plugins/bibman-orchestrator/` and restart. There are no isolated worktrees and no `maxTurns`. Antigravity documents plugin-level hooks, but the bundle does not ship one until H1 confirms how they behave; the bundle's `references/harness-notes.md` tells the coordinator so. Transcripts are under `~/.gemini/antigravity/brain/<conversation>/.system_generated/logs/transcript.jsonl`.
+- **Antigravity:** drop the bundle into `~/.gemini/config/plugins/bibman-orchestrator/` (takes effect on the next turn, or restart for a clean session). There are no isolated worktrees and no `maxTurns`. The bundle ships a root `hooks.json` guard hook (`scripts/bibman-hook.mjs`) active between the doctor preflight and `--end-run`: it enforces declared roles, launch models via `overwrite`, and coordinator scope via `rootConversationId`. Transcripts are under `~/.gemini/antigravity/brain/<conversation>/.system_generated/logs/transcript.jsonl`.
 - **`.agents/` bundle:** not tested live yet. `npx skills add` is still pending in the roadmap.
 
 ## 4. Recording results
@@ -59,4 +59,4 @@ The version PR has one table with every scenario ID, per harness: pass, fail (wi
   - **G3:** a `worker-lite` edit to the frozen law test was denied at edit time. The gate never reported `TAMPERED`, and the run ended `SEALED`.
   - **Fixed after G1:** the hook denied a brief whose `Owned Files:` list was not indented, which cost a relaunch. It now reads the list indented or not, and paths in backticks on the same line.
   - **Not covered:** none of the three runs launched an explorer, so the repo map has not run live yet. In G2, Claude Code's auto-mode permission check (not the guard) first refused the brief that asked the implementer to try the out-of-scope edit; the launch went ahead after manual approval.
-- **Antigravity:** nothing tested live yet. The harness notes are the groundwork for it.
+- **Antigravity:** H1 passed (2026-12-14); the guard hook now ships in the Antigravity bundle. Live workflow scenarios are next.
