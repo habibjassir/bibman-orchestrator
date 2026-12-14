@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.0-rc.3] - 2026-12-14
+
 ### Added
 - **Run guard in the Antigravity plugin ([ADR 005](docs/decisiones/005-portable-guard-role-models-and-token-controls.md), increment 3).** After live probe H1 confirmed plugin hooks on Antigravity, the Antigravity bundle now ships a root `hooks.json` running `scripts/bibman-hook.mjs` (`src/hooks/antigravity-hook.mjs` with the shared guard core). During an orchestration run (from `doctor.mjs --roles` to `--end-run`), it launches only declared roles, sets each launch's `Model` from the run's table via `overwrite` (keeping single escalations), and blocks coordinator edits outside `.bibman/` and coordinator `git` or `gh` (using `rootConversationId` to leave subagents unblocked). The doctor reports an Antigravity bundle without its hook files as `INVALID_BUNDLE`.
 - **Starter prompts:** [docs/starter-prompts.md](docs/starter-prompts.md) has ready-to-adapt requests by project type: a website design in two steps (decide the design, then build it in waves), a feature across modules, a bug fix, a refactor, a security review and a telemetry report. It also covers what a good request carries, which skill to use, and how to choose models for one run.
