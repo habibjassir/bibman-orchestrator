@@ -34,7 +34,9 @@ All Open Agent Skills runners read `SKILL.md`, `playbooks/*.md`, `references/*.m
 2. Configure three subagent profiles mapping `lawgiver` -> High-Tier model, `worker-lite` -> Low-Tier/fast model, `formal-auditor` -> High-Tier read-only model (or use `--preset antigravity` for `inherit` / `flash` / `flash_lite`).
 3. For Arena mode, spawn competing `worker-lite` agents in `branch` / `share` / `worktree` isolated workspaces.
 
-### Standalone / Single-Thread Fallback (No Subagents or Fixed Model)
+### Standalone / Single-Thread Mode (Harness Without Subagents)
+Only for a harness that has no subagents at all. When a harness has subagents but a role fails to launch, that is a broken install: stop and report it instead (`SKILL.md`, Core Principle 6).
+
 If the harness runs in a single thread without isolated subagents:
 1. **Phase 1 (High-Tier or primary model):** Author `lawFiles`, run `gate.mjs init-laws`, and write the Low-Inference Work Packet to `.proofstack/<taskId>.packet.md` (optional).
 2. **Phase 2 (Switch model to Low-Tier if supported, or execute strictly as Worker-Lite):** Edit only `ownedFiles` and iterate via `gate.mjs verify` (max 3 cycles).

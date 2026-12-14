@@ -1,6 +1,6 @@
 # ADR 001: Harness-specific bundles generated from a neutral source
 
-- **Status:** Proposed
+- **Status:** Accepted (implemented)
 - **Date:** 2026-12-11
 - **Scope:** repository layout, build and packaging, installation per harness, per-role model configuration.
 - **Supersedes:** none. **Affects:** `docs/architecture.md`, `docs/installation.md`, `adapters/README.md`, `README.md`, `README.es.md`, `.github/workflows/rust-release.yml`.

@@ -1,3 +1,6 @@
 .proofstack/
 engines/rust/target/
 dist/
+
+# Orchestration run scratch (script inputs, subagent detail reports, run guard state)
+.bibman/

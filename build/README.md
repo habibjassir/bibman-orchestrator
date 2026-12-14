@@ -20,7 +20,7 @@ node build/build.mjs bundle --target agents        # dist/agents: .agents/skills
 
 ### Role Frontmatter and Tool Translation
 
-`src/roles/<role>.md` declares `name`, `description`, `access`, `tier`, and optional `maxTurns`; `access` and `tier` must match `src/roles.json`. The build adds `model` (from the tier) and the tools:
+`src/roles/<role>.md` declares `name`, `description`, `access` and `tier`; `access` and `tier` must match `src/roles.json`. The build adds `model` (from the tier) and the tools. For Claude Code it also adds `maxTurns` (twice the role's `budget.maxSteps`, never under 20), `effort`, and `omitClaudeMd: true` for roles with `omitProjectInstructions` in `src/roles.json`:
 
 | access | Claude Code `tools` / `disallowedTools` | Antigravity `tools` |
 | :--- | :--- | :--- |
@@ -34,7 +34,8 @@ Antigravity agents get `mainAgent: false` and `subagent: true`. `maxTurns` has n
 
 - **Harness marker:** every bundle carries `bibman-bundle.json` (`harness`, `name`, `version`, `notes`), in the bundle root or in `.agents/` for `agents`.
 - **Build-time validation:** after writing a bundle, the build checks that it holds only its own harness's manifest and tool names, and exits 2 otherwise (`validateBundle` in `src/doctor/doctor.mjs`).
-- **Doctor:** `scripts/doctor.mjs` ships in every bundle. It re-runs the validation and compares the bundle's harness with the running one (`--harness`, `CLAUDECODE=1`, or an install path under `.gemini/` or `.claude/`). Statuses: `OK`, `OK_HARNESS_NOT_DETECTED`, `HARNESS_MISMATCH`, `INVALID_BUNDLE`.
+- **Doctor:** `scripts/doctor.mjs` ships in every bundle. It re-runs the validation and compares the bundle's harness with the running one (`--harness`, `CLAUDECODE=1`, or an install path under `.gemini/` or `.claude/`). Statuses: `OK`, `OK_HARNESS_NOT_DETECTED`, `HARNESS_MISMATCH`, `INVALID_BUNDLE`. With `--roles <role,role>` it also checks that those roles are installed and declare a model; the workflow skills run it as their preflight (ADR 003).
+- **Run guard (Claude Code & Antigravity):** Claude Code ships `hooks/hooks.json` and Antigravity ships root `hooks.json`, both running `scripts/bibman-hook.mjs` with `scripts/guard-core.mjs` and `scripts/guard-state.mjs`. The doctor reports either plugin bundle without its hook files as `INVALID_BUNDLE`.
 - **Claude marketplace:** the Claude bundle includes `.claude-plugin/marketplace.json` (marketplace `bibman`, plugin source `./`, version pinned to the plugin manifest).
 
 ### Per-Role Models (`bibman.config.json`)
@@ -48,7 +49,7 @@ Pass a project config to `bundle` or `install` with `--config <path>` to choose 
   "tiers": { "highTier": "inherit", "midTier": "sonnet" },
   "roles": {
     "reviewer": { "model": "opus" },
-    "explorer": { "model": "qwen2.5-coder:14b" }
+    "explorer": { "model": "qwen2.5-coder:14b", "effort": "low" }
   }
 }
 ```
@@ -61,7 +62,15 @@ Pass a project config to `bundle` or `install` with `--config <path>` to choose 
 
   A preset without `midTier` uses whatever `highTier` resolved to.
 - **`modelSource`:** every resolved role carries `role`, `tier`, or `preset`. It is written to `.agents/roles.json` and reported in the build's `--json` output (`roleModels`); `/telemetry models` shows it.
-- **Validation:** an unknown key, preset, tier, or role, an empty model, or a role entry with anything but `model` is a configuration error (exit 2).
+- **Effort:** `roles.<role>.effort` (`low`, `medium`, `high`, `xhigh` or `max`) wins over the role catalog's `effort` in `src/roles.json`. It is written as `effort` in Claude Code agent files and into `roles.json`. Antigravity agents have no effort field.
+- **Validation:** an unknown key, preset, tier, role, or effort, an empty model, or a role entry with anything but `model` and `effort` is a configuration error (exit 2).
+- **At run time,** the doctor can change models but not effort, with `--models` or the project's `.bibman/models.json`:
+
+  ```json
+  { "schemaVersion": "1.0", "tiers": { "midTier": "opus" }, "roles": { "reviewer": { "model": "haiku" } } }
+  ```
+
+  Every plugin bundle ships its resolved table as `roles.json` at the bundle root. The doctor reads it, and writes the run's table to `.bibman/models.resolved.json` for `/telemetry`.
 
 ### List Built-In Presets
 

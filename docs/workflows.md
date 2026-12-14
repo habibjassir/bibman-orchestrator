@@ -2,11 +2,13 @@
 
 Bibman Orchestrator provides composable workflows: **`/orchestrator`** for wave-based parallel execution, **`/proofstack`** for formal-first immutable contracts and zero-token verification gates, **`/security-audit`** for zero-token pre-scanning and 4-proof adversarial security auditing, and **`/telemetry`** for zero-dependency model visibility and token consumption telemetry.
 
+For ready-to-adapt requests by project type, see [starter-prompts.md](starter-prompts.md).
+
 ---
 
 ## 1. `/orchestrator` — Wave-Based Parallel Execution
 
-Turns complex, multi-file engineering tasks into dependency-ordered waves with disjoint `Owned Files`, optional Git worktree isolation, a mandatory Phase 2 approval gate, and independent verification (deterministic checks run by the coordinator plus a `reviewer`, with delta re-review after remediation).
+Turns complex, multi-file engineering tasks into dependency-ordered waves with disjoint `Owned Files`, optional Git worktree isolation, a mandatory Phase 2 approval gate (skipped only when the invocation carries `--approved` or an `Approved plan:` line, which the plan then states), and independent verification (deterministic checks run by the coordinator plus a `reviewer`, with delta re-review after remediation).
 
 ```text
 Request ─▶ [Phase 1: Parallel Explore] ─▶ [Phase 2: Contracts & Waves + Approval Gate]

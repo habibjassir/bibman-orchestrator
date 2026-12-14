@@ -1,51 +1,87 @@
 {
   "schemaVersion": "1.0",
   "coordinatorBudget": {
-    "maxAvgContextTokens": 60000
+    "maxSteps": 73,
+    "maxNewTokens": 570000,
+    "maxOverheadAboveBaselineTokens": 155000
   },
   "roles": {
     "explorer": {
       "skill": "orchestrator",
       "tier": "readOnly",
-      "access": "read-only"
+      "access": "read-only",
+      "effort": "low",
+      "omitProjectInstructions": true,
+      "budget": {
+        "maxSteps": 7,
+        "maxNewTokens": 40000
+      }
     },
     "implementer": {
       "skill": "orchestrator",
       "tier": "midTier",
-      "access": "owned-write"
+      "access": "owned-write",
+      "budget": {
+        "maxSteps": 24,
+        "maxNewTokens": 155000
+      }
     },
     "reviewer": {
       "skill": "orchestrator",
       "tier": "midTier",
-      "access": "read-only-exec"
+      "access": "read-only-exec",
+      "budget": {
+        "maxSteps": 27,
+        "maxNewTokens": 165000
+      }
     },
     "verifier": {
       "skill": "orchestrator",
       "tier": "readOnly",
-      "access": "read-only-exec"
+      "access": "read-only-exec",
+      "effort": "low",
+      "omitProjectInstructions": true,
+      "budget": {
+        "maxSteps": 29,
+        "maxNewTokens": 80000
+      }
     },
     "lawgiver": {
       "skill": "proofstack",
       "tier": "highTier",
-      "access": "law-write"
+      "access": "law-write",
+      "budget": {
+        "maxSteps": 18,
+        "maxNewTokens": 95000
+      }
     },
     "worker-lite": {
       "skill": "proofstack",
       "tier": "lowTier",
-      "access": "owned-write"
+      "access": "owned-write",
+      "budget": {
+        "maxSteps": 5,
+        "maxNewTokens": 45000
+      }
     },
     "formal-auditor": {
       "skill": "proofstack",
       "tier": "highTier",
-      "access": "read-only-exec"
+      "access": "read-only-exec",
+      "budget": {
+        "maxSteps": 5,
+        "maxNewTokens": 45000
+      }
     },
     "security-scout": {
       "skill": "security-audit",
       "tier": "readOnly",
       "access": "read-only",
+      "effort": "low",
+      "omitProjectInstructions": true,
       "budget": {
-        "maxSteps": 12,
-        "maxTotalTokens": 200000
+        "maxSteps": 7,
+        "maxNewTokens": 40000
       }
     },
     "security-auditor": {
@@ -53,8 +89,8 @@
       "tier": "highTier",
       "access": "read-only-exec",
       "budget": {
-        "maxSteps": 10,
-        "maxTotalTokens": 250000
+        "maxSteps": 7,
+        "maxNewTokens": 65000
       }
     }
   }

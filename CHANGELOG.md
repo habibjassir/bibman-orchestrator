@@ -6,6 +6,110 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.0-rc.3] - 2026-12-14
+
+### Added
+- **Run guard in the Antigravity plugin ([ADR 005](docs/decisiones/005-portable-guard-role-models-and-token-controls.md), increment 3).** After live probe H1 confirmed plugin hooks on Antigravity, the Antigravity bundle now ships a root `hooks.json` running `scripts/bibman-hook.mjs` (`src/hooks/antigravity-hook.mjs` with the shared guard core). During an orchestration run (from `doctor.mjs --roles` to `--end-run`), it launches only declared roles, sets each launch's `Model` from the run's table via `overwrite` (keeping single escalations), and blocks coordinator edits outside `.bibman/` and coordinator `git` or `gh` (using `rootConversationId` to leave subagents unblocked). The doctor reports an Antigravity bundle without its hook files as `INVALID_BUNDLE`.
+- **Starter prompts:** [docs/starter-prompts.md](docs/starter-prompts.md) has ready-to-adapt requests by project type: a website design in two steps (decide the design, then build it in waves), a feature across modules, a bug fix, a refactor, a security review and a telemetry report. It also covers what a good request carries, which skill to use, and how to choose models for one run.
+- **A repo map before exploring ([ADR 005](docs/decisiones/005-portable-guard-role-models-and-token-controls.md), increment 4).** `/orchestrator` writes `.bibman/repo-map.md` with `repo-map.mjs`, a zero-token script. The map lists the repository's files with their exported symbols, within a size budget. Explorers start from it instead of spending steps listing folders and searching for symbols.
+- **The run guard enforces more of the workflow in Claude Code ([ADR 005](docs/decisiones/005-portable-guard-role-models-and-token-controls.md), increment 3).** During an orchestration run, the guard:
+  - launches only the roles the doctor preflight declared;
+  - sets each launch to the model the run's table gives its role, keeping a single escalation above it;
+  - rejects an implementer brief without its Owned Files list;
+  - stops an implementer from editing outside those files, and `worker-lite` from editing outside its manifest's `ownedFiles` or a frozen law file.
+
+  A second preflight in the same run adds its roles instead of starting over.
+- **Choose each role's model for a run, and see it before the run starts ([ADR 005](docs/decisiones/005-portable-guard-role-models-and-token-controls.md), increment 2).** The doctor preflight prints a table with each role's model, effort, and where that choice came from. The first layer that names a model wins:
+  1. `--models role=model` in the request;
+  2. the project's `.bibman/models.json`, by role or by tier;
+  3. the installed bundle.
+
+  The coordinator copies the table into the approval plan, and you can change a model in your answer (`implementer=opus`). When a run changes a role's model, the table tells the coordinator which model to pass on that role's launches. In Claude Code that is `sonnet`, `opus`, `haiku` or `fable`; a full model id is still set when the bundle is built.
+  - An invalid `.bibman/models.json` or `--models` stops the run with `CONFIG_ERROR`, instead of running on the wrong models.
+  - In Claude Code, the doctor warns when `CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` or `CLAUDE_CODE_SUBAGENT_EFFORT` can override the table.
+  - `/telemetry` takes the table of the run (`.bibman/models.resolved.json`) as the declared models, so a model you chose is no longer reported as drift.
+- **Reasoning effort per role.** `explorer`, `verifier` and `security-scout` now run at `low` effort in Claude Code, instead of the session's effort. `bibman.config.json` can set `effort` per role when the bundle is built. Antigravity has no such setting, and the doctor says so.
+- **Harness notes per bundle.** The workflow skills (`/orchestrator`, `/proofstack`, `/security-audit`) no longer describe Claude Code mechanics in their shared text. Each bundle carries `references/harness-notes.md` for its own harness:
+  - how to launch a role and escalate its model;
+  - whether isolated worktrees and a guard hook exist;
+  - where the doctor lives.
+
+  The Antigravity bundle tells the coordinator to use `invoke_subagent`, to work in the shared tree without worktrees, how the run guard behaves, and that the preset has no mid tier.
+- **A run guard in the Claude Code plugin ([ADR 003](docs/decisiones/003-coordinator-scope-no-silent-fallback-and-attribution.md), increment 4).** The plugin installs a `PreToolUse` hook that acts only while an orchestration runs, from the doctor preflight until `doctor.mjs --end-run`, for at most 12 hours. During that time it blocks:
+  - launching an agent type that is not one of the plugin's roles, so a run can no longer fall back to `general-purpose` agents on the coordinator's model;
+  - edits by the coordinator outside `.bibman/`;
+  - `git` or `gh` typed by the coordinator.
+
+  Each block tells the coordinator what to do instead. Subagents are never blocked. The doctor now reports a Claude bundle without its hook.
+- **Commits, pushes, pull requests and worktree merges through a zero-token script ([ADR 003](docs/decisiones/003-coordinator-scope-no-silent-fallback-and-attribution.md), increment 3).** `/orchestrator` ships with `skills/orchestrator/scripts/ship.mjs`. It takes a short JSON spec and runs fixed git and `gh` commands, so no model types git commands. It refuses:
+  - force pushes;
+  - protected branches (`main`, `master`, plus any listed);
+  - files outside the spec, and the `.bibman/` scratch folder;
+  - a missing git identity;
+  - empty commits.
+
+  It merges worktree branches with a merge commit and aborts cleanly on a conflict. `--dry-run` shows the commands without running them. The coordinator ships only when the plan or the user asks for it.
+- **The workflow skills check the install before planning and never fall back silently ([ADR 003](docs/decisiones/003-coordinator-scope-no-silent-fallback-and-attribution.md), increment 2):**
+  - `/orchestrator`, `/proofstack` and `/security-audit` run the bundle doctor with the roles they will use (`doctor.mjs --roles …`) before planning, and stop with the doctor's errors and the fix when a role is missing, has no model, or uses another harness's tool names.
+  - If a role fails to launch later, the run stops and says which role, the exact error, the likely cause and the fix. It no longer reruns the work on `general-purpose` agents, which ran everything on the coordinator's model.
+- **`/telemetry` shows where each run spent its steps ([ADR 003](docs/decisiones/003-coordinator-scope-no-silent-fallback-and-attribution.md), increment 1).** A new "Workflow Signals" section reports:
+  - steps and new tokens per activity (delegating, editing, git and PRs, commands, zero-token scripts, reading, bookkeeping, answering) for the coordinator and every subagent;
+  - warnings when the coordinator of `/orchestrator`, `/proofstack` or `/security-audit` edits files, runs git or runs commands itself, and when subagents run as `general-purpose` instead of a declared role;
+  - every zero-token script call (`doctor`, `gate`, `audit-scan`, `facts`, `telemetry`) with its exit status, and the calls a skill was expected to make but did not;
+  - review verdicts, findings by severity, a launch timeline and fix rounds. These are signals, not a quality score.
+
+### Changed
+- **Turn limits follow the budgets in Claude Code.** Each role's `maxTurns` is now twice its step budget, never under 20. Implementer, reviewer and verifier get more room than before, so a long but legitimate unit is no longer cut off without its report. `explorer`, `verifier` and `security-scout` skip the project's `CLAUDE.md`, since their brief carries what they need.
+- **The coordinator plans and decides; subagents do the work (ADR 003, increment 2):**
+  - The coordinator of `/orchestrator` runs only the zero-token scripts and one filtered check per wave. Exploring, integration, shared-file wiring, fixes, docs, and git or PR work go to subagents.
+  - Plans write each acceptance criterion as a command with its expected result. The coordinator decides from those results, the reviewer's verdict and the reports, without opening diffs.
+  - Subagent reports are capped at about 40 lines, with details in `.bibman/reports/`. Every fix goes through a fix brief to a subagent.
+  - `/security-audit`'s coordinator writes only the JSON inputs of its scripts, under `.bibman/`, and `/proofstack`'s writes no laws or owned files itself.
+  - `/telemetry` now expects the doctor preflight in the three skills, and counts files written under `.bibman/` as script work rather than coordinator edits. Its scope warnings count every tool call, so a command run in the same step as a subagent launch is no longer hidden.
+- **Default run budgets from measured runs ([ADR 002](docs/decisiones/002-cost-weighted-budgets-and-explicit-plan-approval.md), increment 3):**
+  - `/telemetry` now judges the coordinator and the explorer, implementer, reviewer, verifier, security-scout and security-auditor roles against step and new-token limits measured on real runs. A breach is reported, never enforced.
+  - The coordinator limits flag sessions that run several increments in one go, the main source of cost.
+  - The scout and auditor budgets no longer use the deprecated `maxTotalTokens`.
+  - The runs behind each limit are listed in [docs/budgets.md](docs/budgets.md). Most limits are preliminary until more runs exist.
+- **`/orchestrator` no longer starts implementing without approval ([ADR 002](docs/decisiones/002-cost-weighted-budgets-and-explicit-plan-approval.md), increment 2):**
+  - It presents the plan and stops. Only an invocation with `--approved` or a line starting with `Approved plan:` proceeds without waiting, and the plan then says so. An imperative request or an unattended session is not approval.
+  - Coordinators save steps (batched tool calls, one message per wave, no polling), since each step re-reads the whole session context.
+  - Reports quote token figures from `/telemetry`, or label them as partial when they come from the harness.
+- **`/telemetry` reports cost, not just token counts ([ADR 002](docs/decisiones/002-cost-weighted-budgets-and-explicit-plan-approval.md), increment 1):**
+  - Each run (coordinator and every subagent) shows its new tokens and an estimated cost from API list prices, and the report shows a session total. Prices live in `src/skills/telemetry/pricing.json`, dated, and a model without a price is reported as `UNPRICED` instead of guessed.
+  - The coordinator line adds `baseline_context` (the first step's context, mostly the harness itself) and `overhead` (how much the context grew above it).
+  - Budgets accept `maxNewTokens`, `maxEstimatedCostUsd` and, for the coordinator, `maxOverheadAboveBaselineTokens`. `maxTotalTokens` and `maxAvgContextTokens` are deprecated: they still load, but only print warnings.
+  - The hand-set 60k coordinator context budget is removed: a Claude Code session already starts above it, so every run reported `OVER_BUDGET`. Calibrated budgets come in a later increment.
+- **`bundle --dry-run` validation:** a dry run now reports the same validation errors as a real build, still without writing anything. Build logs use the `[bibman-build]` prefix.
+- **Doctor and empty folders:** an empty folder in a bundle (for example an empty `.claude-plugin/` in an Antigravity bundle) no longer counts as a foreign manifest. Only folders that hold files are checked, the same rule the dry run uses.
+
+### Fixed
+- **`/telemetry` on Antigravity transcripts (from the Antigravity live release-testing pass):**
+  - hook-denied `invoke_subagent` calls are reported under `Failed Subagent Launches` (`blocked-by-hook`) instead of shifting later subagents' transcripts onto the blocked launch;
+  - invoked skills are detected from `USER_INPUT` slash commands and `SKILL.md` reads so scope checks run on Antigravity;
+  - `args.Path` is read for `edit_file` and `write_file` (so `.bibman/` writes count as `engine`), `Command exited with code N.` sets engine call exit statuses (including PowerShell `Set-Location` prefixes and `ship.mjs branch`), and subagent `send_message` verdicts are captured.
+- **UTF-8 BOM in `.bibman/models.json`:** `doctor.mjs` and `guard-state.mjs` now strip an optional leading UTF-8 BOM (`\uFEFF`) before parsing JSON, so files written by Windows PowerShell 5.1 load without `CONFIG_ERROR`.
+- **Role models when the doctor runs from the plugin folder:** the doctor reads `.bibman/models.json` from the folder it runs in, so a run started inside the plugin folder ignored the project's models. It now stops with `CONFIG_ERROR` and asks to run it from the project root. A run that stops on `CONFIG_ERROR` no longer shows a launch model, and `/telemetry --plugin-dir` takes the declared models from the installed plugin.
+- **Shipping work merged from worktrees:** `ship.mjs` gains a `branch` step that creates the run's feature branch before worktrees are merged into it, and `/orchestrator` ships that work with `push` and `pr`, since the merges already committed it. A `commit` with nothing to commit is now refused before it creates or switches any branch.
+- **`/telemetry` findings by severity:** findings written as bullets that open with the severity (`- **Medium:** …`, `- Bajo: …`) are counted, besides the `[High]` tags of the reviewer template.
+- **The run guard also blocks git chained to the preflight:** a command that starts an orchestration run and also runs `git` or `gh` is denied, so the preflight cannot carry git past the guard. Git chained to the end of a run is still allowed.
+- **`ship.mjs` hardening (from a `/security-audit` run on it, verdict CLEAN):** a remote name can no longer start with `-`, and credentials that `git` or `gh` echo in errors (`user:token@` in URLs, GitHub tokens) are hidden.
+- **`/telemetry` quality signal:** the first `gate.mjs verify` attempt counts only workers (`worker-lite`, `implementer`). A lawgiver's verify before the code exists is expected to fail and is no longer counted.
+- **Budgets:** the security-auditor limit is recalibrated with a third run (65k new tokens), and `lawgiver`, `worker-lite` and `formal-auditor` get preliminary budgets from the first `/proofstack` run. An unpriced total now says why (Haiku is left out of `pricing.json` on purpose).
+- **Worktrees of subagents start from the default branch:** Claude Code creates them from `main` (or the repository's default branch), not from the branch the run works on. `/orchestrator` now asks every worktree brief to merge the run's branch first, which in a measured run would have saved a whole wave.
+- **Worktree cleanup:** `ship.mjs merge-worktree` accepts `"removeWorktree": true`. After a successful merge it removes that worktree and deletes its branch, never forced. A worktree with uncommitted changes is kept and reported.
+- **`/telemetry` engine calls:**
+  - only real runs of the scripts count, including paths held in shell variables, and not paths mentioned in other commands;
+  - subcommands are shown only when the script accepts them, so no more `ship.mjs printf`;
+  - an exit status is shown only when the command ran that one script.
+- **The run guard starts only on a real doctor preflight:** the hook opened a run whenever a shell command merely mentioned the doctor with its roles flag, for example inside a heredoc or a test pattern, and then blocked that session's git commands. It now reacts only to a command segment that runs `node … doctor.mjs`.
+- **`/telemetry` no longer counts blocked calls as done:** calls denied by a hook (such as the run guard) are reported as `BLOCKED_BY_HOOK`, not as coordinator edits or commands, and a denied launch is listed as `blocked-by-hook`. A new `COORDINATOR_READS` warning flags coordinator reads of project files.
+- **`/orchestrator` preflight checks every role of the plan:** the doctor example listed three roles and could be copied as is. The skill now asks for every role the run uses, and for a second check when the plan adds a role.
+- **`/telemetry` report labels:** text from transcripts (subagent descriptions, model names) is printed without control characters, so a transcript cannot add fake lines to the readable report or send terminal escape sequences.
+- **`/telemetry` baseline after a compaction or a resumed session:** the coordinator's `baseline_context` was 0 when the first record had no context, so `overhead` equaled the whole peak. The baseline is now the first step with context.
+- **`/telemetry` Layer A counted the plugin twice** when run from the plugin's source checkout with `--plugin-dir`: the same skills and agents were measured in `src/` and in the installed folder. Each skill file and agent is now counted once, preferring the installed copy.
+- **Doctor on a bundle installed from the Claude desktop app:** the app rewrites agent frontmatter lists without indentation (`- Read` instead of `  - Read`). `scripts/doctor.mjs` read those lists as empty and reported `INVALID_BUNDLE` ("declares no tools") for every agent. It now accepts both forms.
+
 ## [0.3.0-rc.2] - 2026-12-11
 
 ### Changed

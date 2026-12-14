@@ -5,13 +5,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { BUNDLE_MARKER_FILE, validateBundle } from '../src/doctor/doctor.mjs';
+import { BUNDLE_MARKER_FILE, validateBundle, validateBundleEntries } from '../src/doctor/doctor.mjs';
 
 /**
  * @typedef {'highTier' | 'midTier' | 'lowTier' | 'readOnly'} TierName
  * @typedef {{ highTier: string, midTier: string, lowTier: string, readOnly: string }} TierModels
- * @typedef {{ maxSteps?: number, maxTotalTokens?: number, maxAvgContextTokens?: number }} RunBudget
- * @typedef {{ skill: string, tier: TierName, access: string, budget?: RunBudget }} RoleSpec
+ * @typedef {{ maxSteps?: number, maxNewTokens?: number, maxEstimatedCostUsd?: number, maxOverheadAboveBaselineTokens?: number, maxTotalTokens?: number, maxAvgContextTokens?: number }} RunBudget
+ * @typedef {{ skill: string, tier: TierName, access: string, effort?: string, omitProjectInstructions?: boolean, budget?: RunBudget }} RoleSpec
  * @typedef {{ description: string, highTier: string, midTier?: string, lowTier: string, readOnly: string }} PresetSpec
  * @typedef {{
  *   schemaVersion: string,
@@ -34,6 +34,21 @@ const VALID_TARGETS = new Set(['claude', 'open-skills', 'dual', 'antigravity']);
 const VALID_BUNDLE_TARGETS = new Set(['claude', 'antigravity', 'agents']);
 const VALID_ACCESS = new Set(['read-only', 'read-only-exec', 'owned-write', 'law-write']);
 const VALID_TIERS = new Set(['highTier', 'midTier', 'lowTier', 'readOnly']);
+/**
+ * Claude Code `maxTurns` from a role's step budget (ADR 005, D2). One turn is one model response, the same unit
+ * as a `/telemetry` step (probe of 2026-12-13). A role that reaches its limit stops without a report, so the
+ * limit sits well above the budget: twice `maxSteps`, and never under 20, because several budgets come from one or
+ * two runs. The budget stays the soft report verdict; this is only the hard stop for a runaway.
+ * @param {{ maxSteps?: number } | undefined} budget
+ * @returns {number | null}
+ */
+export function maxTurnsFromBudget(budget) {
+  const steps = budget && Number.isInteger(budget.maxSteps) && /** @type {number} */ (budget.maxSteps) > 0 ? /** @type {number} */ (budget.maxSteps) : null;
+  return steps ? Math.max(20, steps * 2) : null;
+}
+
+/** Reasoning effort a role may declare (ADR 005, E1). Harnesses without the setting ignore it. */
+const VALID_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 const CANONICAL_SKILLS = ['orchestrator', 'proofstack', 'security-audit', 'telemetry'];
 const VALID_INDIVIDUAL_SKILLS = new Set(CANONICAL_SKILLS);
 const VALID_ENGINES = new Set(['node', 'ts', 'rust']);
@@ -103,6 +118,12 @@ export function loadPresets(presetsPath = DEFAULT_PRESETS_PATH, rolesPath = DEFA
     const r = /** @type {any} */ (spec);
     if (!VALID_ACCESS.has(r.access)) throw new ConfigError(`Role "${name}" has unknown access "${r.access}".`);
     if (!VALID_TIERS.has(r.tier)) throw new ConfigError(`Role "${name}" has unknown tier "${r.tier}".`);
+    if (r.effort !== undefined && !VALID_EFFORTS.has(r.effort)) {
+      throw new ConfigError(`Role "${name}" has unknown effort "${r.effort}". Expected: ${[...VALID_EFFORTS].join(', ')}.`);
+    }
+    if (r.omitProjectInstructions !== undefined && typeof r.omitProjectInstructions !== 'boolean') {
+      throw new ConfigError(`Role "${name}" omitProjectInstructions must be true or false.`);
+    }
   }
   return {
     schemaVersion: '1.0',
@@ -140,9 +161,11 @@ export function resolveModelTiers(catalog, presetName, overrides = {}) {
 }
 
 /** @typedef {'role' | 'tier' | 'preset'} ModelSource */
-/** @typedef {{ preset: string | null, tiers: Partial<TierModels>, roles: Record<string, { model: string }> }} ProjectConfig */
+/** @typedef {{ preset: string | null, tiers: Partial<TierModels>, roles: Record<string, { model?: string, effort?: string }> }} ProjectConfig */
 
 const TIER_NAMES = /** @type {const} */ (['highTier', 'midTier', 'lowTier', 'readOnly']);
+
+/** @typedef {{ model: string, modelSource: ModelSource, effort?: string }} RoleModel */
 
 /**
  * Load and validate a project model configuration (`bibman.config.json`). Fails closed:
@@ -188,7 +211,7 @@ export function loadProjectConfig(configPath, catalog) {
       tiers[/** @type {keyof TierModels} */ (tier)] = model.trim();
     }
   }
-  /** @type {Record<string, { model: string }>} */
+  /** @type {Record<string, { model?: string, effort?: string }>} */
   const roles = Object.create(null);
   if (raw.roles !== undefined) {
     if (!raw.roles || typeof raw.roles !== 'object' || Array.isArray(raw.roles)) {
@@ -199,27 +222,45 @@ export function loadProjectConfig(configPath, catalog) {
         throw new ConfigError(`Project config has unknown role "${role}". Expected: ${Object.keys(catalog.roles).join(', ')}.`);
       }
       const e = /** @type {any} */ (entry);
-      if (!e || typeof e !== 'object' || Array.isArray(e) || Object.keys(e).some((k) => k !== 'model')) {
-        throw new ConfigError(`Project config roles.${role} must be { "model": "<id>" }.`);
+      if (
+        !e ||
+        typeof e !== 'object' ||
+        Array.isArray(e) ||
+        Object.keys(e).length === 0 ||
+        Object.keys(e).some((k) => k !== 'model' && k !== 'effort')
+      ) {
+        throw new ConfigError(`Project config roles.${role} must be { "model": "<id>", "effort": "<level>" } with at least one of the two.`);
       }
-      if (typeof e.model !== 'string' || !e.model.trim()) {
-        throw new ConfigError(`Project config roles.${role}.model must be a non-empty model id.`);
+      /** @type {{ model?: string, effort?: string }} */
+      const out = {};
+      if (e.model !== undefined) {
+        if (typeof e.model !== 'string' || !e.model.trim()) {
+          throw new ConfigError(`Project config roles.${role}.model must be a non-empty model id.`);
+        }
+        out.model = e.model.trim();
       }
-      roles[role] = { model: e.model.trim() };
+      if (e.effort !== undefined) {
+        if (typeof e.effort !== 'string' || !VALID_EFFORTS.has(e.effort)) {
+          throw new ConfigError(`Project config roles.${role}.effort must be one of ${[...VALID_EFFORTS].join(', ')}.`);
+        }
+        out.effort = e.effort;
+      }
+      roles[role] = out;
     }
   }
   return { preset, tiers, roles };
 }
 
 /**
- * Resolve tiers and the final model of every role.
- * Precedence, highest first: `roles.<role>.model` in the project config; the tier set by a CLI flag
+ * Resolve tiers and the final model and effort of every role.
+ * Model precedence, highest first: `roles.<role>.model` in the project config; the tier set by a CLI flag
  * (`--high-model`…) or by `tiers` in the project config (flags win); the preset; for `midTier`
  * missing from the preset, whatever `highTier` resolved to.
+ * Effort: `roles.<role>.effort` in the project config, then the role catalog; none means the session's effort.
  * @param {PresetsCatalog} catalog
  * @param {string} presetName
  * @param {{ config?: ProjectConfig | null, cliTiers?: Partial<TierModels> }} [opts]
- * @returns {{ tiers: TierModels, tierSources: Record<string, ModelSource>, roleModels: Record<string, { model: string, modelSource: ModelSource }> }}
+ * @returns {{ tiers: TierModels, tierSources: Record<string, ModelSource>, roleModels: Record<string, RoleModel> }}
  */
 export function resolveRoleModels(catalog, presetName, opts = {}) {
   const config = opts.config || null;
@@ -237,16 +278,22 @@ export function resolveRoleModels(catalog, presetName, opts = {}) {
   if (!explicit.midTier && !(base && base.midTier && base.midTier.trim())) {
     tierSources.midTier = tierSources.highTier;
   }
-  /** @type {Record<string, { model: string, modelSource: ModelSource }>} */
+  /** @type {Record<string, RoleModel>} */
   const roleModels = Object.create(null);
   for (const [roleName, spec] of Object.entries(catalog.roles)) {
-    if (config && Object.hasOwn(config.roles, roleName)) {
-      roleModels[roleName] = { model: config.roles[roleName].model, modelSource: 'role' };
+    const own = config && Object.hasOwn(config.roles, roleName) ? config.roles[roleName] : null;
+    /** @type {RoleModel} */
+    let entry;
+    if (own && own.model) {
+      entry = { model: own.model, modelSource: 'role' };
     } else {
       const tierModel = Object.hasOwn(tiers, spec.tier) ? tiers[spec.tier] : 'inherit';
       const source = Object.hasOwn(tierSources, spec.tier) ? tierSources[spec.tier] : 'preset';
-      roleModels[roleName] = { model: tierModel, modelSource: source };
+      entry = { model: tierModel, modelSource: source };
     }
+    const effort = own && own.effort ? own.effort : typeof spec.effort === 'string' ? spec.effort : null;
+    if (effort) entry.effort = effort;
+    roleModels[roleName] = entry;
   }
   return { tiers, tierSources, roleModels };
 }
@@ -343,11 +390,13 @@ export function rewriteAgentFrontmatterForAntigravity(markdownContent, access) {
 
 /**
  * Render a neutral role definition (`src/roles/<role>.md`) as a harness-specific agent file.
- * The neutral frontmatter carries `name`, `description`, `access`, `tier`, and optional `maxTurns`;
- * it must not declare `tools`, `disallowedTools`, or `model`, which are derived here.
+ * The neutral frontmatter carries `name`, `description`, `access` and `tier`; it must not declare `tools`,
+ * `disallowedTools`, `model`, `effort` or `maxTurns`, which are derived here (`maxTurns` from the role's budget).
  * When `expected` is given, the frontmatter `access` and `tier` must match the role catalog.
  * @param {string} neutralMarkdown
- * @param {{ harness: 'claude' | 'antigravity', model: string, expected?: { access: string, tier: string } }} opts
+ * `omitProjectInstructions` (ADR 005, E2) skips the project's instruction file (Claude Code `omitClaudeMd`) for roles
+ * whose brief carries everything they need.
+ * @param {{ harness: 'claude' | 'antigravity', model: string, effort?: string | null, maxTurns?: number | null, omitProjectInstructions?: boolean, expected?: { access: string, tier: string } }} opts
  * @returns {string}
  */
 export function renderRoleAgent(neutralMarkdown, opts) {
@@ -361,7 +410,7 @@ export function renderRoleAgent(neutralMarkdown, opts) {
     const idx = line.indexOf(':');
     if (idx === -1) throw new ConfigError(`Invalid neutral role frontmatter line: "${line}"`);
     const key = line.slice(0, idx).trim();
-    if (['tools', 'disallowedTools', 'model', 'mainAgent', 'subagent'].includes(key)) {
+    if (['tools', 'disallowedTools', 'model', 'effort', 'maxTurns', 'mainAgent', 'subagent'].includes(key)) {
       throw new ConfigError(`Neutral role frontmatter must not declare "${key}"; the build derives it.`);
     }
     fields[key] = line.slice(idx + 1).trim();
@@ -386,7 +435,12 @@ export function renderRoleAgent(neutralMarkdown, opts) {
     if (spec.disallowedTools.length > 0) {
       out.push('disallowedTools:', ...spec.disallowedTools.map((t) => `  - ${t}`));
     }
-    if (fields.maxTurns) out.push(`maxTurns: ${fields.maxTurns}`);
+    if (opts.maxTurns) out.push(`maxTurns: ${opts.maxTurns}`);
+    if (opts.effort) {
+      if (!VALID_EFFORTS.has(opts.effort)) throw new ConfigError(`Unknown effort "${opts.effort}".`);
+      out.push(`effort: ${opts.effort}`);
+    }
+    if (opts.omitProjectInstructions) out.push('omitClaudeMd: true');
   } else if (opts.harness === 'antigravity') {
     const agyTools = Object.hasOwn(ANTIGRAVITY_TOOLS_BY_ACCESS, fields.access)
       ? ANTIGRAVITY_TOOLS_BY_ACCESS[fields.access]
@@ -497,11 +551,13 @@ export function ensureGitignoreEntry(existingContent, entry = '.proofstack/') {
  *   preset: string,
  *   tiers: TierModels,
  *   gateCommand: string | null,
- *   roleModels?: Record<string, { model: string, modelSource: ModelSource }>
+ *   roleModels?: Record<string, RoleModel>,
+ *   skillRootRel?: string
  * }} opts
  * @returns {object}
  */
 export function buildRolesManifest(opts) {
+  const skillRoot = (opts.skillRootRel || '.agents/skills').replace(/\/+$/, '');
   const skillSet = new Set(opts.skills);
   /** @type {Record<string, object>} */
   const roles = Object.create(null);
@@ -515,8 +571,9 @@ export function buildRolesManifest(opts) {
       tier: spec.tier,
       model,
       ...(resolved ? { modelSource: resolved.modelSource } : {}),
+      ...(resolved && resolved.effort ? { effort: resolved.effort } : !resolved && spec.effort ? { effort: spec.effort } : {}),
       access: spec.access,
-      skillEntry: `.agents/skills/${spec.skill}/SKILL.md`,
+      skillEntry: `${skillRoot}/${spec.skill}/SKILL.md`,
       ...(spec.budget ? { budget: spec.budget } : {})
     };
   }
@@ -786,11 +843,12 @@ function installSkillsInto({
  *   dstAgentsRoot: string,
  *   skillRootRel: string,
  *   tiers: TierModels,
- *   roleModels?: Record<string, { model: string, modelSource: ModelSource }>,
+ *   roleModels?: Record<string, RoleModel>,
  *   gateCommand: string,
  *   agentFormat?: 'claude' | 'antigravity',
  *   dryRun: boolean,
- *   writtenAbsPaths: string[]
+ *   writtenAbsPaths: string[],
+ *   agentContents?: Map<string, string>
  * }} opts
  */
 function installAgentsInto({
@@ -803,7 +861,8 @@ function installAgentsInto({
   gateCommand,
   agentFormat = 'claude',
   dryRun,
-  writtenAbsPaths
+  writtenAbsPaths,
+  agentContents
 }) {
   for (const [roleName, spec] of Object.entries(catalog.roles)) {
     if (!selectedSkillSet.has(spec.skill)) continue;
@@ -816,14 +875,24 @@ function installAgentsInto({
         : Object.hasOwn(tiers, spec.tier)
           ? tiers[spec.tier]
           : 'inherit';
+    const effort =
+      roleModels && Object.hasOwn(roleModels, roleName) && roleModels[roleName].effort
+        ? roleModels[roleName].effort
+        : typeof spec.effort === 'string'
+          ? spec.effort
+          : null;
     let rewritten = renderRoleAgent(rawAgent, {
       harness: agentFormat,
       model: tierModel,
+      effort,
+      maxTurns: maxTurnsFromBudget(spec.budget),
+      omitProjectInstructions: spec.omitProjectInstructions === true,
       expected: { access: spec.access, tier: spec.tier }
     });
     rewritten = rewriteGateCommand(rewritten, gateCommand);
     rewritten = rewriteSkillScriptPaths(rewritten, skillRootRel);
     writtenAbsPaths.push(dstAgent);
+    if (agentContents) agentContents.set(dstAgent, rewritten);
     if (!dryRun) {
       fs.mkdirSync(path.dirname(dstAgent), { recursive: true });
       fs.writeFileSync(dstAgent, rewritten, 'utf8');
@@ -849,11 +918,101 @@ function cmdInstall(args) {
 }
 
 /**
+ * Validate the bundle a dry run plans to write, without touching the disk.
+ * `has(rel)` is true when a planned path equals `rel` or lies under it.
+ * @param {string} bundleRoot
+ * @param {string} harness
+ * @param {string[]} plannedAbsPaths
+ * @param {Map<string, string>} agentContents rendered agent files keyed by absolute path
+ * @returns {{ errors: string[], agentsChecked: number }}
+ */
+export function validatePlannedBundle(bundleRoot, harness, plannedAbsPaths, agentContents) {
+  const norm = (/** @type {string} */ p) => p.split(path.sep).join('/').replace(/\/+$/, '');
+  const planned = plannedAbsPaths.map((p) => norm(path.relative(bundleRoot, p)));
+  const has = (/** @type {string} */ rel) => {
+    const r = norm(rel);
+    return planned.some((p) => p === r || p.startsWith(r + '/'));
+  };
+  /** @type {Array<{ file: string, content: string }>} */
+  const agents = [];
+  for (const [abs, content] of agentContents) {
+    const rel = norm(path.relative(bundleRoot, abs));
+    if (/^agents\/[^/]+\.md$/.test(rel)) agents.push({ file: rel.slice('agents/'.length), content });
+  }
+  return validateBundleEntries(harness, has, agents);
+}
+
+/**
+ * @param {string} harness
+ * @param {string[]} errors
+ */
+function throwIfBundleInvalid(harness, errors) {
+  if (errors.length > 0) {
+    throw new ConfigError(`Bundle ${harness} failed validation: ${errors.join(' ')}`);
+  }
+}
+
+/**
+ * Replace each skill's harness-neutral `references/harness-notes.md` with the notes for this bundle's harness
+ * (`src/harness-notes/<harness>/<skill>.md`), so the shared `SKILL.md` stays harness-neutral. The `.agents/`
+ * bundle keeps the neutral copy, since it can run in several harnesses.
+ * @param {{ bundleRoot: string, harness: 'claude' | 'antigravity' | 'agents', selectedSkills: string[], dryRun: boolean, writtenAbsPaths: string[] }} opts
+ */
+function writeHarnessNotes({ bundleRoot, harness, selectedSkills, dryRun, writtenAbsPaths }) {
+  if (harness === 'agents') return;
+  for (const skill of selectedSkills) {
+    const src = path.join(SRC_ROOT, 'harness-notes', harness, `${skill}.md`);
+    if (!fs.existsSync(src)) continue;
+    const dst = path.join(bundleRoot, 'skills', skill, 'references', 'harness-notes.md');
+    if (!writtenAbsPaths.includes(dst)) writtenAbsPaths.push(dst);
+    if (!dryRun) {
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.copyFileSync(src, dst);
+    }
+  }
+}
+
+/**
+ * `hooks/hooks.json` of the Claude Code bundle: one PreToolUse hook over agent launches, edits and shell commands.
+ * The hook only acts while an orchestration run is active in the session.
+ */
+export const CLAUDE_HOOKS_CONFIG = Object.freeze({
+  description: 'Bibman orchestration guard: during an orchestration run, launches only the roles the preflight declared on the models of the run table, keeps implementer and worker-lite edits inside their owned files, and blocks coordinator edits outside .bibman/ and git or gh typed by the coordinator (ADR 003, ADR 005).',
+  hooks: {
+    PreToolUse: [
+      {
+        matcher: 'Agent|Task|Edit|Write|MultiEdit|NotebookEdit|Bash',
+        hooks: [{ type: 'command', command: 'node "${CLAUDE_PLUGIN_ROOT}/scripts/bibman-hook.mjs"', timeout: 10 }]
+      }
+    ]
+  }
+});
+
+/**
+ * `hooks.json` at the root of the Antigravity bundle: one PreToolUse hook over subagent launches, edits and
+ * shell commands. Runs with the plugin folder as cwd and only acts while an orchestration run is active.
+ */
+export const ANTIGRAVITY_HOOKS_CONFIG = Object.freeze({
+  'bibman-guard': {
+    PreToolUse: [
+      {
+        matcher: 'invoke_subagent|edit_file|write_file|run_command',
+        hooks: [{ type: 'command', command: 'node ./scripts/bibman-hook.mjs', timeout: 10 }]
+      }
+    ]
+  }
+});
+
+/** Modules each harness hook imports, copied next to it in `scripts/`. */
+const GUARD_MODULES = ['guard-core.mjs', 'guard-state.mjs'];
+
+/**
  * Write the harness marker and the doctor script into a bundle, then validate it.
  * The build fails (exit 2) when a bundle carries another harness's manifest or tool names.
- * @param {{ bundleRoot: string, harness: 'claude' | 'antigravity' | 'agents', dryRun: boolean, writtenAbsPaths: string[] }} opts
+ * A dry run validates the planned file set instead and writes nothing.
+ * @param {{ bundleRoot: string, harness: 'claude' | 'antigravity' | 'agents', dryRun: boolean, writtenAbsPaths: string[], agentContents?: Map<string, string> }} opts
  */
-function writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths }) {
+function writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths, agentContents = new Map() }) {
   const manifest = readJsonConfig(path.join(SRC_ROOT, 'manifests', 'claude.plugin.json'), 'Claude plugin manifest');
   /** @type {string[]} */
   const notes = [];
@@ -871,14 +1030,29 @@ function writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths }) {
   const markerPath = path.join(bundleRoot, BUNDLE_MARKER_FILE);
   const doctorPath = path.join(bundleRoot, 'scripts', 'doctor.mjs');
   writtenAbsPaths.push(markerPath, doctorPath);
-  if (dryRun) return;
+  // Plugin bundles (Claude Code and Antigravity) ship a PreToolUse guard hook backed by the shared guard core (ADR 003, ADR 005).
+  const hookConfigPath = harness === 'claude' ? path.join(bundleRoot, 'hooks', 'hooks.json') : path.join(bundleRoot, 'hooks.json');
+  const hookScriptPath = path.join(bundleRoot, 'scripts', 'bibman-hook.mjs');
+  const guardModules = GUARD_MODULES.map((name) => path.join(bundleRoot, 'scripts', name));
+  const hasHook = harness === 'claude' || harness === 'antigravity';
+  if (hasHook) writtenAbsPaths.push(hookConfigPath, hookScriptPath, ...guardModules);
+  if (dryRun) {
+    throwIfBundleInvalid(harness, validatePlannedBundle(bundleRoot, harness, writtenAbsPaths, agentContents).errors);
+    return;
+  }
   fs.mkdirSync(path.dirname(doctorPath), { recursive: true });
   fs.writeFileSync(markerPath, JSON.stringify(marker, null, 2) + '\n', 'utf8');
   fs.copyFileSync(path.join(SRC_ROOT, 'doctor', 'doctor.mjs'), doctorPath);
-  const { errors } = validateBundle(bundleRoot, harness);
-  if (errors.length > 0) {
-    throw new ConfigError(`Bundle ${harness} failed validation: ${errors.join(' ')}`);
+  if (hasHook) {
+    fs.mkdirSync(path.dirname(hookConfigPath), { recursive: true });
+    const hookConfig = harness === 'claude' ? CLAUDE_HOOKS_CONFIG : ANTIGRAVITY_HOOKS_CONFIG;
+    const hookSource = harness === 'claude' ? 'claude-hook.mjs' : 'antigravity-hook.mjs';
+    fs.writeFileSync(hookConfigPath, JSON.stringify(hookConfig, null, 2) + '\n', 'utf8');
+    fs.copyFileSync(path.join(SRC_ROOT, 'hooks', hookSource), hookScriptPath);
+    for (const [i, name] of GUARD_MODULES.entries()) fs.copyFileSync(path.join(SRC_ROOT, 'hooks', name), guardModules[i]);
   }
+  const { errors } = validateBundle(bundleRoot, harness);
+  throwIfBundleInvalid(harness, errors);
 }
 
 /** @type {Record<string, string>} */
@@ -924,6 +1098,8 @@ function runInstall(flags, dest, target, displayTarget) {
   const defaultPreset = target === 'antigravity' ? 'antigravity' : 'default';
   const engine = flags.engine || 'node';
   const dryRun = flags['dry-run'] === 'true';
+  /** @type {Map<string, string>} */
+  const agentContents = new Map();
   const updateGitignore = flags['no-gitignore'] !== 'true';
   const jsonOut = flags.json === 'true';
 
@@ -980,7 +1156,8 @@ function runInstall(flags, dest, target, displayTarget) {
       roleModels,
       gateCommand: pluginGateCmd,
       dryRun,
-      writtenAbsPaths
+      writtenAbsPaths,
+      agentContents
     });
     const dstManifest = path.join(dest, '.claude-plugin', 'plugin.json');
     writtenAbsPaths.push(dstManifest);
@@ -1022,7 +1199,8 @@ function runInstall(flags, dest, target, displayTarget) {
       roleModels,
       gateCommand: claudeGateCmd,
       dryRun,
-      writtenAbsPaths
+      writtenAbsPaths,
+      agentContents
     });
   }
 
@@ -1085,7 +1263,8 @@ function runInstall(flags, dest, target, displayTarget) {
       gateCommand: agyGateCmd,
       agentFormat: 'antigravity',
       dryRun,
-      writtenAbsPaths
+      writtenAbsPaths,
+      agentContents
     });
 
     writtenAbsPaths.push(dstManifest);
@@ -1126,7 +1305,25 @@ function runInstall(flags, dest, target, displayTarget) {
   if (isBundle) {
     const harness = installClaudePlugin ? 'claude' : installAntigravity ? 'antigravity' : 'agents';
     const bundleRoot = harness === 'agents' ? path.join(dest, '.agents') : dest;
-    writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths });
+    writeHarnessNotes({ bundleRoot, harness, selectedSkills, dryRun, writtenAbsPaths });
+    if (harness !== 'agents') {
+      // The resolved role table (tier, model, effort, budget) the doctor and telemetry read at run time (ADR 005).
+      const pluginGate = resolveGateCommand(engine, 'skills');
+      const manifest = buildRolesManifest({
+        catalog,
+        skills: selectedSkills,
+        engine,
+        preset,
+        tiers,
+        roleModels,
+        skillRootRel: 'skills',
+        gateCommand: selectedSkillSet.has('proofstack') ? pluginGate : null
+      });
+      const rolesPath = path.join(bundleRoot, 'roles.json');
+      writtenAbsPaths.push(rolesPath);
+      if (!dryRun) fs.writeFileSync(rolesPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+    }
+    writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths, agentContents });
   }
 
   let gitignoreUpdated = false;
@@ -1168,7 +1365,7 @@ function runInstall(flags, dest, target, displayTarget) {
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
   } else {
     process.stdout.write(
-      `[proofstack-installer] ${result.status} target=${displayTarget} preset=${preset} engine=${engine} files=${relFiles.length} dest=${dest}\n`
+      `[bibman-build] ${result.status} target=${displayTarget} preset=${preset} engine=${engine} files=${relFiles.length} dest=${dest}\n`
     );
   }
   return 0;
@@ -1207,11 +1404,11 @@ export function main(argv) {
     throw new ConfigError(`Unknown subcommand "${subcommand}". Run with --help for usage.`);
   } catch (err) {
     if (err instanceof ConfigError) {
-      process.stderr.write(`[proofstack-installer] CONFIG_ERROR: ${err.message}\n`);
+      process.stderr.write(`[bibman-build] CONFIG_ERROR: ${err.message}\n`);
       return 2;
     }
     const msg = err instanceof Error ? err.stack || err.message : String(err);
-    process.stderr.write(`[proofstack-installer] INTERNAL_ERROR: ${msg}\n`);
+    process.stderr.write(`[bibman-build] INTERNAL_ERROR: ${msg}\n`);
     return 2;
   }
 }
