@@ -42,7 +42,7 @@ body:
     attributes:
       label: Version and zip
       description: Release tag and the zip you installed, or the commit if you built from source.
-      placeholder: v0.3.0-rc.3, bibman-orchestrator-claude-0.3.0-rc.3.zip
+      placeholder: v0.3.0, bibman-orchestrator-claude-0.3.0.zip
     validations:
       required: true
   - type: textarea
