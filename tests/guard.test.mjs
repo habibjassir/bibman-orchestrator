@@ -7,6 +7,7 @@ import path from 'node:path';
 import * as core from '../src/hooks/guard-core.mjs';
 import * as claude from '../src/hooks/claude-hook.mjs';
 import * as agy from '../src/hooks/antigravity-hook.mjs';
+import { loadRunModels } from '../src/doctor/doctor.mjs';
 
 const NOW = Date.parse('2026-12-13T08:00:00Z');
 const STARTED = '2026-12-13T07:00:00.000Z';
@@ -328,5 +329,26 @@ describe('Antigravity adapter (ADR 005, H1 confirmed)', () => {
     assert.equal(coord({ name: 'run_command', args: { CommandLine: 'node scripts/doctor.mjs --end-run' } }), null);
     assert.equal(coord({ name: 'invoke_subagent', args: { TypeName: 'general-purpose' } }), null, 'no run, no rule');
     assert.equal(coord({ name: 'run_command', args: { CommandLine: 'git status' } }), null, 'no run, no rule');
+  });
+
+  it('accepts UTF-8 BOM in .bibman/models.json and .bibman/models.resolved.json (Windows PowerShell finding)', () => {
+    const project = tmp();
+    fs.mkdirSync(path.join(project, '.bibman'), { recursive: true });
+    fs.writeFileSync(
+      path.join(project, '.bibman', 'models.json'),
+      '\uFEFF' + JSON.stringify({ schemaVersion: '1.0', roles: { implementer: { model: 'flash' } } }),
+      'utf8'
+    );
+    const loaded = loadRunModels(project);
+    assert.deepEqual(loaded.errors, []);
+    assert.equal(loaded.config?.roles.implementer, 'flash');
+
+    fs.writeFileSync(
+      path.join(project, '.bibman', 'models.resolved.json'),
+      '\uFEFF' + JSON.stringify({ schemaVersion: '1.0', writtenAt: new Date(NOW).toISOString(), harness: 'antigravity', roles: { implementer: { model: 'flash', launchModel: 'flash' } } }),
+      'utf8'
+    );
+    const table = claude.readRunTable({ sessionId: 's1', roles: ['implementer'], startedAt: STARTED, projectDir: project }, 'antigravity');
+    assert.equal(table?.implementer.model, 'flash');
   });
 });
