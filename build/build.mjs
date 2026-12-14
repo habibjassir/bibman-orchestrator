@@ -1031,7 +1031,7 @@ function writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths, agent
   if (harness === 'claude') {
     fs.mkdirSync(path.dirname(hookConfigPath), { recursive: true });
     fs.writeFileSync(hookConfigPath, JSON.stringify(CLAUDE_HOOKS_CONFIG, null, 2) + '\n', 'utf8');
-    fs.copyFileSync(path.join(SRC_ROOT, 'hooks', 'bibman-hook.mjs'), hookScriptPath);
+    fs.copyFileSync(path.join(SRC_ROOT, 'hooks', 'claude-hook.mjs'), hookScriptPath);
     for (const [i, name] of GUARD_MODULES.entries()) fs.copyFileSync(path.join(SRC_ROOT, 'hooks', name), guardModules[i]);
   }
   const { errors } = validateBundle(bundleRoot, harness);

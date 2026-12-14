@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import * as core from '../src/hooks/guard-core.mjs';
-import * as claude from '../src/hooks/bibman-hook.mjs';
+import * as claude from '../src/hooks/claude-hook.mjs';
 import * as agy from '../src/hooks/antigravity-hook.mjs';
 
 const NOW = Date.parse('2026-12-13T08:00:00Z');

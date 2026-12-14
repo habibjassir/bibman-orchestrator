@@ -6,10 +6,10 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import * as hook from '../src/hooks/bibman-hook.mjs';
+import * as hook from '../src/hooks/claude-hook.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const HOOK = path.resolve(__dirname, '..', 'src', 'hooks', 'bibman-hook.mjs');
+const HOOK = path.resolve(__dirname, '..', 'src', 'hooks', 'claude-hook.mjs');
 const ROLES = ['explorer', 'implementer', 'reviewer', 'verifier'];
 const NOW = Date.parse('2026-12-12T08:00:00Z');
 const marker = { sessionId: 's1', roles: ['implementer', 'reviewer'], startedAt: '2026-12-12T07:00:00.000Z' };
@@ -21,7 +21,7 @@ afterEach(() => {
   while (temps.length) fs.rmSync(/** @type {string} */ (temps.pop()), { recursive: true, force: true });
 });
 
-describe('bibman-hook.mjs — decisions (ADR 003, decision E)', () => {
+describe('claude-hook.mjs — decisions (ADR 003, decision E)', () => {
   it('starts a run on the coordinator doctor preflight with --roles, and ends it with --end-run', () => {
     const start = hook.decide({ session_id: 's1', tool_name: 'Bash', tool_input: { command: 'node "/p/scripts/doctor.mjs" --roles explorer,implementer --json' } }, ctx(null));
     assert.equal(start.action, 'start');
@@ -94,7 +94,7 @@ describe('bibman-hook.mjs — decisions (ADR 003, decision E)', () => {
   });
 });
 
-describe('bibman-hook.mjs — process behavior', () => {
+describe('claude-hook.mjs — process behavior', () => {
   function plugin() {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bibman-hook-'));
     temps.push(root);
