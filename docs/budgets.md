@@ -142,6 +142,35 @@ Each workflow skill was run once on a development build after ADR 003:
 
 The audit ran its doctor preflight, `audit-scan.mjs` preflight, bundle and `validate-verdicts`, and ended `CLEAN`. The proofstack run made every call the skill expects (doctor, `gate.mjs verify`, `check-receipt`). Haiku has no price in `pricing.json` (see its notes), so the proofstack total is reported as unpriced; with Haiku's input and output list prices it would add about one cent.
 
+### Antigravity runs under ADR 005 (2026-12-14)
+
+Four live runs on the Antigravity bundle (`develop` `557e104`) against a small Node test repository, measured with `telemetry.mjs report`:
+
+| Scenario | Run | Model | Steps | New tokens | Baseline / Overhead | Budget |
+|---|---|---|---|---|---|---|
+| `O3+M1` (1 implementer + explorer + reviewer + `repo-map.mjs`) | coordinator | `gemini-4-hydrogen-tiered-xhigh` | 13 | 117,674 | 17,510 / 32,528 | `WITHIN_BUDGET` |
+| | explorer | `gemini-3.5-flash-lite` | 6 | 26,152 | — | `WITHIN_BUDGET` |
+| | implementer | `gemini-4-hydrogen-tiered-xhigh` | 5 | 28,463 | — | `WITHIN_BUDGET` |
+| | reviewer (`APPROVE`) | `gemini-4-hydrogen-tiered-xhigh` | 7 | 32,584 | — | `WITHIN_BUDGET` |
+| `O4+O6` (2 parallel implementers + explorer + reviewer + `ship.mjs`) | coordinator | `gemini-4-hydrogen-tiered-high` | 20 | 90,740 | 17,654 / 28,479 | `WITHIN_BUDGET` |
+| | explorer | `gemini-3.5-flash-lite` | 10 | 38,485 | — | `OVER_BUDGET` (`steps 10 > 7`) |
+| | implementer WU-1 | `gemini-4-hydrogen-tiered-high` | 5 | 24,656 | — | `WITHIN_BUDGET` |
+| | implementer WU-2 | `gemini-4-hydrogen-tiered-high` | 5 | 23,821 | — | `WITHIN_BUDGET` |
+| | reviewer | `gemini-4-hydrogen-tiered-high` | 5 | 24,537 | — | `WITHIN_BUDGET` |
+| `S1` (`/security-audit --mode facts`) | coordinator | `gemini-4-hydrogen-tiered-high` | 16 | 85,786 | 18,510 / 27,892 | `WITHIN_BUDGET` |
+| | security-auditor (`FINDINGS_CONFIRMED`) | `gemini-4-hydrogen-tiered-high` | 2 | 18,215 | — | `WITHIN_BUDGET` |
+| `P1` (`/proofstack refactor`, `SEALED`) | coordinator | `gemini-4-hydrogen-tiered-xhigh` | 25 | 134,430 | 17,570 / 86,973 | `WITHIN_BUDGET` |
+| | lawgiver (8 laws, `init-laws`) | `gemini-4-hydrogen-tiered-xhigh` | 11 | 89,069 | — | `WITHIN_BUDGET` |
+| | worker-lite (`verify` 1st attempt) | `gemini-4-hydrogen-tiered-high` | 5 | 25,181 | — | `WITHIN_BUDGET` |
+| | formal-auditor (`check-receipt`, `SEALED`) | `gemini-4-hydrogen-tiered-xhigh` | 6 | 52,598 | — | `OVER_BUDGET` (`steps 6 > 5`, `newTokens 52598 > 45000`) |
+
+What this shows:
+
+- **Antigravity coordinator baseline context is about 17.5–18.5k tokens** (against ~75–80k in Claude Code), keeping coordinator overhead well within the 155k limit across all four scenarios.
+- **`repo-map.mjs` ran live on both orchestrator runs** (`285 B` map). In `O3+M1`, `explorer` finished in 6 steps / 26,152 new tokens (below the 31k Claude median); in `O4+O6`, `flash_lite` read files one per step (10 steps / 38,485 new tokens), tripping the preliminary 7-step limit.
+- **`formal-auditor` slightly exceeded its 1-run preliminary limit** (6 steps / 52.6k against 5 steps / 45k) while completing a full `check-receipt` + diff audit cleanly (`SEALED`).
+- **`effort: low` and `omitClaudeMd` do not apply on Antigravity.** Their savings (and `repo-map.mjs` on Claude Code) still need a Claude Code re-measure before changing default limits or deciding whether to keep them (ADR 005, increment 5).
+
 ## Turn limits
 
 Claude Code's `maxTurns` counts the same unit as a step here: one model response, whatever number of tool calls it makes. The build sets each role's `maxTurns` to twice its `maxSteps`, never under 20 ([ADR 005](decisiones/005-portable-guard-role-models-and-token-controls.md), increment 4). A role that reaches the limit stops without a report, so changing a `maxSteps` here also moves that hard stop.

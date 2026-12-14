@@ -1,6 +1,6 @@
 # ADR 005: Portable workflow guard, role model assignment and token controls
 
-- **Status:** Accepted. Increment 1: Claude Code and Antigravity probes done. Increment 2: done. Increment 3: done in Claude Code and Antigravity. Increment 4: done.
+- **Status:** Accepted. Increment 1: Claude Code and Antigravity probes done. Increment 2: done. Increment 3: done in Claude Code and Antigravity. Increment 4: done. Increment 5: Antigravity calibration runs recorded in `docs/budgets.md`; Claude Code re-measure of `effort`, `omitClaudeMd` and `repo-map.mjs` pending.
 - **Date:** 2026-12-12
 - **Scope:**
   - how each role's model (and reasoning effort) is chosen, shown and enforced on every harness;

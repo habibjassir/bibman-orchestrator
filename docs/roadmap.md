@@ -23,7 +23,7 @@ Planned capabilities and engine implementations for the skills pack.
 
 ## Planned
 
-1. **Verify `npx skills add` with the `src/skills/` layout:** `skills.sh.json` declares `./src/skills` as a custom container for the `skills` CLI (and its recursive fallback also applies, since the repository has no skills in its standard locations). Confirm with a real `npx skills add` run before the next release.
+1. **Verify `npx skills add` with the `src/skills/` layout:** done (2026-12-14). `npx --yes skills add . --list` validated `skills.sh.json` (`./src/skills`) and discovered all 4 skills (`orchestrator`, `proofstack`, `security-audit`, `telemetry`).
 2. **Cost-weighted budgets and explicit plan approval ([ADR 002](decisiones/002-cost-weighted-budgets-and-explicit-plan-approval.md)):**
    - done (increment 1): `/telemetry` reports new tokens and an estimated cost per run, with the budget schema v2;
    - done (increment 2): `/orchestrator` stops after the plan unless the run is explicitly pre-approved, and coordinators save steps;
@@ -40,7 +40,8 @@ Planned capabilities and engine implementations for the skills pack.
 4. **Release testing on every harness ([release testing](release-testing.md)):**
    - done: harness notes per bundle, so the shared skill text is harness-neutral;
    - done: the release test matrix (automated checks, live scenarios per harness, how results are recorded);
-   - live Antigravity pass of the matrix before v0.3.0-rc.3, then the README update and the version PR.
+   - done: live Antigravity pass of the matrix (`H1`, `O1`, `O3`, `O4`, `O6` dry-run, `N1`, `N2`, `N3`, `M1`, `G1`, `S1`, `P1`, `T1`);
+   - next: README update and the version PR for `v0.3.0-rc.3`.
 5. **ADR 004 (to write): evaluation and durable runs.** Not decided yet:
    - an evaluation suite of tasks with expected results, so a skill change can be judged better or worse (Claude Code's `claude plugin eval` is a candidate);
    - a side-by-side run of the same task on two models to measure the quality cost of cheaper agents;
@@ -50,7 +51,7 @@ Planned capabilities and engine implementations for the skills pack.
    - done: each role's model resolved in layers (`--models`, the project's `.bibman/models.json`, the bundle), shown by the doctor and in the approval gate, with environment warnings and `/telemetry` reading the run's table; effort per role set at build time (`low` for explorer, verifier and security-scout);
    - done in Claude Code and Antigravity: one guard core with an adapter per harness. Both bundles allow only the roles the preflight declared, set each launch's model from the doctor's table, and block coordinator edits outside `.bibman/` and coordinator `git`/`gh`; Claude Code also keeps `implementer` and `worker-lite` edits inside their owned files;
    - done: `maxTurns` derived from the budgets (one turn is one step, measured), project instructions skipped for `explorer`, `verifier` and `security-scout`, and the zero-token repo map `repo-map.mjs`;
-   - next: re-measure the calibration runs and keep effort, skipped instructions and the repo map only if telemetry shows the saving without a quality loss.
+   - in progress (increment 5): Antigravity calibration runs (`O3+M1`, `O4+O6`, `S1`, `P1`) are recorded in [budgets](budgets.md). Next: re-measure the Claude Code calibration runs and keep `effort: low`, `omitClaudeMd` and the repo map only if telemetry shows the saving without a quality loss.
 7. **Harden `build.mjs`:**
    - check that no `gate.mjs` or script path is left unrewritten after copying skills;
    - fail clearly when `--engine rust` is used for a bundle that does not ship the `proofstack-gate` binary;
