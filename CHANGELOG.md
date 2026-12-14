@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
+Promotes the `v0.3.0-rc.1`–`v0.3.0-rc.3` release candidates to the stable `v0.3.0` release: neutral `src/` layout with per-harness bundles (`claude`, `antigravity`, `agents`) and `scripts/doctor.mjs`, `/security-audit`, `/telemetry` with cost-weighted budgets and workflow signals, zero-token `ship.mjs` and `repo-map.mjs`, layered per-role model resolution, portable PreToolUse run guards for both Claude Code and Antigravity, code-aware anti-cheat parity across Node.js/TypeScript/Rust engines, and starter prompts.
+
 ## [0.3.0-rc.3] - 2026-12-14
 
 ### Added
