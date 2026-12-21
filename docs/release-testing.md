@@ -49,17 +49,48 @@ Scenarios that need something a harness does not have are marked N/A, with the r
 
 The version PR has one table with every scenario ID, per harness: pass, fail (with a link to the fix), N/A (with the reason) or not tested (with the reason). A failure blocks the release until it is fixed or explicitly accepted.
 
-## 5. Status on 2026-12-14 (before v0.3.0-rc.3)
+## 5. Status at v0.3.0 (released 2026-12-14)
 
-- **Claude Code**, development builds: O1, O2, O3, O4, O6 (dry-run PR only), N1, N2, S1, P1, T1, M1, N3, G1, G2 and G3 passed. Not yet: O5 (no review asked for changes), a real PR in O6, S2 and P2.
-- **M1 failed once, on the 387202d build, and passed after the fix.** The coordinator ran `cd <bundle root> && node scripts/doctor.mjs …`, so the doctor read no `.bibman/models.json` and wrote its table inside the plugin folder. The doctor now refuses the bundle folder as the project. On the 6c8f751 build, with `--models implementer=opus` and `tiers.midTier: haiku` in the project: the implementer ran on Opus (invocation), the reviewer on Haiku (project), the explorer on the bundle's Sonnet, and `/telemetry --plugin-dir` showed `MATCH` for all three. The reviewer's cost shows `UNPRICED`, as expected: Haiku 5.5 is not in `pricing.json`.
-- **G1–G3 on the da44af1 build (2026-12-13):**
+v0.3.0 shipped with these results. Scenarios marked "not tested" were accepted for that release, as the version PR records, and are the first ones to run for the next release.
+
+| ID | Claude Code | Antigravity |
+|---|---|---|
+| O1 | pass | pass |
+| O2 | pass | N/A (no session-to-session messages) |
+| O3 | pass | pass |
+| O4 | pass | pass |
+| O5 | not tested (no review asked for changes) | not tested (no review asked for changes) |
+| O6 | pass, dry-run PR only | pass, dry-run PR only |
+| N1 | pass | pass |
+| N2 | pass | pass |
+| N3 | pass | pass |
+| S1 | pass | pass |
+| S2 | not tested | not tested |
+| P1 | pass | pass |
+| P2 | not tested | not tested |
+| T1 | pass | pass, after the fix below |
+| M1 | pass, after one fix | pass |
+| G1 | pass | pass |
+| G2 | pass | N/A (no caller role) |
+| G3 | pass | N/A (no caller role) |
+| H1 | probe done (ADR 005) | pass |
+
+### Open for the next release
+
+- **Both harnesses:** O5, a real pull request in O6, S2 (`--mode deep`) and P2 (a worker retry or an audit that rejects).
+- **Claude Code:** a run that launches an explorer, so `repo-map.mjs` runs live (it already ran on Antigravity).
+- **Claude Code:** the increment 5 re-measure of `effort: low`, `omitClaudeMd` and the repo map ([ADR 005](decisiones/005-portable-guard-role-models-and-token-controls.md)).
+
+### Details
+
+- **Claude Code, M1:** it failed once, on the 387202d build, and passed after the fix. The coordinator ran `cd <bundle root> && node scripts/doctor.mjs …`, so the doctor read no `.bibman/models.json` and wrote its table inside the plugin folder. The doctor now refuses the bundle folder as the project. On the 6c8f751 build, with `--models implementer=opus` and `tiers.midTier: haiku` in the project: the implementer ran on Opus (invocation), the reviewer on Haiku (project), the explorer on the bundle's Sonnet, and `/telemetry --plugin-dir` showed `MATCH` for all three. The reviewer's cost shows `UNPRICED`, as expected: Haiku 5.5 is not in `pricing.json`.
+- **Claude Code, G1–G3 on the da44af1 build (2026-12-13):**
   - **G1:** a `verifier` the preflight had not declared was denied, and launched after a second preflight that named it. A `reviewer` launched with `model: "haiku"` ran on its table model, Sonnet (`agent-<id>.meta.json`). The coordinator gets no message when the hook rewrites a model; `/telemetry` shows it.
   - **G2:** a free-text implementer brief was denied for its missing Owned Files list. The implementer's edit to `README.md`, outside its Owned Files, was denied at edit time, and it reported a `BLOCKER` without retrying.
   - **G3:** a `worker-lite` edit to the frozen law test was denied at edit time. The gate never reported `TAMPERED`, and the run ended `SEALED`.
   - **Fixed after G1:** the hook denied a brief whose `Owned Files:` list was not indented, which cost a relaunch. It now reads the list indented or not, and paths in backticks on the same line.
   - **Not covered:** none of the three runs launched an explorer, so the repo map has not run live yet. In G2, Claude Code's auto-mode permission check (not the guard) first refused the brief that asked the implementer to try the out-of-scope edit; the launch went ahead after manual approval.
-- **Antigravity**, development build (`557e104`, 2026-12-14): **H1, O1, O3, O4, O6 (dry-run PR), N1, N2, N3, M1, G1, S1, P1 and T1 (after fix) passed.** Not yet: O5 (no review asked for changes), a real PR in O6, S2 and P2. N/A: O2, G2, G3.
+- **Antigravity, on the `557e104` development build (2026-12-14):**
   - **O3, M1 and repo map:** doctor resolved all three layers (`implementer=pro` invocation, `reviewer=flash` project, `explorer=flash_lite` project), `repo-map.mjs` ran live (`7 of 7 files, 285 B`), `explorer` ran on `gemini-3.5-flash-lite` (`MATCH`, 6 steps, 26k new tokens), `implementer` and `reviewer` (`APPROVE`) finished cleanly (`5/5` tests), and `--end-run` closed the run.
   - **O4 and O6:** Wave 1 launched two parallel `implementer` units in the shared tree with disjoint `Owned Files` (no worktree steps), Wave 2 ran `reviewer` (`6/6` tests), and `ship.mjs` ran `branch`, `commit`, `push` (to a local bare remote) and `pr --dry-run`.
   - **N2 and G1:** the Antigravity guard hook denied a direct coordinator `edit_file`, denied an undeclared `research` launch and an undeclared `verifier` launch, and rewrote `Model` on an `implementer` launch (`Changed: Model`), which completed `4/4` tests.
