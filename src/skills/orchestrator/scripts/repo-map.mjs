@@ -27,7 +27,10 @@ const MAX_SCAN_BYTES = 512 * 1024;
 const MAX_SYMBOLS_PER_FILE = 12;
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', 'out', 'target', 'vendor', '.venv', 'venv', '__pycache__', '.bibman', '.proofstack', '.next', 'coverage']);
 
-/** @type {Array<{ exts: string[], patterns: RegExp[] }>} */
+/**
+ * Indentation is `[ \t]*`, never `\s*`: `\s` also matches newlines, which makes a file of blank lines quadratic.
+ * @type {Array<{ exts: string[], patterns: RegExp[] }>}
+ */
 const LANGUAGES = [
   {
     exts: ['.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.mts', '.cts'],
@@ -38,13 +41,13 @@ const LANGUAGES = [
   },
   { exts: ['.py'], patterns: [/^(?:async\s+)?def\s+([A-Za-z]\w*)/gm, /^class\s+([A-Za-z]\w*)/gm] },
   { exts: ['.go'], patterns: [/^func\s+(?:\([^)]*\)\s*)?([A-Z]\w*)/gm, /^type\s+([A-Z]\w*)/gm] },
-  { exts: ['.rs'], patterns: [/^\s*pub(?:\([^)]*\))?\s+(?:async\s+)?(?:fn|struct|enum|trait|type|const|mod)\s+([A-Za-z_]\w*)/gm] },
+  { exts: ['.rs'], patterns: [/^[ \t]*pub(?:\([^)]*\))?\s+(?:async\s+)?(?:fn|struct|enum|trait|type|const|mod)\s+([A-Za-z_]\w*)/gm] },
   {
     exts: ['.java', '.kt', '.cs', '.swift', '.scala'],
-    patterns: [/^\s*(?:public|open|internal)\s+(?:(?:static|final|abstract|sealed|partial|data)\s+)*(?:class|interface|enum|record|object|struct)\s+([A-Za-z_]\w*)/gm]
+    patterns: [/^[ \t]*(?:public|open|internal)\s+(?:(?:static|final|abstract|sealed|partial|data)\s+)*(?:class|interface|enum|record|object|struct)\s+([A-Za-z_]\w*)/gm]
   },
-  { exts: ['.rb'], patterns: [/^\s*(?:class|module)\s+([A-Z]\w*)/gm] },
-  { exts: ['.php'], patterns: [/^\s*(?:final\s+|abstract\s+)?(?:class|interface|trait|enum)\s+([A-Za-z_]\w*)/gm, /^function\s+([A-Za-z_]\w*)/gm] }
+  { exts: ['.rb'], patterns: [/^[ \t]*(?:class|module)\s+([A-Z]\w*)/gm] },
+  { exts: ['.php'], patterns: [/^[ \t]*(?:final\s+|abstract\s+)?(?:class|interface|trait|enum)\s+([A-Za-z_]\w*)/gm, /^function\s+([A-Za-z_]\w*)/gm] }
 ];
 
 /**

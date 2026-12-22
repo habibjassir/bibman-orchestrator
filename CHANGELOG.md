@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- **`ship.mjs merge-worktree` no longer deletes long-lived branches.** With `removeWorktree`, a spec that merged `develop` or `main` into a feature branch also deleted that local branch. Those branches, the spec's protected and base branches, and any branch no worktree holds are now kept, with the reason in the result.
+- **The repo map no longer stalls on files full of blank lines.** Rust, Java, Kotlin, C#, Swift, Scala, Ruby and PHP files took time that grew with the square of the number of blank lines.
+
 ## [0.3.0] - 2026-12-14
 
 Promotes the `v0.3.0-rc.1`–`v0.3.0-rc.3` release candidates to the stable `v0.3.0` release: neutral `src/` layout with per-harness bundles (`claude`, `antigravity`, `agents`) and `scripts/doctor.mjs`, `/security-audit`, `/telemetry` with cost-weighted budgets and workflow signals, zero-token `ship.mjs` and `repo-map.mjs`, layered per-role model resolution, portable PreToolUse run guards for both Claude Code and Antigravity, code-aware anti-cheat parity across Node.js/TypeScript/Rust engines, and starter prompts.
