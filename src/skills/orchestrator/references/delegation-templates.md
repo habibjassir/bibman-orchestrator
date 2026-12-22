@@ -298,5 +298,5 @@ Write only the keys the step needs. Unknown keys are a spec error.
 | `utc` | `commit`, `merge-worktree` | Write commit dates in UTC. |
 | `protectedBranches` | all | Branches never committed to or pushed, added to `main` and `master`. |
 | `mergeBranch` | `merge-worktree` | Worktree branch to merge into the current branch with a merge commit. |
-| `removeWorktree` | `merge-worktree` | After a successful merge, remove the worktree that holds `mergeBranch` and delete the branch (never forced; a dirty worktree is kept and reported). |
+| `removeWorktree` | `merge-worktree` | After a successful merge, remove the worktree that holds `mergeBranch` and delete the branch (never forced; a dirty worktree is kept and reported). `main`, `master`, `develop`, protected branches and a branch no worktree holds are never deleted. |
 

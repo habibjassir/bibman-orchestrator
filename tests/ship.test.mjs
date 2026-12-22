@@ -79,6 +79,7 @@ describe('ship.mjs — spec validation', () => {
   it('rejects unknown keys, unsafe paths and bad branch names', () => {
     assert.throws(() => ship.normalizeSpec({ force: true }), /Unknown spec key "force"/);
     assert.throws(() => ship.normalizeSpec({ files: ['../x'] }), /stay inside the repository/);
+    assert.throws(() => ship.normalizeSpec({ files: ['a/../../x'] }), /stay inside the repository/);
     assert.throws(() => ship.normalizeSpec({ files: ['C:/x'] }), /relative to the repository/);
     assert.throws(() => ship.normalizeSpec({ files: ['-rf'] }), /cannot start with "-"/);
     assert.throws(() => ship.normalizeSpec({ files: [] }), /non-empty array/);
@@ -233,6 +234,23 @@ describe('ship.mjs — git steps in a temporary repository', () => {
     assert.equal(dirty.out.steps[0].cleanup.removed, false);
     assert.ok(dirty.out.steps[0].cleanup.reason, 'the reason is reported');
     assert.equal(fs.existsSync(wt2), true, 'a dirty worktree is kept');
+  });
+
+  it('removeWorktree never deletes a long-lived branch, nor a branch no worktree holds', () => {
+    const { root, repo, env } = makeRepo();
+    git(repo, ['switch', '-q', '-c', 'feature/int'], env);
+    const exists = (/** @type {string} */ b) => spawnSync('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`], { cwd: repo, env }).status === 0;
+    const wt = path.join(root, 'wt-develop');
+    git(repo, ['worktree', 'add', '-q', '-B', 'develop', wt, 'feature/int'], env);
+    git(repo, ['branch', 'other'], env);
+    for (const [branch, reason] of [['develop', /long-lived branch/], ['other', /No worktree holds "other"/]]) {
+      const res = runShip(repo, env, 'merge-worktree', { mergeBranch: branch, removeWorktree: true });
+      assert.equal(res.status, 0, JSON.stringify(res.out));
+      assert.equal(res.out.steps[0].cleanup.branchDeleted, false);
+      assert.match(res.out.steps[0].cleanup.reason, /** @type {RegExp} */ (reason));
+      assert.equal(exists(/** @type {string} */ (branch)), true, `${branch} still exists`);
+    }
+    assert.equal(fs.existsSync(wt), true, 'the develop worktree is kept');
   });
 
   it('plans the PR with gh on a dry run, without running it', () => {

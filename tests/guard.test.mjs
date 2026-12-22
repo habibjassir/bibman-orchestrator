@@ -154,6 +154,7 @@ describe('guard core — owned files (ADR 005, C3)', () => {
     assert.equal(out.action, 'deny');
     assert.match(out.reason, /not in the Owned Files of this run's implementer briefs/);
     assert.equal(edit('C:/p/src/notmath.mjs').action, 'deny', 'a suffix of a file name is not a match');
+    assert.equal(edit('C:/p/mysrc/math.mjs').action, 'deny', 'a suffix of a folder name is not a match');
     // Without recorded Owned Files (a run started by an older hook), edits are allowed.
     assert.equal(core.decide(call({ caller: 'subagent', callerRole: 'implementer', kind: 'edit', path: 'x.js' }), ctx()).action, 'allow');
   });
