@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- **Role settings follow 39 measured runs in Claude Code ([budgets](docs/budgets.md)).**
+  - `verifier` runs at the session's effort again: at `low` it sometimes gave the wrong cause for a failure.
+  - `security-scout` runs at `high` effort: lower effort missed a real bug.
+  - `explorer` stays at `low`.
+- **The repo map is written only when it helps.** `/orchestrator` generates it when it cannot name where the code lives. When the brief already says where to look, the map only added tokens.
+
 ### Fixed
 - **`ship.mjs merge-worktree` no longer deletes long-lived branches.** With `removeWorktree`, a spec that merged `develop` or `main` into a feature branch also deleted that local branch. Those branches, the spec's protected and base branches, and any branch no worktree holds are now kept, with the reason in the result.
 - **The repo map no longer stalls on files full of blank lines.** Rust, Java, Kotlin, C#, Swift, Scala, Ruby and PHP files took time that grew with the square of the number of blank lines.

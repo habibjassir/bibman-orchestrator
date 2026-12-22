@@ -78,8 +78,7 @@ v0.3.0 shipped with these results. Scenarios marked "not tested" were accepted f
 ### Open for the next release
 
 - **Both harnesses:** O5, a real pull request in O6, S2 (`--mode deep`) and P2 (a worker retry or an audit that rejects).
-- **Claude Code:** a run that launches an explorer, so `repo-map.mjs` runs live (it already ran on Antigravity).
-- **Claude Code:** the increment 5 re-measure of `effort: low`, `omitClaudeMd` and the repo map ([ADR 005](decisiones/005-portable-guard-role-models-and-token-controls.md)).
+- **Claude Code:** a run whose slice nobody has located, so the coordinator writes the repo map and an explorer starts from it (it already ran on Antigravity).
 
 ### Details
 

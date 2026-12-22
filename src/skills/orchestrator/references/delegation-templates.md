@@ -19,6 +19,7 @@ You are investigating one focused slice of the repository in strictly READ-ONLY 
 - Out of scope (handled by other explorers): <what to skip>
 
 ## Start Here
+<Only when the slice is not located; otherwise leave this section out.>
 Read `.bibman/repo-map.md` first: it lists the files of the repository with their exported symbols. Pick what to read from it instead of listing folders or searching for symbols it already names.
 
 ## Questions to Answer
