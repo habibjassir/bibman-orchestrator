@@ -229,7 +229,7 @@ Promotes the `v0.3.0-rc.1`–`v0.3.0-rc.3` release candidates to the stable `v0.
 
 ### Added
 - **GitHub Release SignPath attribution & artifact filter:** Added SignPath Foundation attribution, policy links, and verification summary header to GitHub Release notes, and filtered `actions/download-artifact@v4` with `pattern: proofstack-gate-*` in `.github/workflows/rust-release.yml`.
-- **SignPath Foundation policies:** Added [docs/code-signing-policy.md](docs/code-signing-policy.md) and [docs/privacy-policy.md](docs/privacy-policy.md), with links and SignPath Foundation attribution in `README.md` and `docs/signing-and-verification.md`.
+- **SignPath Foundation policies:** Added `docs/code-signing-policy.md` and [docs/privacy-policy.md](docs/privacy-policy.md), with links and SignPath Foundation attribution in `README.md` and `docs/signing-and-verification.md`.
 - **Sigstore build provenance & `SHA256SUMS.txt`:** Added `actions/attest-build-provenance@v2` across Linux, Windows, and macOS release builds plus consolidated `SHA256SUMS.txt` in `.github/workflows/rust-release.yml`.
 - **Windows SignPath Foundation signing hook:** Added optional `signpath/github-action-submit-signing-request@v3` integration in `rust-release.yml` gated on repository secrets/variables, running before checksum and attestation generation.
 - **Homebrew packaging (`packaging/homebrew/`):** Added source-build formula (`proofstack-gate.rb`), deterministic renderer (`render-formula.mjs`), and tests (`render-formula.test.mjs`) wired into CI.

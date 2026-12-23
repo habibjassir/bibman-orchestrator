@@ -44,6 +44,7 @@ PROOFSTACK_ENGINE_CMD="node engines/ts/gate.ts" node --test engines/conformance/
 node --test build/build.test.mjs
 node --test tests/telemetry.test.mjs
 node --test tests/security-audit.test.mjs
+node --test tests/links.test.mjs
 node --test packaging/homebrew/render-formula.test.mjs
 node --test packaging/release/pending-binaries.test.mjs
 ```

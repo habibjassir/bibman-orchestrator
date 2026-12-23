@@ -1,6 +1,6 @@
 # Proofstack Rust CLI Gate Engine
 
-Zero-dependency compiled **Rust** implementation of **Protocol v1** ([protocol-v1.md](../../.claude/skills/proofstack/references/protocol-v1.md)), using only the Rust standard library (`std`).
+Zero-dependency compiled **Rust** implementation of **Protocol v1** ([protocol-v1.md](../../src/skills/proofstack/references/protocol-v1.md)), using only the Rust standard library (`std`).
 
 ## Design
 

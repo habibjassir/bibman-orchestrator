@@ -1,6 +1,6 @@
 # Proofstack Engine Conformance Suite
 
-Shared black-box behavioral test suite for every deterministic gate engine implementing **Protocol v1** (`.claude/skills/proofstack/references/protocol-v1.md`).
+Shared black-box behavioral test suite for every deterministic gate engine implementing **Protocol v1** ([protocol-v1.md](../../src/skills/proofstack/references/protocol-v1.md)).
 
 Any engine implementation — **Node.js 18+** (default), **TypeScript**, or **Rust** — must pass 100% of the CLI conformance tests in `run-conformance.mjs` without skips or relaxed assertions.
 
