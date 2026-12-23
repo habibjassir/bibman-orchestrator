@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- **The Homebrew formula can be installed.** It pointed to v0.1.0 with a placeholder checksum. It now builds v0.3.1, and the [install steps](docs/signing-and-verification.md) use a local tap.
+
 ## [0.3.1] - 2026-12-23
 
 A maintenance release. Update if you use Claude Code on Windows, where the run guard did not cover PowerShell, or if `/orchestrator` merges worktrees, where a local `develop` or `main` could be deleted.

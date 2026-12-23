@@ -138,3 +138,7 @@ Every scenario has run on both harnesses. Optional: a first live run of the `.ag
     - `doctor.mjs` and `guard-state.mjs` now strip an optional UTF-8 BOM (`\uFEFF`) so JSON files written by Windows PowerShell 5.1 parse cleanly.
     - `/telemetry` on Antigravity transcripts now detects invoked skills (`USER_INPUT` slash commands and `SKILL.md` reads) so scope checks run, reads `args.Path` (`.bibman/` writes count as `engine`), pairs `PLANNER_RESPONSE` tool calls 1-to-1 with `GENERIC` results so hook-denied launches report `blocked-by-hook` without shifting subsequent subagent transcripts, parses `Command exited with code N.` (including PowerShell `Set-Location` prefixes and `ship.mjs branch`), and captures `send_message` verdicts (`APPROVE`, `SEALED`).
   - **Observed Antigravity runtime note:** tier aliases `flash` and `pro` map to internal model IDs (such as `gemini-4-hydrogen-tiered-high` / `xhigh`) that do not contain `"flash"` or `"pro"` in the ID string, so `/telemetry` reports `OVERRIDE_OR_DRIFT` rather than guessing codenames; `flash_lite` (`gemini-3.5-flash-lite`) reports `MATCH`. Also, when an agent file declares `model: inherit`, Antigravity kept the parent's model even when `Model` was passed or overwritten on `invoke_subagent`.
+
+## After the release
+
+The checksum of the tag tarball exists only once the tag is pushed, so the Homebrew formula follows the release: render it for the new tag ([steps](signing-and-verification.md#3-installing-proofstack-gate-from-source-zero-os-friction)) and open a PR to `develop`.

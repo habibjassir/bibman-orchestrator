@@ -28,12 +28,10 @@ afterEach(() => {
 describe('Homebrew Formula Renderer', () => {
   it('renders formula matching checked-in proofstack-gate.rb structure', () => {
     const checkedIn = fs.readFileSync(FORMULA_PATH, 'utf8').replace(/\r\n/g, '\n');
-    const rendered = renderHomebrewFormula({
-      version: '0.1.0',
-      sha256: 'REPLACE_WITH_TAG_TARBALL_SHA256',
-      allowPlaceholder: true
-    });
-    assert.equal(rendered, checkedIn);
+    const version = /\/refs\/tags\/v(\S+)\.tar\.gz"/.exec(checkedIn)?.[1] ?? '';
+    const sha256 = /^  sha256 "(.*)"$/m.exec(checkedIn)?.[1] ?? '';
+    // Without allowPlaceholder, a formula committed with no real checksum is rejected here.
+    assert.equal(renderHomebrewFormula({ version, sha256 }), checkedIn);
   });
 
   it('embeds version tag URL, lowercase sha256, cargo build args, and test block', () => {
