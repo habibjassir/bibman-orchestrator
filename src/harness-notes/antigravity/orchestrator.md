@@ -35,6 +35,11 @@ This bundle was built for Antigravity. These notes say how the harness-neutral r
 
 - Antigravity does not enforce `maxTurns` from the role definitions. Keep briefs bounded, and ask subagents to stop with `BLOCKED` instead of looping.
 
+## Sandboxed commands
+
+- Antigravity may run commands in a sandbox without network access or your GitHub CLI settings. `ship.mjs push` and `pr` then return `REFUSED` with `not allowed by policy`, a `403`, or `Access is denied`. Run the **same** `ship.mjs` step again outside the sandbox (`BypassSandbox`), which asks for approval. Never replace it with `git` or `gh` typed by hand.
+- `/telemetry` run inside the sandbox may not read the subagents' transcripts and then reports them as `UNVERIFIED_BY_HARNESS` with 0 tokens.
+
 ## Paths
 
 - The bundle root is the plugin folder (for example `~/.gemini/config/plugins/bibman-orchestrator/`), which holds `skills/`, `agents/` and `scripts/`. The doctor is `<bundle root>/scripts/doctor.mjs`.

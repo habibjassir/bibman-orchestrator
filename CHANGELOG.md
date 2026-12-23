@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **The repo map is written only when it helps.** `/orchestrator` generates it when it cannot name where the code lives. When the brief already says where to look, the map only added tokens.
 
 ### Fixed
+- **`/telemetry` on Antigravity sees verdicts and refused steps.** It reads the report a subagent sends before its closing sentence, and the result that `ship.mjs`, `gate.mjs` and `doctor.mjs` print when a longer command hides their exit status.
 - **`/telemetry` reads the gate's own verdict.** A `gate.mjs verify` that failed was counted as passed when the command hid its exit status, so the first-attempt signal could be wrong.
 - **Costs for Opus 5.6, Sonnet 5.6 and Haiku 5.5.** They were reported as `UNPRICED`. Haiku costs more above 100,000 prompt tokens, so a run with a larger prompt stays `UNPRICED`.
 - **Text in a heredoc no longer starts the run guard.** Writing a file that contained a doctor preflight command turned the guard on by mistake.

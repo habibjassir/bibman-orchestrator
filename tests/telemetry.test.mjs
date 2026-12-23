@@ -1426,10 +1426,18 @@ describe('Telemetry quality — gate verify first attempt counts workers only (p
 describe('Telemetry — gate verdicts and prompt-size prices (live P2 findings)', () => {
   it('takes the outcome of gate.mjs verify from its verdict when the command hides the exit status', () => {
     const verify = { script: 'gate.mjs', subcommand: 'verify' };
-    assert.equal(telemetry.gateVerdictStatus(verify, '[proofstack] VERDICT=GATE_FAILED task=t\nEXIT=1'), 'error');
-    assert.equal(telemetry.gateVerdictStatus(verify, '{ "verdict": "ALL_LAWS_HOLD" }'), 'ok');
-    assert.equal(telemetry.gateVerdictStatus(verify, 'no verdict'), null);
-    assert.equal(telemetry.gateVerdictStatus({ script: 'gate.mjs', subcommand: 'init-laws' }, 'VERDICT=GATE_FAILED'), null);
+    assert.equal(telemetry.engineOutputStatus(verify, '[proofstack] VERDICT=GATE_FAILED task=t\nEXIT=1'), 'error');
+    assert.equal(telemetry.engineOutputStatus(verify, '{ "verdict": "ALL_LAWS_HOLD" }'), 'ok');
+    assert.equal(telemetry.engineOutputStatus(verify, 'no verdict'), null);
+    assert.equal(telemetry.engineOutputStatus({ script: 'gate.mjs', subcommand: 'init-laws' }, 'VERDICT=GATE_FAILED'), null);
+
+    const push = { script: 'ship.mjs', subcommand: 'push' };
+    assert.equal(telemetry.engineOutputStatus(push, '{ "schemaVersion": "1.0", "status": "REFUSED" }'), 'error');
+    assert.equal(telemetry.engineOutputStatus(push, '{ "status": "DONE" }'), 'ok');
+    const doctor = { script: 'doctor.mjs', subcommand: null };
+    assert.equal(telemetry.engineOutputStatus(doctor, '{ "status": "CONFIG_ERROR" }'), 'error');
+    assert.equal(telemetry.engineOutputStatus(doctor, '{ "status": "OK" }'), 'ok');
+    assert.equal(telemetry.engineOutputStatus({ script: 'repo-map.mjs', subcommand: null }, '{ "status": "REFUSED" }'), null);
 
     const file = path.join(makeTempDir(), 's.jsonl');
     const cmd = 'cd /p && node s/gate.mjs verify --laws l.json; echo "EXIT=$?"';
@@ -1438,6 +1446,32 @@ describe('Telemetry — gate verdicts and prompt-size prices (live P2 findings)'
     fs.writeFileSync(file, [use('a'), result('a', 'VERDICT=GATE_FAILED\nEXIT=1'), use('b'), result('b', 'VERDICT=ALL_LAWS_HOLD\nEXIT=0')].map((o) => JSON.stringify(o)).join('\n'));
     const observed = telemetry.parseTranscriptTree([file], {});
     assert.deepEqual(observed.coordinator.engineCalls.map((/** @type {any} */ c) => c.status), ['error', 'ok']);
+  });
+
+  it('reads Antigravity reports sent before a closing sentence, and script results a longer command hides', () => {
+    const file = path.join(makeTempDir(), 'transcript.jsonl');
+    let n = 0;
+    const plan = (/** @type {object} */ extra) => ({ step_index: n++, type: 'PLANNER_RESPONSE', model: 'gemini-x', input_tokens: 1, output_tokens: 1, ...extra });
+    const run = (/** @type {string} */ cmd) => plan({ tool_calls: [{ name: 'run_command', args: { CommandLine: JSON.stringify(cmd) } }] });
+    const out = (/** @type {string} */ content) => ({ step_index: n++, type: 'GENERIC', status: 'DONE', content });
+    const report = JSON.stringify('- **Verdict:** `CHANGES_REQUESTED`\n- `[High]` a\n- `[High]` b').slice(0, -1);
+    const lines = [
+      run('Push-Location p; node s/ship.mjs push --spec x.json --json; Pop-Location'),
+      out('Command exited with code 0.\n{ "status": "REFUSED" }'),
+      run('Set-Location p; node s/gate.mjs verify --laws l.json; Write-Output "EXIT=$LASTEXITCODE"'),
+      out('Command exited with code 0.\nVERDICT=GATE_FAILED task=t'),
+      plan({ tool_calls: [{ name: 'send_message', args: { Message: `${report}\n<truncated 1274 bytes>` } }] }),
+      out('Message sent.'),
+      plan({ content: 'Review finished and sent (`CHANGES_REQUESTED`).' })
+    ];
+    fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n'));
+    const run1 = telemetry.parseSingleTranscript(fs.readFileSync(file, 'utf8'));
+    assert.deepEqual(run1.engineCalls.map((/** @type {any} */ c) => [c.script, c.status]), [['ship.mjs', 'error'], ['gate.mjs', 'error']]);
+    const outcome = /** @type {any} */ (run1).outcome;
+    assert.equal(outcome.verdict, 'CHANGES_REQUESTED');
+    assert.equal(outcome.findings.high, 2);
+    assert.equal(telemetry.parseRunOutcome('**Gate Verdict:** `ALL_LAWS_HOLD`\nAttempt 1:\n[proofstack] VERDICT=GATE_FAILED task=t')?.verdict, 'ALL_LAWS_HOLD');
+    assert.equal(telemetry.parseRunOutcome('[proofstack] VERDICT=GATE_FAILED task=t')?.verdict, 'GATE_FAILED');
   });
 
   it('applies a price with maxPromptTokens only up to that prompt size', () => {

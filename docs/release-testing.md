@@ -99,10 +99,20 @@ Follow-up runs on the e7648d7 build (2026-12-22):
 - **P2 with an incomplete work packet: `SEALED`, but without a retry** ($1.20). The packet left out two of the three rules. The worker read the frozen laws before editing and passed `verify` on the first attempt, so the gate's new failure lines were not used.
 - **O6 with a real pull request: pass** ($0.94), in a private test repository. Two parallel implementers and a reviewer (`APPROVE`), then `ship.mjs` created the branch from `develop`, made one commit with the four planned files, pushed it and opened the pull request to `develop`. `main` and `develop` did not move, the commit used the configured identity and a UTC date, and the texts carried no attribution line.
 
+Antigravity, development build `87f580d` (2026-12-23):
+
+- **O6 with a real pull request: pass.** Two parallel implementers and a reviewer (`APPROVE`), then `ship.mjs` made one commit with the four planned files, pushed it and opened the pull request to `develop` in the private test repository. The first `push` and `pr` were `REFUSED` by Antigravity's command sandbox, and the same steps passed outside it.
+- **O5, N2 and G1: pass.** The guard denied `git status`, a coordinator edit and an undeclared `verifier`. The review returned `CHANGES_REQUESTED` (3 High), one fix brief followed, and the delta review returned `APPROVE`.
+- **S2: pass.** Two scouts and two auditors confirmed 6 findings, among them the three planted flaws, and refuted 5 hypotheses. No source file changed.
+- **P2: pass, with the retry.** The first `verify` failed and printed `not ok 3 - parts differ by at most one cent` and `not ok 4 - larger parts come first`. The worker's fix covered both, the second `verify` passed, and the audit ended `SEALED`.
+- **Fixed: `/telemetry` missed signals on Antigravity.** It did not see verdicts sent with `send_message` before a closing sentence, and took a `REFUSED` step of `ship.mjs` as passed when `Pop-Location` followed it.
+
 ### Open for the next release
 
-- **Antigravity:** a real pull request in O6, O5, S2 (`--mode deep`) and P2 (a worker retry or an audit that rejects).
-- **Claude Code:** a `worker-lite` that fails `verify` and corrects itself from the lines the gate prints.
+Every scenario has run on both harnesses. Optional:
+
+- **Claude Code:** a `worker-lite` that corrects itself from the gate's failure lines (seen on Antigravity).
+- **`.agents/` bundle:** a first live run.
 
 ### Details
 
