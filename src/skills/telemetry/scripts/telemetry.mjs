@@ -40,7 +40,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  *   input: number,
  *   output: number,
  *   cacheReadMultiplier: number,
- *   cacheWriteMultiplier: number
+ *   cacheWriteMultiplier: number,
+ *   maxPromptTokens?: number
  * }} ModelPrice
  * @typedef {{ asOf: string, source: string, currency: string, models: Record<string, ModelPrice> }} PriceTable
  * @typedef {{
@@ -541,7 +542,16 @@ export function normalizePriceTable(raw, label) {
         throw new ConfigError(`${label}.models.${id}.${key} must be a non-negative number.`);
       }
     }
-    models[id] = { input: e.input, output: e.output, cacheReadMultiplier: e.cacheReadMultiplier, cacheWriteMultiplier: e.cacheWriteMultiplier };
+    if (e.maxPromptTokens !== undefined && !(Number.isInteger(e.maxPromptTokens) && e.maxPromptTokens > 0)) {
+      throw new ConfigError(`${label}.models.${id}.maxPromptTokens must be a positive integer.`);
+    }
+    models[id] = {
+      input: e.input,
+      output: e.output,
+      cacheReadMultiplier: e.cacheReadMultiplier,
+      cacheWriteMultiplier: e.cacheWriteMultiplier,
+      ...(e.maxPromptTokens !== undefined ? { maxPromptTokens: e.maxPromptTokens } : {})
+    };
   }
   return { asOf: doc.asOf, source: doc.source, currency: doc.currency, models };
 }
@@ -577,19 +587,22 @@ export function newTokensOf(usage) {
 
 /**
  * Estimated cost of a run in US dollars from per-model usage. Thinking tokens bill as output.
- * Returns null (never a guess) when any model with usage has no price, listing it in `unpricedModels`.
+ * Returns null (never a guess) when any model with usage has no price, listing it in `unpricedModels`. A price with
+ * `maxPromptTokens` holds only up to that prompt size: a run with a larger (or unknown) peak prompt is unpriced.
  * @param {Record<string, TokenUsage> | undefined} usageByModel
  * @param {PriceTable} pricing
+ * @param {number | null} [peakPromptTokens] largest prompt of any step in the run
  * @returns {{ estimatedCostUsd: number | null, unpricedModels: string[] }}
  */
-export function estimateCostUsd(usageByModel, pricing) {
+export function estimateCostUsd(usageByModel, pricing, peakPromptTokens = null) {
   /** @type {string[]} */
   const unpricedModels = [];
   let cost = 0;
   for (const [model, u] of Object.entries(usageByModel || {})) {
     if (u.totalTokens === 0) continue;
     const price = model && Object.hasOwn(pricing.models, model) ? pricing.models[model] : null;
-    if (!price) {
+    const outOfRange = price && price.maxPromptTokens !== undefined && !(peakPromptTokens !== null && peakPromptTokens <= price.maxPromptTokens);
+    if (!price || outOfRange) {
       unpricedModels.push(model || 'unknown');
       continue;
     }
@@ -612,12 +625,13 @@ export function estimateCostUsd(usageByModel, pricing) {
  */
 export function runCostFields(run, pricing) {
   const ctx = run.contextPerStep || [];
+  const peak = ctx.some((n) => n > 0) ? Math.max(...ctx) : null;
   return {
     newTokens: newTokensOf(run.usage),
-    ...estimateCostUsd(run.usageByModel, pricing),
+    ...estimateCostUsd(run.usageByModel, pricing, peak),
     // Steps with no prompt context (a compaction boundary or a resumed session's first record) are not the baseline.
     baselineContextTokens: ctx.find((n) => n > 0) ?? null,
-    peakContextTokens: ctx.some((n) => n > 0) ? Math.max(...ctx) : null
+    peakContextTokens: peak
   };
 }
 
@@ -1052,6 +1066,19 @@ const BOOKKEEPING_TOOLS = new Set([
   'schedulewakeup', 'monitor', 'update_focus', 'update_steps'
 ]);
 
+/**
+ * The outcome of a `gate.mjs verify` call from its own verdict. The verdict wins over the exit status, which a
+ * command such as `gate.mjs verify …; echo $?` hides.
+ * @param {{ script: string, subcommand: string | null }} call
+ * @param {string} output
+ * @returns {'ok' | 'error' | null}
+ */
+export function gateVerdictStatus(call, output) {
+  if (call.script !== 'gate.mjs' || call.subcommand !== 'verify') return null;
+  const m = /(?:VERDICT=|"verdict"\s*:\s*")(ALL_LAWS_HOLD|GATE_FAILED)\b/.exec(output);
+  return m ? (m[1] === 'ALL_LAWS_HOLD' ? 'ok' : 'error') : null;
+}
+
 /** Zero-token deterministic scripts shipped with the skills (ADR 003, T3). */
 export const ENGINE_SCRIPTS = Object.freeze(['doctor.mjs', 'ship.mjs', 'gate.mjs', 'audit-scan.mjs', 'facts.mjs', 'telemetry.mjs', 'repo-map.mjs']);
 /** Subcommands each zero-token script accepts; any other word after the script name is not a subcommand. */
@@ -1353,7 +1380,7 @@ export function parseSingleTranscript(rawContent, filePath) {
   const countCall = (/** @type {string} */ activity) => {
     toolCalls[activity] = (Object.hasOwn(toolCalls, activity) ? toolCalls[activity] : 0) + 1;
   };
-  /** @type {Array<{ script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown', toolUseId?: string | null }>} */
+  /** @type {Array<{ script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown', toolUseId?: string | null, outputId?: string | null }>} */
   const engineCalls = [];
   /** @type {Set<string>} */
   const skillsInvoked = new Set();
@@ -1420,7 +1447,7 @@ export function parseSingleTranscript(rawContent, filePath) {
    */
   const claudeMessages = new Map();
   let claudeAnonIdx = 0;
-  /** @type {Map<string, { agentId: string | null, isError: boolean, blocked: boolean }>} Claude Code tool results keyed by tool_use_id. */
+  /** @type {Map<string, { agentId: string | null, isError: boolean, blocked: boolean, text: string }>} Claude Code tool results keyed by tool_use_id. */
   const claudeToolResults = new Map();
   /** @type {string | null} The session folder, from the first transcript line that records one. */
   let sessionCwd = null;
@@ -1536,6 +1563,8 @@ export function parseSingleTranscript(rawContent, filePath) {
           } else if (pending.exactEngineCall) {
             const exitMatch = /Command exited with code (\d+)/.exec(obj.content);
             if (exitMatch) pending.exactEngineCall.status = exitMatch[1] === '0' ? 'ok' : 'error';
+            const verdict = gateVerdictStatus(pending.exactEngineCall, obj.content);
+            if (verdict) pending.exactEngineCall.status = verdict;
           }
         }
       }
@@ -1588,7 +1617,7 @@ export function parseSingleTranscript(rawContent, filePath) {
                 // The exit status belongs to the whole command: it describes a script only when the command ran
                 // that one script and nothing else (output filters aside).
                 const exact = found.length === 1 && !hasNonEngineCommand(cmd);
-                for (const c of found) engineCalls.push({ ...c, status: 'unknown', toolUseId: exact ? blockId : null });
+                for (const c of found) engineCalls.push({ ...c, status: 'unknown', toolUseId: exact ? blockId : null, outputId: found.length === 1 ? blockId : null });
               }
               if (block.name === 'Skill' && typeof inp.skill === 'string') skillsInvoked.add(bareName(inp.skill));
               // Claude Code subagents can deliver their final report through a hand-back tool instead of text.
@@ -1626,8 +1655,9 @@ export function parseSingleTranscript(rawContent, filePath) {
           tur && typeof tur === 'object' && typeof tur.agentId === 'string' && tur.agentId ? tur.agentId : null;
         const isError = block.is_error === true;
         // A call denied by a PreToolUse hook (such as the Bibman run guard) was never executed.
-        const blocked = isError && HOOK_DENIAL_RE.test(toolResultText(block.content));
-        claudeToolResults.set(block.tool_use_id, { agentId, isError, blocked });
+        const text = toolResultText(block.content);
+        const blocked = isError && HOOK_DENIAL_RE.test(text);
+        claudeToolResults.set(block.tool_use_id, { agentId, isError, blocked, text });
       }
       continue;
     }
@@ -1703,6 +1733,9 @@ export function parseSingleTranscript(rawContent, filePath) {
     for (const call of engineCalls) {
       const res = call.toolUseId ? claudeToolResults.get(call.toolUseId) : undefined;
       if (res) call.status = res.isError ? 'error' : 'ok';
+      const out = call.outputId ? claudeToolResults.get(call.outputId) : undefined;
+      const verdict = out && !out.blocked ? gateVerdictStatus(call, out.text) : null;
+      if (verdict) call.status = verdict;
     }
   }
 

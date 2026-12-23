@@ -14,6 +14,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **The repo map is written only when it helps.** `/orchestrator` generates it when it cannot name where the code lives. When the brief already says where to look, the map only added tokens.
 
 ### Fixed
+- **`/telemetry` reads the gate's own verdict.** A `gate.mjs verify` that failed was counted as passed when the command hid its exit status, so the first-attempt signal could be wrong.
+- **Costs for Opus 5.6, Sonnet 5.6 and Haiku 5.5.** They were reported as `UNPRICED`. Haiku costs more above 100,000 prompt tokens, so a run with a larger prompt stays `UNPRICED`.
+- **Text in a heredoc no longer starts the run guard.** Writing a file that contained a doctor preflight command turned the guard on by mistake.
+- **The run guard also covers Claude Code's PowerShell tool.** On Windows, a run started with a PowerShell command did not start the guard, and `git` or `gh` typed there was not blocked. The guard also recognizes `git` by its full path.
 - **`ship.mjs merge-worktree` no longer deletes long-lived branches.** With `removeWorktree`, a spec that merged `develop` or `main` into a feature branch also deleted that local branch. Those branches, the spec's protected and base branches, and any branch no worktree holds are now kept, with the reason in the result.
 - **The repo map no longer stalls on files full of blank lines.** Rust, Java, Kotlin, C#, Swift, Scala, Ruby and PHP files took time that grew with the square of the number of blank lines.
 

@@ -34,6 +34,9 @@ describe('claude-hook.mjs — decisions (ADR 003, decision E)', () => {
     for (const command of [
       "python - <<'EOF'\nprint('node doctor.mjs --roles explorer,implementer')\nEOF",
       'echo "doctor.mjs --roles explorer"',
+      // Live finding: writing a test file through a heredoc started a run, because one of its lines was a command.
+      "cat > t.mjs <<'EOF'\ncd x; node /p/doctor.mjs --roles implementer\nnode /p/doctor.mjs --end-run\nEOF",
+      "@'\nnode /p/doctor.mjs --roles implementer\n'@ | Set-Content t.md",
       'grep -n "doctor.mjs --end-run" SKILL.md'
     ]) {
       assert.equal(hook.decide({ session_id: 's1', tool_name: 'Bash', tool_input: { command } }, ctx(null)).action, 'allow', command);
@@ -41,6 +44,11 @@ describe('claude-hook.mjs — decisions (ADR 003, decision E)', () => {
     assert.equal(
       hook.decide({ session_id: 's1', tool_name: 'Bash', tool_input: { command: 'P="C:/p"; node "$P/scripts/doctor.mjs" --roles implementer --json 2>&1 | head -5' } }, ctx(null)).action,
       'start'
+    );
+    assert.equal(
+      hook.decide({ session_id: 's1', tool_name: 'Bash', tool_input: { command: "cat > a.json <<'EOF'\n{}\nEOF\nnode /p/doctor.mjs --roles implementer" } }, ctx(null)).action,
+      'start',
+      'a real preflight after a heredoc still starts the run'
     );
     // git chained to the preflight is denied: the run starts with that command.
     const chained = hook.decide({ session_id: 's1', tool_name: 'Bash', tool_input: { command: 'node d/doctor.mjs --roles implementer; git commit -m x' } }, ctx(null));
@@ -91,6 +99,27 @@ describe('claude-hook.mjs — decisions (ADR 003, decision E)', () => {
     }
     assert.equal(hook.decide({ agent_id: 'r1', tool_name: 'Bash', tool_input: { command: 'git diff' } }, ctx()).action, 'allow');
     assert.equal(hook.runsGit('echo "git is fine in text"'), false);
+  });
+
+  it('covers the PowerShell tool of Claude Code on Windows', () => {
+    const ps = (/** @type {string} */ command, c = ctx(), extra = {}) => hook.decide({ session_id: 's1', cwd: 'C:\\repo', tool_name: 'PowerShell', tool_input: { command }, ...extra }, c);
+    for (const command of [
+      'node "C:/p/scripts/doctor.mjs" --roles implementer --json',
+      '& node "C:/p/scripts/doctor.mjs" --roles implementer',
+      "$B = 'C:/p'; node \"$B/scripts/doctor.mjs\" --roles implementer"
+    ]) {
+      assert.equal(ps(command, ctx(null)).action, 'start', command);
+    }
+    const started = /** @type {any} */ (ps('Set-Location -LiteralPath "D:/app"; node C:/p/doctor.mjs --roles implementer', ctx(null)));
+    assert.equal(started.marker.projectDir, 'D:/app');
+    assert.equal(ps('node C:/p/doctor.mjs --end-run').action, 'end');
+    for (const command of ['git status', '& git commit -m x', '& "C:\\Program Files\\Git\\cmd\\git.exe" push', '$out = git log', 'npm test; if ($?) { 1 }; Git status', '/usr/bin/git status']) {
+      assert.equal(ps(command).action, 'deny', command);
+    }
+    for (const command of ['npm test | Select-Object -Last 20', '$x = "git status"', 'Get-Content notes/git.md', 'node skills/orchestrator/scripts/ship.mjs push --spec .bibman/ship.json']) {
+      assert.equal(ps(command).action, 'allow', command);
+    }
+    assert.equal(ps('git diff', ctx(), { agent_id: 'r1' }).action, 'allow');
   });
 });
 

@@ -31,6 +31,8 @@ export { installedRoles, markerPath, readRunManifests, readRunTable };
 
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const LAUNCH_TOOLS = new Set(['Agent', 'Task']);
+/** Claude Code on Windows also runs commands with its PowerShell tool. */
+const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 
 /**
  * @typedef {import('./guard-core.mjs').RunMarker} RunMarker
@@ -73,7 +75,7 @@ export function normalize(input, pluginName) {
     };
   }
   if (EDIT_TOOLS.has(tool)) return { ...base, kind: 'edit', path: str(toolInput.file_path) || str(toolInput.notebook_path) };
-  if (tool === 'Bash') return { ...base, kind: 'shell', command: str(toolInput.command) };
+  if (SHELL_TOOLS.has(tool)) return { ...base, kind: 'shell', command: str(toolInput.command) };
   return { ...base, kind: 'other' };
 }
 

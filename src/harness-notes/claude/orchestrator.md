@@ -21,7 +21,7 @@ This bundle was built for Claude Code. These notes say how the harness-neutral r
 
 ## Run guard hook
 
-- The bundle installs a `PreToolUse` hook. The doctor preflight with `--roles` starts a guard for this session, and `doctor.mjs --end-run` ends it. It also ends on its own after 12 hours.
+- The bundle installs a `PreToolUse` hook. The doctor preflight with `--roles` starts a guard for this session, and `doctor.mjs --end-run` ends it. It also ends on its own after 12 hours. It covers commands run with the `Bash` and `PowerShell` tools.
 - While it is active, it denies:
   - launching an agent type that is not one of the plugin's roles, or a role the preflight did not declare;
   - an `implementer` launch whose brief has no Owned Files list, written as in the Implementer Brief template;
