@@ -12,6 +12,8 @@ Every Proofstack gate engine implements the exact same CLI contract and determin
 | **Native TypeScript** | [`engines/ts/gate.ts`](../engines/ts/gate.ts) | Node.js 22.6+, Bun, or Deno; zero deps | Strictly erasable TypeScript with `--scan-mode code-aware` parity and cross-engine unit/conformance tests (`engines/ts/gate.test.ts`) |
 | **Rust CLI** | [`engines/rust/`](../engines/rust/README.md) | Compiled `proofstack-gate`, `std`-only | Zero Cargo dependencies; adds `--scan-mode code-aware` multi-language lexical projection (`lexer.rs`) |
 
+**Engine version.** Receipts record `engine.version`, currently `1.0.0` in the three engines. It is the version of the Protocol v1 implementation, not of the release: it changes when the CLI contract, the receipt format or a verdict changes in a way that is not backward compatible, and always in the three engines at once (`gate.mjs`, `gate.ts` and `Cargo.toml`). To know which release is installed, read `version` in `bibman-bundle.json`.
+
 See [architecture.md](architecture.md) for the four deterministic shields (`lawsIntegrity`, `ownership`, `antiCheat`, `commands`) and [signing-and-verification.md](signing-and-verification.md) for binary verification and Homebrew/Cargo installation.
 
 ---
