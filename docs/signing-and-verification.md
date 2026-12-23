@@ -46,8 +46,19 @@ Prebuilt `proofstack-gate` binaries currently publish without commercial Authent
 # Directly from source with Cargo (Linux / macOS / Windows)
 cargo install --path engines/rust
 
-# Or via Homebrew on macOS / Linux (after updating formula sha256 for the target tag)
-brew install --build-from-source packaging/homebrew/proofstack-gate.rb
+# Or via Homebrew on macOS / Linux, from a local tap
+brew tap-new local/bibman
+cp packaging/homebrew/proofstack-gate.rb "$(brew --repository local/bibman)/Formula/"
+brew install --build-from-source local/bibman/proofstack-gate
+```
+
+The formula builds the tag in its `url`. For another tag, render it again first:
+
+```bash
+VERSION=X.Y.Z
+curl -fsSL "https://github.com/habibjassir/bibman-orchestrator/archive/refs/tags/v${VERSION}.tar.gz" -o source.tar.gz
+SHA256=$( (sha256sum source.tar.gz 2>/dev/null || shasum -a 256 source.tar.gz) | cut -c1-64 )
+node packaging/homebrew/render-formula.mjs --version "$VERSION" --sha256 "$SHA256" --out packaging/homebrew/proofstack-gate.rb
 ```
 
 - Network disclosure and local-only guarantees: [docs/privacy-policy.md](privacy-policy.md)
