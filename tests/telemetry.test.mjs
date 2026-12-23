@@ -719,7 +719,8 @@ describe('Telemetry Budgets — OVER_BUDGET per role and coordinator (schema v2,
     const shipped = telemetry.loadPricing();
     assert.ok(shipped.asOf && shipped.source);
     assert.ok(Object.hasOwn(shipped.models, 'claude-opus-5-5'));
-    assert.ok(Object.hasOwn(shipped.models, 'claude-sonnet-5-5'));
+    for (const m of ['claude-sonnet-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5']) assert.ok(Object.hasOwn(shipped.models, m), m);
+    assert.throws(() => telemetry.normalizePriceTable({ asOf: 'x', source: 'y', currency: 'USD', models: { m: { input: 1, output: 1, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1, maxPromptTokens: 0 } } }, 'p'), telemetry.ConfigError);
     const missing = telemetry.loadPricing(path.join(makeTempDir(), 'none.json'));
     assert.deepEqual(Object.keys(missing.models), []);
     assert.throws(() => telemetry.normalizePriceTable({ asOf: 'x', source: 'y', currency: 'USD', models: { m: { input: -1, output: 1, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1 } } }, 'p'), telemetry.ConfigError);
@@ -1419,6 +1420,34 @@ describe('Telemetry quality — gate verify first attempt counts workers only (p
     };
     const wf = telemetry.analyzeWorkflow(telemetry.resolveDeclaredModels(REPO_ROOT), /** @type {any} */ (observed));
     assert.deepEqual(wf.quality.gateVerifyFirstAttempt, { runners: 1, passed: 1, unknown: 0 });
+  });
+});
+
+describe('Telemetry — gate verdicts and prompt-size prices (live P2 findings)', () => {
+  it('takes the outcome of gate.mjs verify from its verdict when the command hides the exit status', () => {
+    const verify = { script: 'gate.mjs', subcommand: 'verify' };
+    assert.equal(telemetry.gateVerdictStatus(verify, '[proofstack] VERDICT=GATE_FAILED task=t\nEXIT=1'), 'error');
+    assert.equal(telemetry.gateVerdictStatus(verify, '{ "verdict": "ALL_LAWS_HOLD" }'), 'ok');
+    assert.equal(telemetry.gateVerdictStatus(verify, 'no verdict'), null);
+    assert.equal(telemetry.gateVerdictStatus({ script: 'gate.mjs', subcommand: 'init-laws' }, 'VERDICT=GATE_FAILED'), null);
+
+    const file = path.join(makeTempDir(), 's.jsonl');
+    const cmd = 'cd /p && node s/gate.mjs verify --laws l.json; echo "EXIT=$?"';
+    const use = (/** @type {string} */ id) => ({ type: 'assistant', message: { id: `m-${id}`, model: 'claude-haiku-5-5', usage: { input_tokens: 10, output_tokens: 5 }, content: [{ type: 'tool_use', id, name: 'Bash', input: { command: cmd } }] } });
+    const result = (/** @type {string} */ id, /** @type {string} */ content) => ({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content }] } });
+    fs.writeFileSync(file, [use('a'), result('a', 'VERDICT=GATE_FAILED\nEXIT=1'), use('b'), result('b', 'VERDICT=ALL_LAWS_HOLD\nEXIT=0')].map((o) => JSON.stringify(o)).join('\n'));
+    const observed = telemetry.parseTranscriptTree([file], {});
+    assert.deepEqual(observed.coordinator.engineCalls.map((/** @type {any} */ c) => c.status), ['error', 'ok']);
+  });
+
+  it('applies a price with maxPromptTokens only up to that prompt size', () => {
+    const pricing = telemetry.normalizePriceTable({ asOf: 'd', source: 's', currency: 'USD', models: { h: { input: 0.1, output: 0.5, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25, maxPromptTokens: 100000 } } }, 'p');
+    const usage = { inputTokens: 1000000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, thinkingTokens: 0, totalTokens: 1000000 };
+    assert.equal(telemetry.runCostFields({ usage, usageByModel: { h: usage }, contextPerStep: [90000, 100000] }, pricing).estimatedCostUsd, 0.1);
+    for (const contextPerStep of [[90000, 100001], []]) {
+      const run = telemetry.runCostFields({ usage, usageByModel: { h: usage }, contextPerStep }, pricing);
+      assert.deepEqual([run.estimatedCostUsd, run.unpricedModels], [null, ['h']]);
+    }
   });
 });
 

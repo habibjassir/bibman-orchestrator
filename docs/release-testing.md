@@ -75,10 +75,29 @@ v0.3.0 shipped with these results. Scenarios marked "not tested" were accepted f
 | G3 | pass | N/A (no caller role) |
 | H1 | probe done (ADR 005) | pass |
 
+### After v0.3.0 (Claude Code, build 75c686b, 2026-12-22)
+
+The scenarios v0.3.0 left untested ran on Claude Code and passed. Costs are estimates.
+
+| ID | Result | What ran | Est. cost |
+|---|---|---|---|
+| O5 | pass | The first review returned `CHANGES_REQUESTED` (2 High), a fix brief went to an implementer, and the delta review returned `APPROVE`. Telemetry: `fix rounds=1`. | $1.04 |
+| S2 | pass | `--mode deep` with 1 scout and 3 auditors: 9 findings confirmed, among them the three planted flaws (command injection, path traversal, predictable session tokens). The two guarded functions placed as decoys were not reported. No source file changed. | $1.54 |
+| P2 | pass | `worker-lite` got `GATE_FAILED` twice, then `ALL_LAWS_HOLD`, and the audit ended `SEALED`. | $1.45 |
+| Repo map | pass | The request did not say where the code was: the coordinator wrote the map, and the explorer read it first. The explorer went over its budget (47,044 new tokens against 40,000). | $0.91 |
+
+Found in this round:
+
+- **Fixed: the run guard ignored Claude Code's PowerShell tool.** On Windows, a preflight typed there did not start the guard, and `git` was not blocked. Covered by tests; not yet run live.
+- **Fixed: text in a heredoc could start a run.** Writing a file that contained a preflight command turned the guard on in a session that was not orchestrating.
+- **Fixed: `/telemetry` counted a failed `gate.mjs verify` as passed** when the command hid its exit status (`…; echo $?`). It now reads the gate's verdict.
+- **Open: `gate.mjs verify` prints only the exit code of a failed command.** The worker in P2 could not see which law failed and ran the tests on its own.
+
 ### Open for the next release
 
-- **Both harnesses:** O5, a real pull request in O6, S2 (`--mode deep`) and P2 (a worker retry or an audit that rejects).
-- **Claude Code:** a run whose slice nobody has located, so the coordinator writes the repo map and an explorer starts from it (it already ran on Antigravity).
+- **Both harnesses:** a real pull request in O6.
+- **Antigravity:** O5, S2 (`--mode deep`) and P2 (a worker retry or an audit that rejects).
+- **Claude Code on Windows:** a run whose preflight and `git` go through the PowerShell tool.
 
 ### Details
 
