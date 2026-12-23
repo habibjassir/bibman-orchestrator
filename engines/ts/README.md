@@ -1,6 +1,6 @@
 # Proofstack TypeScript Gate Engine
 
-Zero-dependency native **TypeScript** implementation of **Protocol v1** ([protocol-v1.md](../../.claude/skills/proofstack/references/protocol-v1.md)).
+Zero-dependency native **TypeScript** implementation of **Protocol v1** ([protocol-v1.md](../../src/skills/proofstack/references/protocol-v1.md)).
 
 ## Requirements
 
