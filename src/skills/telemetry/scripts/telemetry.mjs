@@ -1031,6 +1031,10 @@ function unwrapArgString(value) {
       // Keep raw trimmed value
     }
   }
+  // Antigravity cuts long arguments in its transcript, which leaves a JSON string without its closing quote.
+  if (trimmed.startsWith('"') && /<truncated \d+ bytes>$/.test(trimmed)) {
+    return trimmed.slice(1).replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+  }
   return trimmed;
 }
 
@@ -1067,16 +1071,26 @@ const BOOKKEEPING_TOOLS = new Set([
 ]);
 
 /**
- * The outcome of a `gate.mjs verify` call from its own verdict. The verdict wins over the exit status, which a
- * command such as `gate.mjs verify …; echo $?` hides.
+ * The outcome of a script call from what the script itself printed: the verdict of `gate.mjs verify`, or the
+ * `status` of the JSON output of `ship.mjs` and `doctor.mjs`. It wins over the exit status, which a longer
+ * command hides (`gate.mjs verify …; echo $?`, `Push-Location x; node ship.mjs …; Pop-Location`).
  * @param {{ script: string, subcommand: string | null }} call
  * @param {string} output
  * @returns {'ok' | 'error' | null}
  */
-export function gateVerdictStatus(call, output) {
-  if (call.script !== 'gate.mjs' || call.subcommand !== 'verify') return null;
-  const m = /(?:VERDICT=|"verdict"\s*:\s*")(ALL_LAWS_HOLD|GATE_FAILED)\b/.exec(output);
-  return m ? (m[1] === 'ALL_LAWS_HOLD' ? 'ok' : 'error') : null;
+export function engineOutputStatus(call, output) {
+  if (call.script === 'gate.mjs' && call.subcommand === 'verify') {
+    const m = /(?:VERDICT=|"verdict"\s*:\s*")(ALL_LAWS_HOLD|GATE_FAILED)\b/.exec(output);
+    return m ? (m[1] === 'ALL_LAWS_HOLD' ? 'ok' : 'error') : null;
+  }
+  const status = /"status"\s*:\s*"([A-Z_]+)"/.exec(output);
+  if (!status) return null;
+  if (call.script === 'ship.mjs') return status[1] === 'DONE' ? 'ok' : status[1] === 'REFUSED' || status[1] === 'SPEC_ERROR' ? 'error' : null;
+  if (call.script === 'doctor.mjs') {
+    if (['OK', 'OK_HARNESS_NOT_DETECTED', 'RUN_ENDED'].includes(status[1])) return 'ok';
+    return ['CONFIG_ERROR', 'INVALID_BUNDLE', 'HARNESS_MISMATCH'].includes(status[1]) ? 'error' : null;
+  }
+  return null;
 }
 
 /** Zero-token deterministic scripts shipped with the skills (ADR 003, T3). */
@@ -1210,7 +1224,10 @@ const VERDICT_RE =
 export function parseRunOutcome(text) {
   if (typeof text !== 'string' || !text) return null;
   let verdict = null;
-  for (const m of text.matchAll(VERDICT_RE)) verdict = m[1].toUpperCase().replace(' ', '_');
+  // `VERDICT=…` is gate output quoted in a report (an earlier attempt, say): the report's own verdict wins.
+  const found = Array.from(text.matchAll(VERDICT_RE));
+  const own = found.filter((m) => !/^verdict=/i.test(m[0]));
+  for (const m of own.length > 0 ? own : found) verdict = m[1].toUpperCase().replace(' ', '_');
   if (!verdict) return null;
   // A finding is either tagged `[High]` (the reviewer template) or a bullet that opens with the severity,
   // such as `- **Medium:** …` or `- Bajo: …`, in English or Spanish.
@@ -1386,6 +1403,8 @@ export function parseSingleTranscript(rawContent, filePath) {
   const skillsInvoked = new Set();
   /** @type {string | null} Text of the last model message that had text: a subagent's final report. */
   let finalText = null;
+  /** @type {string | null} The last message an Antigravity subagent sent to its coordinator: its report. */
+  let sentText = null;
   const result = () => ({
     harness,
     observedModels: Array.from(models),
@@ -1400,7 +1419,8 @@ export function parseSingleTranscript(rawContent, filePath) {
     projectReads,
     engineCalls: engineCalls.map(({ script, subcommand, status }) => ({ script, subcommand, status })),
     skillsInvoked: Array.from(skillsInvoked),
-    outcome: parseRunOutcome(finalText)
+    // A subagent may close with a sentence after sending its report: the report holds the verdict.
+    outcome: parseRunOutcome(finalText) || parseRunOutcome(sentText)
   });
 
   const trimmed = rawContent.trim();
@@ -1437,7 +1457,7 @@ export function parseSingleTranscript(rawContent, filePath) {
   }
 
   const lines = trimmed.split(/\r?\n/);
-  /** @type {Array<{ act: string, subagentCall: { agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean, blockedByHook?: boolean } | null, exactEngineCall: { script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown', toolUseId?: string | null } | null }>} */
+  /** @type {Array<{ act: string, subagentCall: { agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean, blockedByHook?: boolean } | null, exactEngineCall: { script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown', toolUseId?: string | null } | null, outputEngineCall: { script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown' } | null }>} */
   const pendingAgyTools = [];
 
   /**
@@ -1508,10 +1528,15 @@ export function parseSingleTranscript(rawContent, filePath) {
             }
             if (tc.name === 'send_message') {
               const msg = unwrapArgString(args.Message);
-              if (msg) finalText = msg;
+              if (msg) {
+                finalText = msg;
+                sentText = msg;
+              }
             }
             /** @type {{ script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown', toolUseId?: string | null } | null} */
             let exactEngineCall = null;
+            /** @type {{ script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown' } | null} */
+            let outputEngineCall = null;
             if (cmd) {
               const found = engineCallsFromCommand(cmd);
               const exact = found.length === 1 && !hasNonEngineCommand(cmd);
@@ -1520,6 +1545,7 @@ export function parseSingleTranscript(rawContent, filePath) {
                 const rec = { ...c, status: 'unknown' };
                 engineCalls.push(rec);
                 if (exact) exactEngineCall = rec;
+                if (found.length === 1) outputEngineCall = rec;
               }
             }
             let subagentCall = null;
@@ -1532,7 +1558,7 @@ export function parseSingleTranscript(rawContent, filePath) {
               };
               subagentCalls.push(subagentCall);
             }
-            pendingAgyTools.push({ act, subagentCall, exactEngineCall });
+            pendingAgyTools.push({ act, subagentCall, exactEngineCall, outputEngineCall });
           }
         }
         addActivity(
@@ -1560,11 +1586,11 @@ export function parseSingleTranscript(rawContent, filePath) {
             } else if (/Encountered error/i.test(obj.content)) {
               pending.subagentCall.launchError = true;
             }
-          } else if (pending.exactEngineCall) {
-            const exitMatch = /Command exited with code (\d+)/.exec(obj.content);
-            if (exitMatch) pending.exactEngineCall.status = exitMatch[1] === '0' ? 'ok' : 'error';
-            const verdict = gateVerdictStatus(pending.exactEngineCall, obj.content);
-            if (verdict) pending.exactEngineCall.status = verdict;
+          } else if (pending.outputEngineCall) {
+            const exitMatch = pending.exactEngineCall ? /Command exited with code (\d+)/.exec(obj.content) : null;
+            if (exitMatch) pending.outputEngineCall.status = exitMatch[1] === '0' ? 'ok' : 'error';
+            const printed = engineOutputStatus(pending.outputEngineCall, obj.content);
+            if (printed) pending.outputEngineCall.status = printed;
           }
         }
       }
@@ -1734,7 +1760,7 @@ export function parseSingleTranscript(rawContent, filePath) {
       const res = call.toolUseId ? claudeToolResults.get(call.toolUseId) : undefined;
       if (res) call.status = res.isError ? 'error' : 'ok';
       const out = call.outputId ? claudeToolResults.get(call.outputId) : undefined;
-      const verdict = out && !out.blocked ? gateVerdictStatus(call, out.text) : null;
+      const verdict = out && !out.blocked ? engineOutputStatus(call, out.text) : null;
       if (verdict) call.status = verdict;
     }
   }
