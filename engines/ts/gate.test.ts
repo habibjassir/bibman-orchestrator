@@ -19,6 +19,16 @@ afterEach(() => {
 });
 
 describe('TypeScript Gate Engine — Unit & Cross-Engine Parity', () => {
+  it('the Node, TypeScript and Rust engines declare the same version', () => {
+    const root = path.resolve(import.meta.dirname, '..', '..');
+    const read = (rel: string, re: RegExp) => re.exec(fs.readFileSync(path.join(root, rel), 'utf8'))?.[1];
+    const node = read('src/skills/proofstack/scripts/gate.mjs', /^const ENGINE_VERSION = '([^']+)';/m);
+    assert.match(node ?? '', /^\d+\.\d+\.\d+$/);
+    assert.equal(read('engines/ts/gate.ts', /^const ENGINE_VERSION = '([^']+)';/m), node);
+    assert.equal(read('engines/rust/Cargo.toml', /^version = "([^"]+)"/m), node);
+    assert.equal(read('engines/rust/Cargo.lock', /^name = "proofstack-gate"\r?\nversion = "([^"]+)"/m), node);
+  });
+
   it('normalizeRelPath matches Node engine behavior and rejects unsafe paths', () => {
     const valid = ['.\\src\\a\\b.ts', './src//foo/./bar.ts', 'README.md'];
     for (const sample of valid) {
