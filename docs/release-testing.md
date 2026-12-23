@@ -97,11 +97,11 @@ Follow-up runs on the e7648d7 build (2026-12-22):
 
 - **Run guard with PowerShell: pass** ($0.78). Every coordinator command went through the PowerShell tool. The preflight started the guard, `git status` was denied during the run, and it ran after `--end-run`.
 - **P2 with an incomplete work packet: `SEALED`, but without a retry** ($1.20). The packet left out two of the three rules. The worker read the frozen laws before editing and passed `verify` on the first attempt, so the gate's new failure lines were not used.
+- **O6 with a real pull request: pass** ($0.94), in a private test repository. Two parallel implementers and a reviewer (`APPROVE`), then `ship.mjs` created the branch from `develop`, made one commit with the four planned files, pushed it and opened the pull request to `develop`. `main` and `develop` did not move, the commit used the configured identity and a UTC date, and the texts carried no attribution line.
 
 ### Open for the next release
 
-- **Both harnesses:** a real pull request in O6.
-- **Antigravity:** O5, S2 (`--mode deep`) and P2 (a worker retry or an audit that rejects).
+- **Antigravity:** a real pull request in O6, O5, S2 (`--mode deep`) and P2 (a worker retry or an audit that rejects).
 - **Claude Code:** a `worker-lite` that fails `verify` and corrects itself from the lines the gate prints.
 
 ### Details
