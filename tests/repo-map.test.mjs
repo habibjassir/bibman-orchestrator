@@ -38,6 +38,17 @@ describe('repo-map.mjs (ADR 005, E4)', () => {
     assert.deepEqual(repoMap.symbolsOf('l.rs', 'pub fn parse() {}\nfn hidden() {}\npub struct Doc;\n'), ['parse', 'Doc']);
     assert.deepEqual(repoMap.symbolsOf('A.java', 'public final class Account {\n  public static void x() {}\n}\n'), ['Account']);
     assert.deepEqual(repoMap.symbolsOf('README.md', 'export function nope() {}'), []);
+    assert.deepEqual(repoMap.symbolsOf('mod.rb', 'module Outer\n  class Inner\n  end\nend\n'), ['Outer', 'Inner'], 'indented symbols');
+  });
+
+  it('scans a file of blank lines in linear time', () => {
+    const blank = '\n'.repeat(400000);
+    for (const file of ['a.rs', 'a.java', 'a.rb', 'a.php']) {
+      const started = performance.now();
+      assert.deepEqual(repoMap.symbolsOf(file, blank), []);
+      // The quadratic pattern needed over a minute for this size.
+      assert.ok(performance.now() - started < 5000, file);
+    }
   });
 
   it('groups files by folder with their symbols, and stays within the size budget', () => {

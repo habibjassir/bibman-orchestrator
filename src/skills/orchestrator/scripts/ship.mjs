@@ -64,6 +64,8 @@ const SPEC_KEYS = Object.freeze([
   'mergeBranch',
   'removeWorktree'
 ]);
+/** Branches `removeWorktree` never deletes, whatever the spec says. */
+const LONG_LIVED_BRANCHES = ['main', 'master', 'develop'];
 const DEFAULT_PROTECTED = Object.freeze(['main', 'master']);
 const BRANCH_RE = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]+(?<![./])$/;
 
@@ -367,13 +369,20 @@ export function doMergeWorktree(ctx, log, spec) {
   }
   /** @type {{ worktree: string | null, removed: boolean, branchDeleted: boolean, reason?: string } | undefined} */
   let cleanup;
-  if (spec.removeWorktree) cleanup = removeMergedWorktree(ctx, log, from);
+  if (spec.removeWorktree) {
+    // The cleanup is for a unit's own branch. A long-lived branch merged in (a sync step) is never removed.
+    const keep = [...LONG_LIVED_BRANCHES, ...spec.protectedBranches, ...(spec.base ? [spec.base] : [])];
+    cleanup = keep.includes(from)
+      ? { worktree: null, removed: false, branchDeleted: false, reason: `"${from}" is a long-lived branch: its worktree and the branch were kept.` }
+      : removeMergedWorktree(ctx, log, from);
+  }
   return { step: 'merge-worktree', from, into, ...(cleanup ? { cleanup } : {}) };
 }
 
 /**
  * After a successful merge, remove the worktree that holds the merged branch, then delete the branch.
- * Never forced: a worktree with uncommitted changes is kept and the reason is reported, not thrown.
+ * Never forced: a worktree with uncommitted changes is kept and the reason is reported, not thrown. A branch that
+ * no worktree holds is kept too: it is not the leftover of a unit.
  * @param {RunContext} ctx
  * @param {PlannedCommand[]} log
  * @param {string} branch
@@ -387,16 +396,15 @@ function removeMergedWorktree(ctx, log, branch) {
     const pathLine = lines.find((l) => l.startsWith('worktree '));
     if (pathLine && lines.includes(`branch refs/heads/${branch}`)) worktree = pathLine.slice('worktree '.length);
   }
-  if (worktree) {
-    const res = run(ctx, log, 'git', ['worktree', 'remove', worktree]);
-    if (res.status !== 0) {
-      return { worktree, removed: false, branchDeleted: false, reason: redactSecrets(res.stderr.trim() || res.stdout.trim()) };
-    }
+  if (!worktree) return { worktree: null, removed: false, branchDeleted: false, reason: `No worktree holds "${branch}": the branch was kept.` };
+  const res = run(ctx, log, 'git', ['worktree', 'remove', worktree]);
+  if (res.status !== 0) {
+    return { worktree, removed: false, branchDeleted: false, reason: redactSecrets(res.stderr.trim() || res.stdout.trim()) };
   }
   const del = run(ctx, log, 'git', ['branch', '-d', branch]);
   return {
     worktree,
-    removed: worktree !== null,
+    removed: true,
     branchDeleted: del.status === 0,
     ...(del.status !== 0 ? { reason: redactSecrets(del.stderr.trim() || del.stdout.trim()) } : {})
   };

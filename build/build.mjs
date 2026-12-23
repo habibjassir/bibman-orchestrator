@@ -981,7 +981,7 @@ export const CLAUDE_HOOKS_CONFIG = Object.freeze({
   hooks: {
     PreToolUse: [
       {
-        matcher: 'Agent|Task|Edit|Write|MultiEdit|NotebookEdit|Bash',
+        matcher: 'Agent|Task|Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell',
         hooks: [{ type: 'command', command: 'node "${CLAUDE_PLUGIN_ROOT}/scripts/bibman-hook.mjs"', timeout: 10 }]
       }
     ]

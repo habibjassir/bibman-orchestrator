@@ -39,7 +39,6 @@
       "skill": "orchestrator",
       "tier": "readOnly",
       "access": "read-only-exec",
-      "effort": "low",
       "omitProjectInstructions": true,
       "budget": {
         "maxSteps": 29,
@@ -77,7 +76,7 @@
       "skill": "security-audit",
       "tier": "readOnly",
       "access": "read-only",
-      "effort": "low",
+      "effort": "high",
       "omitProjectInstructions": true,
       "budget": {
         "maxSteps": 7,

@@ -42,16 +42,18 @@ Planned capabilities and engine implementations for the skills pack.
    - done: the release test matrix (automated checks, live scenarios per harness, how results are recorded);
    - done: live Antigravity pass of the matrix (`H1`, `O1`, `O3`, `O4`, `O6` dry-run, `N1`, `N2`, `N3`, `M1`, `G1`, `S1`, `P1`, `T1`);
    - done: README update and stable `v0.3.0` release.
+   - done: `v0.3.1`, with every scenario of the matrix run on Claude Code and Antigravity.
 5. **ADR 004 (to write): evaluation and durable runs.** Not decided yet:
    - an evaluation suite of tasks with expected results, so a skill change can be judged better or worse (Claude Code's `claude plugin eval` is a candidate);
    - a side-by-side run of the same task on two models to measure the quality cost of cheaper agents;
    - a run state file (plan, contracts, wave status, verdicts) so a run can resume in a new session between waves, with a small context.
 6. **Portable workflow guard, role model assignment and token controls ([ADR 005](decisiones/005-portable-guard-role-models-and-token-controls.md)):**
    - probes: done in Claude Code and Antigravity (H1 confirmed root `hooks.json`, `deny`, `overwrite` on `Model`, `PLUGIN_DATA` and `rootConversationId` to tell coordinator and subagents apart);
-   - done: each role's model resolved in layers (`--models`, the project's `.bibman/models.json`, the bundle), shown by the doctor and in the approval gate, with environment warnings and `/telemetry` reading the run's table; effort per role set at build time (`low` for explorer, verifier and security-scout);
+   - done: each role's model resolved in layers (`--models`, the project's `.bibman/models.json`, the bundle), shown by the doctor and in the approval gate, with environment warnings and `/telemetry` reading the run's table; effort per role set at build time (recalibrated in increment 5);
    - done in Claude Code and Antigravity: one guard core with an adapter per harness. Both bundles allow only the roles the preflight declared, set each launch's model from the doctor's table, and block coordinator edits outside `.bibman/` and coordinator `git`/`gh`; Claude Code also keeps `implementer` and `worker-lite` edits inside their owned files;
    - done: `maxTurns` derived from the budgets (one turn is one step, measured), project instructions skipped for `explorer`, `verifier` and `security-scout`, and the zero-token repo map `repo-map.mjs`;
-   - in progress (increment 5): Antigravity calibration runs (`O3+M1`, `O4+O6`, `S1`, `P1`) are recorded in [budgets](budgets.md). Next: re-measure the Claude Code calibration runs and keep `effort: low`, `omitClaudeMd` and the repo map only if telemetry shows the saving without a quality loss.
+   - done (increment 5): the Antigravity calibration runs and the Claude Code re-measure of the read-only roles are in [budgets](budgets.md). `explorer` keeps `effort: low`, `verifier` runs at the session's effort, `security-scout` at `high`, and the repo map is written only when a slice cannot be located.
+   - done: a failed `verify` command says which checks failed, in the three gate engines, so `worker-lite` does not retry blindly.
 7. **Harden `build.mjs`:**
    - check that no `gate.mjs` or script path is left unrewritten after copying skills;
    - fail clearly when `--engine rust` is used for a bundle that does not ship the `proofstack-gate` binary;

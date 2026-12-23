@@ -917,7 +917,7 @@ describe('Bundle guards — harness marker, build validation, doctor (ADR 001, i
     const claude = bundleInto(root, 'claude');
     const hooks = JSON.parse(fs.readFileSync(path.join(claude, 'hooks', 'hooks.json'), 'utf8'));
     const entry = hooks.hooks.PreToolUse[0];
-    assert.equal(entry.matcher, 'Agent|Task|Edit|Write|MultiEdit|NotebookEdit|Bash');
+    assert.equal(entry.matcher, 'Agent|Task|Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell');
     assert.equal(entry.hooks[0].command, 'node "${CLAUDE_PLUGIN_ROOT}/scripts/bibman-hook.mjs"');
     assert.ok(fs.existsSync(path.join(claude, 'scripts', 'bibman-hook.mjs')));
     for (const name of ['guard-core.mjs', 'guard-state.mjs']) assert.ok(fs.existsSync(path.join(claude, 'scripts', name)), name);
@@ -1180,7 +1180,7 @@ describe('Per-role models — bibman.config.json (ADR 001, increment 3)', () => 
     assert.deepEqual(r.roleModels['worker-lite'], { model: 'flag-low', modelSource: 'tier' });
     assert.deepEqual(r.roleModels.lawgiver, { model: 'opus', modelSource: 'tier' });
     assert.deepEqual(r.roleModels.implementer, { model: 'sonnet', modelSource: 'preset' });
-    assert.deepEqual(r.roleModels.verifier, { model: 'sonnet', modelSource: 'preset', effort: 'low' });
+    assert.deepEqual(r.roleModels.verifier, { model: 'sonnet', modelSource: 'preset' });
 
     // antigravity has no midTier: implementer follows highTier and its source.
     const agy = installer.resolveRoleModels(catalog, 'antigravity', { config: { preset: null, tiers: { highTier: 'pro' }, roles: {} } });
@@ -1288,7 +1288,8 @@ describe('Role models and effort (ADR 005, increment 2)', () => {
     const claude = bundleInto(root, 'claude');
     const agy = bundleInto(root, 'antigravity');
     assert.match(fs.readFileSync(path.join(claude, 'agents', 'explorer.md'), 'utf8'), /^effort: low$/m);
-    assert.match(fs.readFileSync(path.join(claude, 'agents', 'security-scout.md'), 'utf8'), /^effort: low$/m);
+    assert.match(fs.readFileSync(path.join(claude, 'agents', 'security-scout.md'), 'utf8'), /^effort: high$/m);
+    assert.doesNotMatch(fs.readFileSync(path.join(claude, 'agents', 'verifier.md'), 'utf8'), /^effort:/m, 'verifier runs at the session effort');
     assert.doesNotMatch(fs.readFileSync(path.join(claude, 'agents', 'implementer.md'), 'utf8'), /^effort:/m);
     assert.doesNotMatch(fs.readFileSync(path.join(agy, 'agents', 'explorer.md'), 'utf8'), /^effort:/m);
     const roles = JSON.parse(fs.readFileSync(path.join(claude, 'roles.json'), 'utf8')).roles;

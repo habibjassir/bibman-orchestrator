@@ -6,6 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-23
+
+A maintenance release. Update if you use Claude Code on Windows, where the run guard did not cover PowerShell, or if `/orchestrator` merges worktrees, where a local `develop` or `main` could be deleted.
+
+### Changed
+- **A failed `gate.mjs verify` says what failed.** Under each failed command it prints up to 12 lines with the failing checks, taken from the whole output, and adds them to the receipt as `failureLines`. Before, it gave only the exit code. The Node, TypeScript and Rust engines do the same.
+- **Role settings follow 39 measured runs in Claude Code ([budgets](docs/budgets.md)).**
+  - `verifier` runs at the session's effort again: at `low` it sometimes gave the wrong cause for a failure.
+  - `security-scout` runs at `high` effort: lower effort missed a real bug.
+  - `explorer` stays at `low`.
+- **The repo map is written only when it helps.** `/orchestrator` generates it when it cannot name where the code lives. When the brief already says where to look, the map only added tokens.
+
+### Fixed
+- **`/telemetry` on Antigravity sees verdicts and refused steps.** It reads the report a subagent sends before its closing sentence, and the result that `ship.mjs`, `gate.mjs` and `doctor.mjs` print when a longer command hides their exit status.
+- **`/telemetry` reads the gate's own verdict.** A `gate.mjs verify` that failed was counted as passed when the command hid its exit status, so the first-attempt signal could be wrong.
+- **Costs for Opus 5.6, Sonnet 5.6 and Haiku 5.5.** They were reported as `UNPRICED`. Haiku costs more above 100,000 prompt tokens, so a run with a larger prompt stays `UNPRICED`.
+- **Text in a heredoc no longer starts the run guard.** Writing a file that contained a doctor preflight command turned the guard on by mistake.
+- **The run guard also covers Claude Code's PowerShell tool.** On Windows, a run started with a PowerShell command did not start the guard, and `git` or `gh` typed there was not blocked. The guard also recognizes `git` by its full path.
+- **`ship.mjs merge-worktree` no longer deletes long-lived branches.** With `removeWorktree`, a spec that merged `develop` or `main` into a feature branch also deleted that local branch. Those branches, the spec's protected and base branches, and any branch no worktree holds are now kept, with the reason in the result.
+- **The repo map no longer stalls on files full of blank lines.** Rust, Java, Kotlin, C#, Swift, Scala, Ruby and PHP files took time that grew with the square of the number of blank lines.
+
 ## [0.3.0] - 2026-12-14
 
 Promotes the `v0.3.0-rc.1`–`v0.3.0-rc.3` release candidates to the stable `v0.3.0` release: neutral `src/` layout with per-harness bundles (`claude`, `antigravity`, `agents`) and `scripts/doctor.mjs`, `/security-audit`, `/telemetry` with cost-weighted budgets and workflow signals, zero-token `ship.mjs` and `repo-map.mjs`, layered per-role model resolution, portable PreToolUse run guards for both Claude Code and Antigravity, code-aware anti-cheat parity across Node.js/TypeScript/Rust engines, and starter prompts.

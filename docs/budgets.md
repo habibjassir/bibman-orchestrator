@@ -169,7 +169,48 @@ What this shows:
 - **Antigravity coordinator baseline context is about 17.5–18.5k tokens** (against ~75–80k in Claude Code), keeping coordinator overhead well within the 155k limit across all four scenarios.
 - **`repo-map.mjs` ran live on both orchestrator runs** (`285 B` map). In `O3+M1`, `explorer` finished in 6 steps / 26,152 new tokens (below the 31k Claude median); in `O4+O6`, `flash_lite` read files one per step (10 steps / 38,485 new tokens), tripping the preliminary 7-step limit.
 - **`formal-auditor` slightly exceeded its 1-run preliminary limit** (6 steps / 52.6k against 5 steps / 45k) while completing a full `check-receipt` + diff audit cleanly (`SEALED`).
-- **`effort: low` and `omitClaudeMd` do not apply on Antigravity.** Their savings (and `repo-map.mjs` on Claude Code) still need a Claude Code re-measure before changing default limits or deciding whether to keep them (ADR 005, increment 5).
+- **`effort: low` and `omitClaudeMd` do not apply on Antigravity.** Their Claude Code measurements are below.
+
+### Claude Code: effort, instruction file and repo map (2026-12-22)
+
+39 runs on Sonnet 5.5 compared variants of the same read-only agents on identical briefs in a clone of this repository. The variants differed only in the setting under test. Each brief was read from a file, which adds one step to every run, so these runs do not feed the budget limits.
+
+"New tokens" counts each context token once plus the output, so it does not depend on cache shared between runs. Costs are estimates at list prices. Agents without their own effort ran at the session's: `high` in the first set, `medium` in the second.
+
+**First set (25 runs, session effort `high`):**
+
+| Role and variant | Runs | Steps | New tokens | Est. cost | Quality |
+|---|---|---|---|---|---|
+| explorer, neither setting | 3 | 9.0 | 38,870 | $0.151 | all answers right |
+| explorer, `effort: low` | 3 | 6.3 | 27,179 | $0.098 | all answers right |
+| explorer, `omitClaudeMd` | 3 | 8.3 | 33,386 | $0.131 | all answers right |
+| explorer, both | 3 | 6.3 | 24,861 | $0.094 | all answers right |
+| explorer, both and the repo map | 3 | 5.7 | 28,780 | $0.102 | all answers right |
+| verifier, neither setting | 2 | 5.0 | 18,946 | $0.064 | verdicts and cause right |
+| verifier, `effort: low` | 2 | 3.5 | 17,236 | $0.053 | verdicts right, one wrong cause |
+| verifier, `omitClaudeMd` | 2 | 5.0 | 16,439 | $0.059 | verdicts and cause right |
+| security-scout, neither setting | 2 | 5.0 | 30,356 | $0.133 | found the `ship.mjs` branch deletion |
+| security-scout, both | 2 | 5.0 | 21,536 | $0.081 | missed it |
+
+**Second set (14 runs, session effort `medium`, all with `omitClaudeMd`):**
+
+| Role and variant | Runs | Steps | New tokens | Est. cost | Quality |
+|---|---|---|---|---|---|
+| explorer, slice not located, no map | 3 | 7.3 | 28,134 | $0.108 | one answer missed the default gate engine |
+| explorer, slice not located, with the map | 3 | 6.0 | 25,515 | $0.094 | all answers right |
+| verifier, `effort: low` | 3 | 5.3 | 17,583 | $0.061 | one cause not looked up |
+| verifier, session effort | 3 | 5.7 | 20,142 | $0.070 | all causes right |
+| security-scout, session effort | 2 | 4.5 | 21,031 | $0.077 | missed the `ship.mjs` branch deletion |
+
+What was decided:
+
+- **explorer keeps `effort: low` and `omitClaudeMd`:** 38% less cost with the same answers.
+- **verifier runs at the session's effort.** At `low` it explained the failure correctly in 2 of 4 runs with a failing test, against 5 of 5 without it. A wrong cause becomes a wrong fix brief.
+- **security-scout runs at `high`.** Only the `high` runs found the branch deletion later fixed in `ship.mjs`. This rests on two runs per variant, and the `high` runs also loaded the instruction file.
+- **`omitClaudeMd` stays on the three roles.** It saves about 3,500 tokens of context per run with the instruction file used here. For security-scout it was never measured on its own at `high`.
+- **The repo map is written only when a slice cannot be located.** There it cut cost by 13%; when the brief already named the area, it added 9%.
+
+These are small samples: they show a direction, not a precise saving.
 
 ## Turn limits
 

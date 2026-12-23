@@ -282,12 +282,13 @@ describe('Limits and token controls in the skill text (ADR 005, increment 4)', (
   const ROOT = path.resolve(SKILL_DIR, '..', '..', '..');
   const text = (/** @type {string[]} */ ...rel) => fs.readFileSync(path.join(ROOT, ...rel), 'utf8').replace(/\r\n/g, '\n');
 
-  it('writes the repo map before exploring and names it in the explorer brief', () => {
+  it('writes the repo map only when no slice can be located, and names it in the explorer brief', () => {
     const skill = text('src', 'skills', 'orchestrator', 'SKILL.md');
     assert.match(skill, /run `node skills\/orchestrator\/scripts\/repo-map\.mjs --out \.bibman\/repo-map\.md` once/);
-    assert.match(skill, /Do not read it yourself\. Name it in every Explorer Brief\./);
+    assert.match(skill, /Do not read it yourself\. Name it in the Explorer Briefs whose slice is not located/);
+    assert.match(skill, /only when you cannot name the folders or files a slice covers/);
     assert.match(skill, /`repo-map\.mjs`/);
-    assert.match(text('src', 'skills', 'orchestrator', 'references', 'delegation-templates.md'), /## Start Here\nRead `\.bibman\/repo-map\.md` first/);
+    assert.match(text('src', 'skills', 'orchestrator', 'references', 'delegation-templates.md'), /## Start Here\n<Only when the slice is not located[^\n]*\nRead `\.bibman\/repo-map\.md` first/);
   });
 
   it('tells the coordinator what a turn limit stop looks like and what skipped instructions mean', () => {

@@ -70,6 +70,8 @@ export function segmentsOf(command) {
   return command
     .split(/&&|\|\||;|\||\n/)
     .map((s) => s.trim())
+    // PowerShell: `$out = git log` runs git, and `& "git.exe" log` runs the program after the call operator.
+    .map((s) => s.replace(/^\$[A-Za-z_][\w:]*\s*=\s*/, '').replace(/^&\s*/, ''))
     .filter(Boolean)
     .filter((s) => !/^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)$/.test(s));
 }
@@ -79,7 +81,11 @@ export function segmentsOf(command) {
  * @param {string} command
  */
 export function runsGit(command) {
-  return segmentsOf(command).some((seg) => /^(?:git|gh)(?:\.exe)?(?:\s|$)/.test(seg.replace(/^(?:env\s+|command\s+|exec\s+)/, '')));
+  return segmentsOf(command).some((seg) => {
+    const m = /^(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(seg.replace(/^(?:env\s+|command\s+|exec\s+)/, ''));
+    const program = m ? (m[1] || m[2] || m[3]).split(/[\\/]/).pop() || '' : '';
+    return /^(?:git|gh)(?:\.exe)?$/i.test(program);
+  });
 }
 
 /**
@@ -89,8 +95,12 @@ export function runsGit(command) {
  * @returns {string | null} the segment that runs the doctor
  */
 export function doctorInvocation(command) {
+  // Bodies of Bash heredocs and PowerShell here-strings are data (a test file, a document), not commands.
+  const code = command
+    .replace(/<<-?\s*(["']?)([A-Za-z_]\w*)\1([^\n]*)\n[\s\S]*?\n[ \t]*\2(?=\s|$)/g, '$3')
+    .replace(/@(["'])\r?\n[\s\S]*?\n\1@/g, '""');
   return (
-    segmentsOf(command).find((seg) => /^(?:node|node\.exe)\s+(?:"[^"]*doctor\.mjs"|'[^']*doctor\.mjs'|\S*doctor\.mjs)(?:\s|$)/.test(seg)) || null
+    segmentsOf(code).find((seg) => /^(?:node|node\.exe)\s+(?:"[^"]*doctor\.mjs"|'[^']*doctor\.mjs'|\S*doctor\.mjs)(?:\s|$)/.test(seg)) || null
   );
 }
 
@@ -125,7 +135,7 @@ export function doctorProjectDir(command, doctorSegment, cwd) {
   let dir = '';
   for (const seg of segmentsOf(command)) {
     if (seg === doctorSegment) break;
-    const cd = /^cd\s+("[^"]*"|'[^']*'|\S+)\s*$/.exec(seg);
+    const cd = /^(?:cd|Set-Location|sl)\s+(?:-(?:Literal)?Path\s+)?("[^"]*"|'[^']*'|\S+)\s*$/i.exec(seg);
     if (cd) dir = unquote(cd[1]);
   }
   return dir ? resolve(dir) : base;

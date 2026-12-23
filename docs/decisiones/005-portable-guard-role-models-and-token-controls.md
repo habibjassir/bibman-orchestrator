@@ -1,6 +1,6 @@
 # ADR 005: Portable workflow guard, role model assignment and token controls
 
-- **Status:** Accepted. Increment 1: Claude Code and Antigravity probes done. Increment 2: done. Increment 3: done in Claude Code and Antigravity. Increment 4: done. Increment 5: Antigravity calibration runs recorded in `docs/budgets.md`; Claude Code re-measure of `effort`, `omitClaudeMd` and `repo-map.mjs` pending.
+- **Status:** Accepted. Increment 1: Claude Code and Antigravity probes done. Increment 2: done. Increment 3: done in Claude Code and Antigravity. Increment 4: done. Increment 5: done; the measurements are in `docs/budgets.md`.
 - **Date:** 2026-12-12
 - **Scope:**
   - how each role's model (and reasoning effort) is chosen, shown and enforced on every harness;
@@ -216,7 +216,7 @@ The probe plugin (`hooks.json` at the plugin root, `matcher: "*"`) ran in a live
    - **Effort is fixed when the bundle is built.** Claude Code takes `effort` only from the agent file, never per launch, and Antigravity has no setting. So `.bibman/models.json` and `--models` change models only, and an `effort` key there is a `CONFIG_ERROR`.
    - **A per-run model in Claude Code is an alias** (`sonnet`, `opus`, `haiku` or `fable`), the values the `Agent` tool takes. A full model id, or `inherit`, can only be set at build time.
    - **The bundle's own table is `roles.json`,** shipped at the root of the Claude Code and Antigravity bundles, so the doctor knows each role's tier for a per-tier override.
-   - **Starting effort:** `low` for `explorer`, `verifier` and `security-scout`. It is re-measured in increment 5.
+   - **Starting effort:** `low` for `explorer`, `verifier` and `security-scout`. Increment 5 changed it for `verifier` and `security-scout`.
 3. **Portable guard (B2, C1–C3):**
    - the normalized `decide` core;
    - the Claude Code and Antigravity adapters;
@@ -245,6 +245,13 @@ The probe plugin (`hooks.json` at the plugin root, `matcher: "*"`) ran in a live
    - the calibration scenarios on both harnesses;
    - `docs/budgets.md`;
    - new negative scenarios in `docs/release-testing.md`: a wrong model, an edit outside the owned files, and a launch before approval.
+
+   Decided from the measurements ([budgets](../budgets.md)):
+   - **`explorer` keeps `effort: low` and `omitClaudeMd`.** They cut its cost by 38% with no loss in its answers.
+   - **`verifier` loses `effort: low`.** It misreported or skipped the cause of a failure in 2 of 4 runs, for a saving of 13–17%.
+   - **`security-scout` moves to `effort: high`.** Lower effort missed a real bug that the `high` runs found. The evidence is thin (two runs per variant).
+   - **`omitClaudeMd` stays on the three roles.**
+   - **The repo map becomes conditional.** The coordinator writes it only when it cannot name where a slice lives. Otherwise it costs more than it saves.
 
 ## Acceptance criteria
 

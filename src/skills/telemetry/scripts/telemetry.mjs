@@ -40,7 +40,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  *   input: number,
  *   output: number,
  *   cacheReadMultiplier: number,
- *   cacheWriteMultiplier: number
+ *   cacheWriteMultiplier: number,
+ *   maxPromptTokens?: number
  * }} ModelPrice
  * @typedef {{ asOf: string, source: string, currency: string, models: Record<string, ModelPrice> }} PriceTable
  * @typedef {{
@@ -541,7 +542,16 @@ export function normalizePriceTable(raw, label) {
         throw new ConfigError(`${label}.models.${id}.${key} must be a non-negative number.`);
       }
     }
-    models[id] = { input: e.input, output: e.output, cacheReadMultiplier: e.cacheReadMultiplier, cacheWriteMultiplier: e.cacheWriteMultiplier };
+    if (e.maxPromptTokens !== undefined && !(Number.isInteger(e.maxPromptTokens) && e.maxPromptTokens > 0)) {
+      throw new ConfigError(`${label}.models.${id}.maxPromptTokens must be a positive integer.`);
+    }
+    models[id] = {
+      input: e.input,
+      output: e.output,
+      cacheReadMultiplier: e.cacheReadMultiplier,
+      cacheWriteMultiplier: e.cacheWriteMultiplier,
+      ...(e.maxPromptTokens !== undefined ? { maxPromptTokens: e.maxPromptTokens } : {})
+    };
   }
   return { asOf: doc.asOf, source: doc.source, currency: doc.currency, models };
 }
@@ -577,19 +587,22 @@ export function newTokensOf(usage) {
 
 /**
  * Estimated cost of a run in US dollars from per-model usage. Thinking tokens bill as output.
- * Returns null (never a guess) when any model with usage has no price, listing it in `unpricedModels`.
+ * Returns null (never a guess) when any model with usage has no price, listing it in `unpricedModels`. A price with
+ * `maxPromptTokens` holds only up to that prompt size: a run with a larger (or unknown) peak prompt is unpriced.
  * @param {Record<string, TokenUsage> | undefined} usageByModel
  * @param {PriceTable} pricing
+ * @param {number | null} [peakPromptTokens] largest prompt of any step in the run
  * @returns {{ estimatedCostUsd: number | null, unpricedModels: string[] }}
  */
-export function estimateCostUsd(usageByModel, pricing) {
+export function estimateCostUsd(usageByModel, pricing, peakPromptTokens = null) {
   /** @type {string[]} */
   const unpricedModels = [];
   let cost = 0;
   for (const [model, u] of Object.entries(usageByModel || {})) {
     if (u.totalTokens === 0) continue;
     const price = model && Object.hasOwn(pricing.models, model) ? pricing.models[model] : null;
-    if (!price) {
+    const outOfRange = price && price.maxPromptTokens !== undefined && !(peakPromptTokens !== null && peakPromptTokens <= price.maxPromptTokens);
+    if (!price || outOfRange) {
       unpricedModels.push(model || 'unknown');
       continue;
     }
@@ -612,12 +625,13 @@ export function estimateCostUsd(usageByModel, pricing) {
  */
 export function runCostFields(run, pricing) {
   const ctx = run.contextPerStep || [];
+  const peak = ctx.some((n) => n > 0) ? Math.max(...ctx) : null;
   return {
     newTokens: newTokensOf(run.usage),
-    ...estimateCostUsd(run.usageByModel, pricing),
+    ...estimateCostUsd(run.usageByModel, pricing, peak),
     // Steps with no prompt context (a compaction boundary or a resumed session's first record) are not the baseline.
     baselineContextTokens: ctx.find((n) => n > 0) ?? null,
-    peakContextTokens: ctx.some((n) => n > 0) ? Math.max(...ctx) : null
+    peakContextTokens: peak
   };
 }
 
@@ -1017,6 +1031,10 @@ function unwrapArgString(value) {
       // Keep raw trimmed value
     }
   }
+  // Antigravity cuts long arguments in its transcript, which leaves a JSON string without its closing quote.
+  if (trimmed.startsWith('"') && /<truncated \d+ bytes>$/.test(trimmed)) {
+    return trimmed.slice(1).replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+  }
   return trimmed;
 }
 
@@ -1051,6 +1069,29 @@ const BOOKKEEPING_TOOLS = new Set([
   'todowrite', 'toolsearch', 'skill', 'taskcreate', 'taskupdate', 'tasklist', 'taskget', 'task_boundary',
   'schedulewakeup', 'monitor', 'update_focus', 'update_steps'
 ]);
+
+/**
+ * The outcome of a script call from what the script itself printed: the verdict of `gate.mjs verify`, or the
+ * `status` of the JSON output of `ship.mjs` and `doctor.mjs`. It wins over the exit status, which a longer
+ * command hides (`gate.mjs verify …; echo $?`, `Push-Location x; node ship.mjs …; Pop-Location`).
+ * @param {{ script: string, subcommand: string | null }} call
+ * @param {string} output
+ * @returns {'ok' | 'error' | null}
+ */
+export function engineOutputStatus(call, output) {
+  if (call.script === 'gate.mjs' && call.subcommand === 'verify') {
+    const m = /(?:VERDICT=|"verdict"\s*:\s*")(ALL_LAWS_HOLD|GATE_FAILED)\b/.exec(output);
+    return m ? (m[1] === 'ALL_LAWS_HOLD' ? 'ok' : 'error') : null;
+  }
+  const status = /"status"\s*:\s*"([A-Z_]+)"/.exec(output);
+  if (!status) return null;
+  if (call.script === 'ship.mjs') return status[1] === 'DONE' ? 'ok' : status[1] === 'REFUSED' || status[1] === 'SPEC_ERROR' ? 'error' : null;
+  if (call.script === 'doctor.mjs') {
+    if (['OK', 'OK_HARNESS_NOT_DETECTED', 'RUN_ENDED'].includes(status[1])) return 'ok';
+    return ['CONFIG_ERROR', 'INVALID_BUNDLE', 'HARNESS_MISMATCH'].includes(status[1]) ? 'error' : null;
+  }
+  return null;
+}
 
 /** Zero-token deterministic scripts shipped with the skills (ADR 003, T3). */
 export const ENGINE_SCRIPTS = Object.freeze(['doctor.mjs', 'ship.mjs', 'gate.mjs', 'audit-scan.mjs', 'facts.mjs', 'telemetry.mjs', 'repo-map.mjs']);
@@ -1183,7 +1224,10 @@ const VERDICT_RE =
 export function parseRunOutcome(text) {
   if (typeof text !== 'string' || !text) return null;
   let verdict = null;
-  for (const m of text.matchAll(VERDICT_RE)) verdict = m[1].toUpperCase().replace(' ', '_');
+  // `VERDICT=…` is gate output quoted in a report (an earlier attempt, say): the report's own verdict wins.
+  const found = Array.from(text.matchAll(VERDICT_RE));
+  const own = found.filter((m) => !/^verdict=/i.test(m[0]));
+  for (const m of own.length > 0 ? own : found) verdict = m[1].toUpperCase().replace(' ', '_');
   if (!verdict) return null;
   // A finding is either tagged `[High]` (the reviewer template) or a bullet that opens with the severity,
   // such as `- **Medium:** …` or `- Bajo: …`, in English or Spanish.
@@ -1353,12 +1397,14 @@ export function parseSingleTranscript(rawContent, filePath) {
   const countCall = (/** @type {string} */ activity) => {
     toolCalls[activity] = (Object.hasOwn(toolCalls, activity) ? toolCalls[activity] : 0) + 1;
   };
-  /** @type {Array<{ script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown', toolUseId?: string | null }>} */
+  /** @type {Array<{ script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown', toolUseId?: string | null, outputId?: string | null }>} */
   const engineCalls = [];
   /** @type {Set<string>} */
   const skillsInvoked = new Set();
   /** @type {string | null} Text of the last model message that had text: a subagent's final report. */
   let finalText = null;
+  /** @type {string | null} The last message an Antigravity subagent sent to its coordinator: its report. */
+  let sentText = null;
   const result = () => ({
     harness,
     observedModels: Array.from(models),
@@ -1373,7 +1419,8 @@ export function parseSingleTranscript(rawContent, filePath) {
     projectReads,
     engineCalls: engineCalls.map(({ script, subcommand, status }) => ({ script, subcommand, status })),
     skillsInvoked: Array.from(skillsInvoked),
-    outcome: parseRunOutcome(finalText)
+    // A subagent may close with a sentence after sending its report: the report holds the verdict.
+    outcome: parseRunOutcome(finalText) || parseRunOutcome(sentText)
   });
 
   const trimmed = rawContent.trim();
@@ -1410,7 +1457,7 @@ export function parseSingleTranscript(rawContent, filePath) {
   }
 
   const lines = trimmed.split(/\r?\n/);
-  /** @type {Array<{ act: string, subagentCall: { agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean, blockedByHook?: boolean } | null, exactEngineCall: { script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown', toolUseId?: string | null } | null }>} */
+  /** @type {Array<{ act: string, subagentCall: { agentType: string, roleLabel: string | null, requestedModel: string | null, childConversationId: string | null, toolUseId?: string | null, agentId?: string | null, launchError?: boolean, blockedByHook?: boolean } | null, exactEngineCall: { script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown', toolUseId?: string | null } | null, outputEngineCall: { script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown' } | null }>} */
   const pendingAgyTools = [];
 
   /**
@@ -1420,7 +1467,7 @@ export function parseSingleTranscript(rawContent, filePath) {
    */
   const claudeMessages = new Map();
   let claudeAnonIdx = 0;
-  /** @type {Map<string, { agentId: string | null, isError: boolean, blocked: boolean }>} Claude Code tool results keyed by tool_use_id. */
+  /** @type {Map<string, { agentId: string | null, isError: boolean, blocked: boolean, text: string }>} Claude Code tool results keyed by tool_use_id. */
   const claudeToolResults = new Map();
   /** @type {string | null} The session folder, from the first transcript line that records one. */
   let sessionCwd = null;
@@ -1481,10 +1528,15 @@ export function parseSingleTranscript(rawContent, filePath) {
             }
             if (tc.name === 'send_message') {
               const msg = unwrapArgString(args.Message);
-              if (msg) finalText = msg;
+              if (msg) {
+                finalText = msg;
+                sentText = msg;
+              }
             }
             /** @type {{ script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown', toolUseId?: string | null } | null} */
             let exactEngineCall = null;
+            /** @type {{ script: string, subcommand: string | null, status: 'ok' | 'error' | 'unknown' } | null} */
+            let outputEngineCall = null;
             if (cmd) {
               const found = engineCallsFromCommand(cmd);
               const exact = found.length === 1 && !hasNonEngineCommand(cmd);
@@ -1493,6 +1545,7 @@ export function parseSingleTranscript(rawContent, filePath) {
                 const rec = { ...c, status: 'unknown' };
                 engineCalls.push(rec);
                 if (exact) exactEngineCall = rec;
+                if (found.length === 1) outputEngineCall = rec;
               }
             }
             let subagentCall = null;
@@ -1505,7 +1558,7 @@ export function parseSingleTranscript(rawContent, filePath) {
               };
               subagentCalls.push(subagentCall);
             }
-            pendingAgyTools.push({ act, subagentCall, exactEngineCall });
+            pendingAgyTools.push({ act, subagentCall, exactEngineCall, outputEngineCall });
           }
         }
         addActivity(
@@ -1533,9 +1586,11 @@ export function parseSingleTranscript(rawContent, filePath) {
             } else if (/Encountered error/i.test(obj.content)) {
               pending.subagentCall.launchError = true;
             }
-          } else if (pending.exactEngineCall) {
-            const exitMatch = /Command exited with code (\d+)/.exec(obj.content);
-            if (exitMatch) pending.exactEngineCall.status = exitMatch[1] === '0' ? 'ok' : 'error';
+          } else if (pending.outputEngineCall) {
+            const exitMatch = pending.exactEngineCall ? /Command exited with code (\d+)/.exec(obj.content) : null;
+            if (exitMatch) pending.outputEngineCall.status = exitMatch[1] === '0' ? 'ok' : 'error';
+            const printed = engineOutputStatus(pending.outputEngineCall, obj.content);
+            if (printed) pending.outputEngineCall.status = printed;
           }
         }
       }
@@ -1588,7 +1643,7 @@ export function parseSingleTranscript(rawContent, filePath) {
                 // The exit status belongs to the whole command: it describes a script only when the command ran
                 // that one script and nothing else (output filters aside).
                 const exact = found.length === 1 && !hasNonEngineCommand(cmd);
-                for (const c of found) engineCalls.push({ ...c, status: 'unknown', toolUseId: exact ? blockId : null });
+                for (const c of found) engineCalls.push({ ...c, status: 'unknown', toolUseId: exact ? blockId : null, outputId: found.length === 1 ? blockId : null });
               }
               if (block.name === 'Skill' && typeof inp.skill === 'string') skillsInvoked.add(bareName(inp.skill));
               // Claude Code subagents can deliver their final report through a hand-back tool instead of text.
@@ -1626,8 +1681,9 @@ export function parseSingleTranscript(rawContent, filePath) {
           tur && typeof tur === 'object' && typeof tur.agentId === 'string' && tur.agentId ? tur.agentId : null;
         const isError = block.is_error === true;
         // A call denied by a PreToolUse hook (such as the Bibman run guard) was never executed.
-        const blocked = isError && HOOK_DENIAL_RE.test(toolResultText(block.content));
-        claudeToolResults.set(block.tool_use_id, { agentId, isError, blocked });
+        const text = toolResultText(block.content);
+        const blocked = isError && HOOK_DENIAL_RE.test(text);
+        claudeToolResults.set(block.tool_use_id, { agentId, isError, blocked, text });
       }
       continue;
     }
@@ -1703,6 +1759,9 @@ export function parseSingleTranscript(rawContent, filePath) {
     for (const call of engineCalls) {
       const res = call.toolUseId ? claudeToolResults.get(call.toolUseId) : undefined;
       if (res) call.status = res.isError ? 'error' : 'ok';
+      const out = call.outputId ? claudeToolResults.get(call.outputId) : undefined;
+      const verdict = out && !out.blocked ? engineOutputStatus(call, out.text) : null;
+      if (verdict) call.status = verdict;
     }
   }
 
