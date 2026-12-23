@@ -88,16 +88,21 @@ The scenarios v0.3.0 left untested ran on Claude Code and passed. Costs are esti
 
 Found in this round:
 
-- **Fixed: the run guard ignored Claude Code's PowerShell tool.** On Windows, a preflight typed there did not start the guard, and `git` was not blocked. Covered by tests; not yet run live.
+- **Fixed: the run guard ignored Claude Code's PowerShell tool.** On Windows, a preflight typed there did not start the guard, and `git` was not blocked. Confirmed live on the e7648d7 build (below).
 - **Fixed: text in a heredoc could start a run.** Writing a file that contained a preflight command turned the guard on in a session that was not orchestrating.
 - **Fixed: `/telemetry` counted a failed `gate.mjs verify` as passed** when the command hid its exit status (`…; echo $?`). It now reads the gate's verdict.
-- **Fixed: `gate.mjs verify` printed only the exit code of a failed command.** The worker in P2 could not see which law failed. The three engines now print the failing lines. Covered by the conformance suite; not yet run live.
+- **Fixed: `gate.mjs verify` printed only the exit code of a failed command.** The worker in P2 could not see which law failed. The three engines now print the failing lines. Covered by the conformance suite; no live run has reached a failed `verify` with it yet.
+
+Follow-up runs on the e7648d7 build (2026-12-22):
+
+- **Run guard with PowerShell: pass** ($0.78). Every coordinator command went through the PowerShell tool. The preflight started the guard, `git status` was denied during the run, and it ran after `--end-run`.
+- **P2 with an incomplete work packet: `SEALED`, but without a retry** ($1.20). The packet left out two of the three rules. The worker read the frozen laws before editing and passed `verify` on the first attempt, so the gate's new failure lines were not used.
 
 ### Open for the next release
 
 - **Both harnesses:** a real pull request in O6.
 - **Antigravity:** O5, S2 (`--mode deep`) and P2 (a worker retry or an audit that rejects).
-- **Claude Code on Windows:** a run whose preflight and `git` go through the PowerShell tool.
+- **Claude Code:** a `worker-lite` that fails `verify` and corrects itself from the lines the gate prints.
 
 ### Details
 
