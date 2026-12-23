@@ -114,6 +114,8 @@ export interface CommandExecutionResult {
   durationMs: number;
   stdoutTail: string;
   stderrTail: string;
+  /** Only on a failed command: what failed, from its whole output. */
+  failureLines?: string[];
 }
 
 interface BuiltinRuleDef {
@@ -127,6 +129,10 @@ const ENGINE_VERSION = '1.0.0';
 const SCHEMA_VERSION = '1.0';
 const DEFAULT_CMD_TIMEOUT_MS = 120000;
 const OUTPUT_TAIL_CHARS = 4000;
+const MAX_FAILURE_LINES = 12;
+const MAX_FAILURE_LINE_CHARS = 200;
+/** What a line of a failed command's output contains when it says what failed. The same list in every engine. */
+const FAILURE_MARKERS = ['not ok', 'FAIL', '✖', '✗', 'Error', 'error:', 'panicked', 'ETIMEDOUT', 'timed out'];
 const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
 const BUILTIN_PROFILES: Record<string, BuiltinRuleDef[]> = {
@@ -1087,6 +1093,23 @@ function tailText(str: string, maxChars: number): string {
   return str.slice(str.length - maxChars);
 }
 
+/**
+ * The lines of a failed command that say what failed: those with a failure marker, or the last non-empty ones
+ * when none has. They come from the whole output, so a failure early in a long run is not lost with the tail.
+ */
+function failureLinesOf(output: string): string[] {
+  const lines = output.split('\n').map((l) => l.trimEnd()).filter(Boolean);
+  const failed = lines.filter((l) => {
+    const t = l.trimStart();
+    // Passing tests, and TAP fields that repeat the failure without saying anything about it.
+    if (t.startsWith('ok ') || t.startsWith('# Subtest') || t.includes('✔')) return false;
+    if (t.startsWith('name: ') || t === 'error: |-') return false;
+    return FAILURE_MARKERS.some((m) => t.includes(m));
+  });
+  const picked = failed.length > 0 ? failed.slice(0, MAX_FAILURE_LINES) : lines.slice(-MAX_FAILURE_LINES);
+  return picked.map((l) => Array.from(l).slice(0, MAX_FAILURE_LINE_CHARS).join(''));
+}
+
 function isAllowlisted(relPath: string, patterns: string[]): boolean {
   for (const pat of patterns) {
     const normPat = normalizeRelPath(pat);
@@ -1722,7 +1745,8 @@ function cmdVerify(args: string[]): number {
         passed,
         durationMs,
         stdoutTail: tailText(res.stdout || '', OUTPUT_TAIL_CHARS),
-        stderrTail: tailText(errMsg + (res.stderr || ''), OUTPUT_TAIL_CHARS)
+        stderrTail: tailText(errMsg + (res.stderr || ''), OUTPUT_TAIL_CHARS),
+        ...(passed ? {} : { failureLines: failureLinesOf(`${res.stdout || ''}\n${errMsg}${res.stderr || ''}`) })
       });
       if (!passed) {
         commandsReport.status = 'FAIL';
@@ -1833,6 +1857,7 @@ function printVerifySummary(
   }
   for (const c of s.commands.results) {
     lines.push(`     - cmd[${c.name}]: exit=${c.exitCode} (${c.durationMs}ms)`);
+    for (const l of c.failureLines || []) lines.push(`         | ${l}`);
   }
   process.stdout.write(lines.join('\n') + '\n');
 }

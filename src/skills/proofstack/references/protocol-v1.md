@@ -126,7 +126,7 @@ Default `--out` paths:
 
 ### Shield 4 — `commands`
 - If Shields 1–3 failed and `--run-commands-always` is not set: `status = "SKIPPED"`, `skippedReason = "static_gates_failed"`, `results = []`.
-- Otherwise, execute `verifyCommands` sequentially in `cwd` (`shell: true`, default timeout `120000` ms), capturing `name`, `cmd`, `exitCode`, `passed`, `durationMs`, `stdoutTail` (last 4000 chars), `stderrTail` (last 4000 chars).
+- Otherwise, execute `verifyCommands` sequentially in `cwd` (`shell: true`, default timeout `120000` ms), capturing `name`, `cmd`, `exitCode`, `passed`, `durationMs`, `stdoutTail` (last 4000 chars), `stderrTail` (last 4000 chars). A failed command also gets `failureLines`: up to 12 lines, 200 characters each, that say what failed. They are the lines with a failure marker (`not ok`, `FAIL`, `✖`, `✗`, `Error`, `error:`, `panicked`, `ETIMEDOUT`, `timed out`) in the whole output, without passing tests (`ok …`, `# Subtest…`, `✔`) and the TAP lines `name: …` and `error: |-`; or its last non-empty lines when there are none. The text output prints them under the command.
 - Status: `"PASS"` iff all commands exit `0` (including when `verifyCommands` is empty); `"FAIL"` otherwise.
 
 ---

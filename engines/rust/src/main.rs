@@ -30,6 +30,10 @@ const ENGINE_NAME: &str = "rust-gate";
 const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 const DEFAULT_CMD_TIMEOUT_MS: u64 = 120_000;
 const OUTPUT_TAIL_CHARS: usize = 4000;
+const MAX_FAILURE_LINES: usize = 12;
+const MAX_FAILURE_LINE_CHARS: usize = 200;
+/// What a line of a failed command's output contains when it says what failed. The same list in every engine.
+const FAILURE_MARKERS: [&str; 9] = ["not ok", "FAIL", "✖", "✗", "Error", "error:", "panicked", "ETIMEDOUT", "timed out"];
 const EMPTY_TREE_SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 struct BaselineState {
@@ -59,6 +63,7 @@ struct CommandExecResult {
     duration_ms: u128,
     stdout_tail: String,
     stderr_tail: String,
+    failure_lines: Vec<String>,
 }
 
 fn parse_args(args: &[String], boolean_flags: &[&str]) -> Result<ParsedArgs, ConfigError> {
@@ -307,6 +312,33 @@ fn tail_chars(text: &str, max_chars: usize) -> String {
     text.chars().skip(total - max_chars).collect()
 }
 
+/// The lines of a failed command that say what failed: those with a failure marker, or the last non-empty ones
+/// when none has. They come from the whole output, so a failure early in a long run is not lost with the tail.
+fn failure_lines_of(output: &str) -> Vec<String> {
+    let lines: Vec<&str> = output.split('\n').map(|l| l.trim_end()).filter(|l| !l.is_empty()).collect();
+    let failed: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|l| {
+            let t = l.trim_start();
+            // Passing tests, and TAP fields that repeat the failure without saying anything about it.
+            if t.starts_with("ok ") || t.starts_with("# Subtest") || t.contains('✔') {
+                return false;
+            }
+            if t.starts_with("name: ") || t == "error: |-" {
+                return false;
+            }
+            FAILURE_MARKERS.iter().any(|m| t.contains(m))
+        })
+        .collect();
+    let picked: Vec<&str> = if failed.is_empty() {
+        lines[lines.len().saturating_sub(MAX_FAILURE_LINES)..].to_vec()
+    } else {
+        failed.into_iter().take(MAX_FAILURE_LINES).collect()
+    };
+    picked.iter().map(|l| l.chars().take(MAX_FAILURE_LINE_CHARS).collect()).collect()
+}
+
 #[cfg(windows)]
 fn build_shell_command(cmd_str: &str) -> Command {
     use std::os::windows::process::CommandExt;
@@ -340,6 +372,7 @@ fn run_shell_command(cwd: &Path, item: &VerifyCommand) -> CommandExecResult {
                 duration_ms: started.elapsed().as_millis(),
                 stdout_tail: String::new(),
                 stderr_tail: tail_chars(&e.to_string(), OUTPUT_TAIL_CHARS),
+                failure_lines: failure_lines_of(&e.to_string()),
             };
         }
     };
@@ -386,14 +419,16 @@ fn run_shell_command(cwd: &Path, item: &VerifyCommand) -> CommandExecResult {
         stderr_raw.push_str(&format!("\nCommand timed out after {}ms", timeout_ms));
     }
 
+    let passed = exit_code == 0 && !timed_out;
     CommandExecResult {
         name: item.name.clone(),
         cmd: item.cmd.clone(),
         exit_code,
-        passed: exit_code == 0 && !timed_out,
+        passed,
         duration_ms: started.elapsed().as_millis(),
         stdout_tail: tail_chars(&stdout_raw, OUTPUT_TAIL_CHARS),
         stderr_tail: tail_chars(&stderr_raw, OUTPUT_TAIL_CHARS),
+        failure_lines: if passed { Vec::new() } else { failure_lines_of(&format!("{}\n{}", stdout_raw, stderr_raw)) },
     }
 }
 
@@ -1685,7 +1720,7 @@ fn cmd_verify(args: &[String]) -> Result<i32, ConfigError> {
                                 cmd_results
                                     .iter()
                                     .map(|r| {
-                                        JsonValue::Object(vec![
+                                        let mut fields = vec![
                                             ("name".to_string(), JsonValue::Str(r.name.clone())),
                                             ("cmd".to_string(), JsonValue::Str(r.cmd.clone())),
                                             ("exitCode".to_string(), JsonValue::Int(r.exit_code as i64)),
@@ -1693,7 +1728,14 @@ fn cmd_verify(args: &[String]) -> Result<i32, ConfigError> {
                                             ("durationMs".to_string(), JsonValue::Int(r.duration_ms as i64)),
                                             ("stdoutTail".to_string(), JsonValue::Str(r.stdout_tail.clone())),
                                             ("stderrTail".to_string(), JsonValue::Str(r.stderr_tail.clone())),
-                                        ])
+                                        ];
+                                        if !r.passed {
+                                            fields.push((
+                                                "failureLines".to_string(),
+                                                JsonValue::Array(r.failure_lines.iter().map(|l| JsonValue::Str(l.clone())).collect()),
+                                            ));
+                                        }
+                                        JsonValue::Object(fields)
                                     })
                                     .collect(),
                             ),
@@ -1780,6 +1822,9 @@ fn cmd_verify(args: &[String]) -> Result<i32, ConfigError> {
         }
         for c in &cmd_results {
             println!("     - cmd[{}]: exit={} ({}ms)", c.name, c.exit_code, c.duration_ms);
+            for l in &c.failure_lines {
+                println!("         | {}", l);
+            }
         }
     }
 

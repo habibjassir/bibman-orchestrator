@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Changed
+- **A failed `gate.mjs verify` says what failed.** Under each failed command it prints up to 12 lines with the failing checks, taken from the whole output, and adds them to the receipt as `failureLines`. Before, it gave only the exit code. The Node, TypeScript and Rust engines do the same.
 - **Role settings follow 39 measured runs in Claude Code ([budgets](docs/budgets.md)).**
   - `verifier` runs at the session's effort again: at `low` it sometimes gave the wrong cause for a failure.
   - `security-scout` runs at `high` effort: lower effort missed a real bug.
