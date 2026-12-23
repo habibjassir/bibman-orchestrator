@@ -6,7 +6,7 @@ Every release, release candidates included, is tested on every harness it ships 
 
 | Check | Command | Expected |
 |---|---|---|
-| Full suite | `node --test build/build.test.mjs tests/*.test.mjs packaging/homebrew/render-formula.test.mjs engines/conformance/run-conformance.mjs engines/ts/gate.test.ts` | 0 failures |
+| Full suite | `node --test build/build.test.mjs tests/*.test.mjs packaging/homebrew/render-formula.test.mjs packaging/release/pending-binaries.test.mjs engines/conformance/run-conformance.mjs engines/ts/gate.test.ts` | 0 failures |
 | Bundles validate | `node build/build.mjs bundle --target <claude\|antigravity\|agents> --dry-run` | exit 0 for each target |
 | Doctor on each built bundle | `node dist/<target>/scripts/doctor.mjs --roles explorer,implementer,reviewer,verifier,security-scout,security-auditor,lawgiver,worker-lite,formal-auditor` (`.agents/scripts/` for `agents`) | `OK` or `OK_HARNESS_NOT_DETECTED` |
 | Release zips | The release workflow on the tag, or `workflow_dispatch` on `develop` | three zips, attested |

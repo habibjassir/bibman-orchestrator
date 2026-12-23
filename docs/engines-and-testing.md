@@ -114,10 +114,13 @@ engines/
         └── sha256.rs            # FIPS 180-4 SHA-256 implementation
 
 packaging/
-└── homebrew/
-    ├── proofstack-gate.rb       # Homebrew formula building Rust CLI from source
-    ├── render-formula.mjs       # Deterministic formula renderer
-    └── render-formula.test.mjs  # Renderer unit & CLI tests
+├── homebrew/
+│   ├── proofstack-gate.rb       # Homebrew formula building Rust CLI from source
+│   ├── render-formula.mjs       # Deterministic formula renderer
+│   └── render-formula.test.mjs  # Renderer unit & CLI tests
+└── release/
+    ├── pending-binaries.mjs     # Decides if a release can go out while a gate binary is missing
+    └── pending-binaries.test.mjs
 
 tests/
 ├── security-audit.test.mjs      # Pre-scanner rules, masking, --diff & Proofstack blueprint tests
@@ -156,6 +159,7 @@ node --test tests/security-audit.test.mjs
 
 # Homebrew formula renderer unit & CLI tests
 node --test packaging/homebrew/render-formula.test.mjs
+node --test packaging/release/pending-binaries.test.mjs
 
 # Rust unit tests & release binary conformance
 cargo test --manifest-path engines/rust/Cargo.toml

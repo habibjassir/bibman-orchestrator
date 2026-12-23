@@ -45,6 +45,7 @@ node --test build/build.test.mjs
 node --test tests/telemetry.test.mjs
 node --test tests/security-audit.test.mjs
 node --test packaging/homebrew/render-formula.test.mjs
+node --test packaging/release/pending-binaries.test.mjs
 ```
 
 If you modify `engines/rust/` or `engines/conformance/`, also verify the Rust crate:
