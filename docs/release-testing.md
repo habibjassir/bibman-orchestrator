@@ -112,6 +112,10 @@ Antigravity, development build `87f580d` (2026-12-23):
 - **P2: pass, with the retry.** The first `verify` failed and printed `not ok 3 - parts differ by at most one cent` and `not ok 4 - larger parts come first`. The worker's fix covered both, the second `verify` passed, and the audit ended `SEALED`.
 - **Fixed: `/telemetry` missed signals on Antigravity.** It did not see verdicts sent with `send_message` before a closing sentence, and took a `REFUSED` step of `ship.mjs` as passed when `Pop-Location` followed it.
 
+### Status at v0.3.1 (2026-12-23)
+
+v0.3.1 ships with every scenario of the matrix passed on Claude Code and Antigravity, apart from those marked N/A in the table above. O5, a real pull request in O6, S2 and P2, not tested at v0.3.0, passed on both.
+
 ### Open for the next release
 
 Every scenario has run on both harnesses. Optional: a first live run of the `.agents/` bundle.

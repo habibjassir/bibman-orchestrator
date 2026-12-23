@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-23
+
+A maintenance release. Update if you use Claude Code on Windows, where the run guard did not cover PowerShell, or if `/orchestrator` merges worktrees, where a local `develop` or `main` could be deleted.
+
 ### Changed
 - **A failed `gate.mjs verify` says what failed.** Under each failed command it prints up to 12 lines with the failing checks, taken from the whole output, and adds them to the receipt as `failureLines`. Before, it gave only the exit code. The Node, TypeScript and Rust engines do the same.
 - **Role settings follow 39 measured runs in Claude Code ([budgets](docs/budgets.md)).**
