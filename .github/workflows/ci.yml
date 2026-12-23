@@ -52,6 +52,9 @@ jobs:
       - name: Run Homebrew formula renderer tests
         run: node --test packaging/homebrew/render-formula.test.mjs
 
+      - name: Run release publishing tests
+        run: node --test packaging/release/pending-binaries.test.mjs
+
   detect-rust-changes:
     name: Detect Rust Engine Changes
     runs-on: ubuntu-latest
