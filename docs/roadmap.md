@@ -42,6 +42,7 @@ Planned capabilities and engine implementations for the skills pack.
    - done: the release test matrix (automated checks, live scenarios per harness, how results are recorded);
    - done: live Antigravity pass of the matrix (`H1`, `O1`, `O3`, `O4`, `O6` dry-run, `N1`, `N2`, `N3`, `M1`, `G1`, `S1`, `P1`, `T1`);
    - done: README update and stable `v0.3.0` release.
+   - done: `v0.3.1`, with every scenario of the matrix run on Claude Code and Antigravity.
 5. **ADR 004 (to write): evaluation and durable runs.** Not decided yet:
    - an evaluation suite of tasks with expected results, so a skill change can be judged better or worse (Claude Code's `claude plugin eval` is a candidate);
    - a side-by-side run of the same task on two models to measure the quality cost of cheaper agents;
