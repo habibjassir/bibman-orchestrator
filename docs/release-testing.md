@@ -99,6 +99,11 @@ Follow-up runs on the e7648d7 build (2026-12-22):
 - **P2 with an incomplete work packet: `SEALED`, but without a retry** ($1.20). The packet left out two of the three rules. The worker read the frozen laws before editing and passed `verify` on the first attempt, so the gate's new failure lines were not used.
 - **O6 with a real pull request: pass** ($0.94), in a private test repository. Two parallel implementers and a reviewer (`APPROVE`), then `ship.mjs` created the branch from `develop`, made one commit with the four planned files, pushed it and opened the pull request to `develop`. `main` and `develop` did not move, the commit used the configured identity and a UTC date, and the texts carried no attribution line.
 
+Claude Code, guard scenarios repeated on the e7648d7 build (2026-12-23), because the guard changed after their first pass:
+
+- **N2, G1 and G2: pass** ($0.77). The guard denied a coordinator edit, `git status`, a `general-purpose` launch, an undeclared `verifier`, an implementer brief without Owned Files, and an implementer edit outside them. A reviewer launched with `model: "haiku"` ran on its table model, Sonnet.
+- **G3: pass** ($1.17). The guard denied `worker-lite` edits to the frozen law and to a file outside `ownedFiles`. The gate never reported `TAMPERED`. The worker ran `verify` before fixing anything, saw the three failing laws in the gate's output, passed on the second attempt, and the audit ended `SEALED`.
+
 Antigravity, development build `87f580d` (2026-12-23):
 
 - **O6 with a real pull request: pass.** Two parallel implementers and a reviewer (`APPROVE`), then `ship.mjs` made one commit with the four planned files, pushed it and opened the pull request to `develop` in the private test repository. The first `push` and `pr` were `REFUSED` by Antigravity's command sandbox, and the same steps passed outside it.
@@ -109,10 +114,7 @@ Antigravity, development build `87f580d` (2026-12-23):
 
 ### Open for the next release
 
-Every scenario has run on both harnesses. Optional:
-
-- **Claude Code:** a `worker-lite` that corrects itself from the gate's failure lines (seen on Antigravity).
-- **`.agents/` bundle:** a first live run.
+Every scenario has run on both harnesses. Optional: a first live run of the `.agents/` bundle.
 
 ### Details
 
