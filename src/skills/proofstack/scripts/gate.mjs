@@ -52,6 +52,10 @@ const ENGINE_VERSION = '1.0.0';
 const SCHEMA_VERSION = '1.0';
 const DEFAULT_CMD_TIMEOUT_MS = 120000;
 const OUTPUT_TAIL_CHARS = 4000;
+const MAX_FAILURE_LINES = 12;
+const MAX_FAILURE_LINE_CHARS = 200;
+/** What a line of a failed command's output contains when it says what failed. The same list in every engine. */
+const FAILURE_MARKERS = ['not ok', 'FAIL', '✖', '✗', 'Error', 'error:', 'panicked', 'ETIMEDOUT', 'timed out'];
 const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
 /** @type {Record<string, Array<{ id: string, pattern: string, description: string }>>} */
@@ -1174,6 +1178,25 @@ function tailText(str, maxChars) {
 }
 
 /**
+ * The lines of a failed command that say what failed: those with a failure marker, or the last non-empty ones
+ * when none has. They come from the whole output, so a failure early in a long run is not lost with the tail.
+ * @param {string} output
+ * @returns {string[]}
+ */
+function failureLinesOf(output) {
+  const lines = output.split('\n').map((l) => l.trimEnd()).filter(Boolean);
+  const failed = lines.filter((l) => {
+    const t = l.trimStart();
+    // Passing tests, and TAP fields that repeat the failure without saying anything about it.
+    if (t.startsWith('ok ') || t.startsWith('# Subtest') || t.includes('✔')) return false;
+    if (t.startsWith('name: ') || t === 'error: |-') return false;
+    return FAILURE_MARKERS.some((m) => t.includes(m));
+  });
+  const picked = failed.length > 0 ? failed.slice(0, MAX_FAILURE_LINES) : lines.slice(-MAX_FAILURE_LINES);
+  return picked.map((l) => Array.from(l).slice(0, MAX_FAILURE_LINE_CHARS).join(''));
+}
+
+/**
  * @param {string} relPath
  * @param {string[]} patterns
  * @returns {boolean}
@@ -1793,7 +1816,7 @@ function cmdVerify(args) {
     ownership.status === 'CLEAN' &&
     antiCheat.status === 'CLEAN';
 
-  /** @type {{ status: 'PASS' | 'FAIL' | 'SKIPPED', skippedReason: string | null, results: Array<{ name: string, cmd: string, exitCode: number, passed: boolean, durationMs: number, stdoutTail: string, stderrTail: string }> }} */
+  /** @type {{ status: 'PASS' | 'FAIL' | 'SKIPPED', skippedReason: string | null, results: Array<{ name: string, cmd: string, exitCode: number, passed: boolean, durationMs: number, stdoutTail: string, stderrTail: string, failureLines?: string[] }> }} */
   const commandsReport = {
     status: 'PASS',
     skippedReason: null,
@@ -1825,7 +1848,8 @@ function cmdVerify(args) {
         passed,
         durationMs,
         stdoutTail: tailText(res.stdout || '', OUTPUT_TAIL_CHARS),
-        stderrTail: tailText(errMsg + (res.stderr || ''), OUTPUT_TAIL_CHARS)
+        stderrTail: tailText(errMsg + (res.stderr || ''), OUTPUT_TAIL_CHARS),
+        ...(passed ? {} : { failureLines: failureLinesOf(`${res.stdout || ''}\n${errMsg}${res.stderr || ''}`) })
       });
       if (!passed) {
         commandsReport.status = 'FAIL';
@@ -1920,6 +1944,7 @@ function printVerifySummary(proof, outAbs, cwd) {
   }
   for (const c of s.commands.results) {
     lines.push(`     - cmd[${c.name}]: exit=${c.exitCode} (${c.durationMs}ms)`);
+    for (const l of c.failureLines || []) lines.push(`         | ${l}`);
   }
   process.stdout.write(lines.join('\n') + '\n');
 }

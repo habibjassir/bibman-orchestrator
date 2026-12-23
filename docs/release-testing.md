@@ -91,7 +91,7 @@ Found in this round:
 - **Fixed: the run guard ignored Claude Code's PowerShell tool.** On Windows, a preflight typed there did not start the guard, and `git` was not blocked. Covered by tests; not yet run live.
 - **Fixed: text in a heredoc could start a run.** Writing a file that contained a preflight command turned the guard on in a session that was not orchestrating.
 - **Fixed: `/telemetry` counted a failed `gate.mjs verify` as passed** when the command hid its exit status (`…; echo $?`). It now reads the gate's verdict.
-- **Open: `gate.mjs verify` prints only the exit code of a failed command.** The worker in P2 could not see which law failed and ran the tests on its own.
+- **Fixed: `gate.mjs verify` printed only the exit code of a failed command.** The worker in P2 could not see which law failed. The three engines now print the failing lines. Covered by the conformance suite; not yet run live.
 
 ### Open for the next release
 

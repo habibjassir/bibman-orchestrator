@@ -445,6 +445,39 @@ describe('Proofstack Protocol v1 — CLI Conformance', () => {
     assert.match(proof.shields.commands.results[0].stderrTail, /boom-err/);
   });
 
+  it('Shield 4: says which checks failed, from the whole output, and nothing extra for a passing command', () => {
+    const noisy = [
+      "console.log('ok 1 - rejects Error');",
+      "console.log('not ok 2 - LAW-01: split(100, 3)');",
+      "console.log('  error: expected 34, got 33  ');",
+      "console.log('  error: |-');",
+      "console.log('  name: AssertionError');",
+      "for (let i = 0; i < 2000; i += 1) console.log('filler line ' + i);",
+      'process.exit(1);'
+    ].join('\n');
+    const quiet = "for (let i = 1; i <= 30; i += 1) console.log('step ' + i); process.exit(1);";
+    const repo = createTempGitRepo({ 'src/impl.js': 'export const ok = true;\n', 'noisy.mjs': noisy, 'quiet.mjs': quiet });
+    const node = `"${process.execPath}"`;
+    const { lawsPath } = freezeSpec(repo, {
+      taskId: 'cmd-lines-01',
+      profiles: ['generic'],
+      lawFiles: [],
+      ownedFiles: ['src/impl.js'],
+      verifyCommands: [
+        { name: 'noisy', cmd: `${node} noisy.mjs` },
+        { name: 'quiet', cmd: `${node} quiet.mjs` },
+        { name: 'fine', cmd: `${node} -e "console.log(1)"` }
+      ]
+    });
+    const [a, b, c] = JSON.parse(runEngine(['verify', '--laws', lawsPath, '--json'], repo).stdout).shields.commands.results;
+    assert.deepEqual(a.failureLines, ['not ok 2 - LAW-01: split(100, 3)', '  error: expected 34, got 33']);
+    assert.deepEqual(b.failureLines, Array.from({ length: 12 }, (_, i) => `step ${i + 19}`));
+    assert.equal(c.failureLines, undefined);
+    const text = runEngine(['verify', '--laws', lawsPath], repo).stdout;
+    assert.match(text, /cmd\[noisy\]: exit=1 \(\d+ms\)\r?\n {9}\| not ok 2 - LAW-01: split\(100, 3\)\r?\n {9}\| {3}error: expected 34, got 33/);
+    assert.doesNotMatch(text, /rejects Error/);
+  });
+
   it('Freshness: check-receipt detects post-verify edits to ownedFiles or laws manifest', () => {
     const repo = createTempGitRepo({
       'laws/law.js': 'export const ok = true;\n',

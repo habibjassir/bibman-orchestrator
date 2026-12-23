@@ -52,7 +52,7 @@ Planned capabilities and engine implementations for the skills pack.
    - done in Claude Code and Antigravity: one guard core with an adapter per harness. Both bundles allow only the roles the preflight declared, set each launch's model from the doctor's table, and block coordinator edits outside `.bibman/` and coordinator `git`/`gh`; Claude Code also keeps `implementer` and `worker-lite` edits inside their owned files;
    - done: `maxTurns` derived from the budgets (one turn is one step, measured), project instructions skipped for `explorer`, `verifier` and `security-scout`, and the zero-token repo map `repo-map.mjs`;
    - done (increment 5): the Antigravity calibration runs and the Claude Code re-measure of the read-only roles are in [budgets](budgets.md). `explorer` keeps `effort: low`, `verifier` runs at the session's effort, `security-scout` at `high`, and the repo map is written only when a slice cannot be located.
-   - next: `gate.mjs verify` prints the end of a failed command's output, in the three engines, so `worker-lite` sees which law failed instead of guessing or re-running the tests.
+   - done: a failed `verify` command says which checks failed, in the three gate engines, so `worker-lite` does not retry blindly.
 7. **Harden `build.mjs`:**
    - check that no `gate.mjs` or script path is left unrewritten after copying skills;
    - fail clearly when `--engine rust` is used for a bundle that does not ship the `proofstack-gate` binary;
