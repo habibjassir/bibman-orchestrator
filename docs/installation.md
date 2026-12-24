@@ -72,27 +72,28 @@ node build/build.mjs bundle --target agents --config bibman.config.json
 
 ---
 
-## 5. Portable Multi-Provider Installer (`build/build.mjs`)
+## 5. Building From Source (`build/build.mjs`)
 
-Use [build/build.mjs](../build/build.mjs) to package skills, `.gitignore` rules (`.proofstack/`), model-tier presets, rewritten gate commands, and gate engine bindings (`node`, `ts`, `rust`) for any target layout:
+The release zips are the main way to install. Use [build/build.mjs](../build/build.mjs) to build the same bundles with other models or skills (`bundle`), or to copy the skills into a project (`install`):
 
 ```bash
 # List all built-in model presets
 node build/build.mjs list-presets --json
 
+# Build the Antigravity plugin into its plugins folder
+node build/build.mjs bundle --target antigravity --out ~/.gemini/config/plugins/bibman-orchestrator
+
 # Install dual layout (.claude/ + .agents/skills/) with OpenAI tiers and TypeScript gate engine
 node build/build.mjs install --dest /path/to/your-project --target dual --preset openai --engine ts
-
-# Generate a standalone Antigravity plugin bundle locally
-node build/build.mjs install --dest ~/.gemini/config/plugins/bibman-orchestrator --target antigravity
 ```
 
 ### Supported Targets & Engines
 
 | Flag | Values | Output |
 | :--- | :--- | :--- |
-| `--target` | `claude`, `open-skills`, `dual`, `antigravity` | `.claude/`, `.agents/skills/` + `.agents/roles.json`, both, or standalone plugin bundle |
-| `--engine` | `node`, `ts`, `rust` | `skills/proofstack/scripts/gate.mjs`, `gate.ts`, or `proofstack-gate` |
+| `bundle --target` | `claude`, `antigravity`, `agents` | One self-contained bundle in `dist/<target>` or `--out` |
+| `install --target` | `claude`, `open-skills`, `dual`, `antigravity` | `.claude/`, `.agents/skills/` + `.agents/roles.json`, both, or the Antigravity plugin |
+| `--engine` | `node`, `ts`, `rust` | `skills/proofstack/scripts/gate.mjs`, `gate.ts`, or `proofstack-gate` from the PATH (project layouts only) |
 | `--preset` | `default`, `antigravity`, `tiered-strict`, `openai`, `local-oss`, `open-weights`, `abstract` | Maps `highTier`, `lowTier`, and `readOnly` models across agents |
 
 See [build/README.md](../build/README.md) and [harness-adapters.md](../src/skills/proofstack/references/harness-adapters.md) for full CLI flags, per-tier model overrides (`--high-model`, `--low-model`, `--readonly-model`), and `.agents/roles.json` schema details.

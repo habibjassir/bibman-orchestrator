@@ -60,7 +60,7 @@ Use `build/build.mjs` and `src/presets.json` to package `claude`, `open-skills`,
 ```bash
 node build/build.mjs list-presets --json
 node build/build.mjs install --dest /path/to/project --target open-skills --preset openai --engine ts
-node build/build.mjs install --dest ~/.gemini/config/plugins/bibman-orchestrator --target antigravity
+node build/build.mjs bundle --target antigravity --out ~/.gemini/config/plugins/bibman-orchestrator
 ```
 
 See `build/README.md` for all flags and `.agents/roles.json` schema details.

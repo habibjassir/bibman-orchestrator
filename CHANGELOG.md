@@ -6,7 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- **`build.mjs` refuses `--engine rust` for bundles.** It built a bundle that called `proofstack-gate` without including it, and the doctor reported `OK`. Project installs still accept it, and say that the binary must be on the PATH.
+- **`build.mjs` checks script paths before writing.** `bundle` and `install` stop with the list of paths when a skill or agent points to a script that the layout does not have.
+
+### Removed
+- **Two unused exports of `build.mjs`:** `rewriteAgentFrontmatterModel` and `rewriteAgentFrontmatterForAntigravity`.
+
 ### Fixed
+- **A `bundle` with invalid options keeps the previous output.** It deleted the folder before checking them.
 - **The Homebrew formula can be installed.** It pointed to v0.1.0 with a placeholder checksum. It now builds v0.3.1, and the [install steps](docs/signing-and-verification.md) use a local tap.
 
 ## [0.3.1] - 2026-12-23

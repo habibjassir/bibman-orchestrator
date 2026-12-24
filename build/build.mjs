@@ -32,7 +32,6 @@ const DIST_ROOT = path.join(REPO_ROOT, 'dist');
 const VALID_TARGETS = new Set(['claude', 'open-skills', 'dual', 'antigravity']);
 /** Bundle targets for `build.mjs bundle`; each maps to one self-contained harness bundle. */
 const VALID_BUNDLE_TARGETS = new Set(['claude', 'antigravity', 'agents']);
-const VALID_ACCESS = new Set(['read-only', 'read-only-exec', 'owned-write', 'law-write']);
 const VALID_TIERS = new Set(['highTier', 'midTier', 'lowTier', 'readOnly']);
 /**
  * Claude Code `maxTurns` from a role's step budget (ADR 005, D2). One turn is one model response, the same unit
@@ -56,21 +55,26 @@ const PLUGIN_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SEMVER_RE =
   /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
 
-/** @type {Record<string, readonly string[]>} */
-const ANTIGRAVITY_TOOLS_BY_ACCESS = {
-  'read-only': ['read_file'],
-  'read-only-exec': ['read_file', 'run_command'],
-  'owned-write': ['read_file', 'write_file', 'edit_file', 'run_command'],
-  'law-write': ['read_file', 'write_file', 'edit_file', 'run_command']
-};
+const CLAUDE_WRITE = { tools: ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash'], disallowedTools: [] };
+const ANTIGRAVITY_WRITE = { tools: ['read_file', 'write_file', 'edit_file', 'run_command'] };
 
-/** @type {Record<string, { tools: readonly string[], disallowedTools: readonly string[] }>} */
-const CLAUDE_TOOLS_BY_ACCESS = {
-  'read-only': { tools: ['Read', 'Grep', 'Glob'], disallowedTools: ['Write', 'Edit', 'NotebookEdit', 'Bash'] },
-  'read-only-exec': { tools: ['Read', 'Grep', 'Glob', 'Bash'], disallowedTools: ['Write', 'Edit', 'NotebookEdit'] },
-  'owned-write': { tools: ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash'], disallowedTools: [] },
-  'law-write': { tools: ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash'], disallowedTools: [] }
+/**
+ * Native tools of each access level, per harness: the only place that maps `access` to tool names.
+ * @type {Record<string, { claude: { tools: string[], disallowedTools: string[] }, antigravity: { tools: string[] } }>}
+ */
+export const TOOLS_BY_ACCESS = {
+  'read-only': {
+    claude: { tools: ['Read', 'Grep', 'Glob'], disallowedTools: ['Write', 'Edit', 'NotebookEdit', 'Bash'] },
+    antigravity: { tools: ['read_file'] }
+  },
+  'read-only-exec': {
+    claude: { tools: ['Read', 'Grep', 'Glob', 'Bash'], disallowedTools: ['Write', 'Edit', 'NotebookEdit'] },
+    antigravity: { tools: ['read_file', 'run_command'] }
+  },
+  'owned-write': { claude: CLAUDE_WRITE, antigravity: ANTIGRAVITY_WRITE },
+  'law-write': { claude: CLAUDE_WRITE, antigravity: ANTIGRAVITY_WRITE }
 };
+const VALID_ACCESS = new Set(Object.keys(TOOLS_BY_ACCESS));
 
 class ConfigError extends Error {
   /** @param {string} message */
@@ -321,74 +325,6 @@ function splitAgentFrontmatter(markdownContent) {
 }
 
 /**
- * Rewrite only the `model:` field inside YAML frontmatter of an agent markdown file.
- * @param {string} markdownContent
- * @param {string} newModel
- * @returns {string}
- */
-export function rewriteAgentFrontmatterModel(markdownContent, newModel) {
-  if (!newModel || !newModel.trim()) {
-    throw new ConfigError('Replacement model identifier cannot be empty.');
-  }
-  const { eol, frontmatter, body } = splitAgentFrontmatter(markdownContent);
-  let replaced = false;
-  for (let i = 0; i < frontmatter.length; i++) {
-    if (/^model:\s*/.test(frontmatter[i])) {
-      frontmatter[i] = `model: ${newModel.trim()}`;
-      replaced = true;
-      break;
-    }
-  }
-  if (!replaced) {
-    throw new ConfigError('Agent frontmatter is missing a "model:" field.');
-  }
-  return ['---', ...frontmatter, '---', ...body].join(eol);
-}
-
-/**
- * Rewrite agent YAML frontmatter tool lists and Claude-only keys into Antigravity's native subagent schema.
- * @param {string} markdownContent
- * @param {string} access
- * @returns {string}
- */
-export function rewriteAgentFrontmatterForAntigravity(markdownContent, access) {
-  if (!Object.prototype.hasOwnProperty.call(ANTIGRAVITY_TOOLS_BY_ACCESS, access)) {
-    throw new ConfigError(`Unknown agent access level "${access}".`);
-  }
-  const nativeTools = ANTIGRAVITY_TOOLS_BY_ACCESS[access];
-  const { eol, frontmatter, body } = splitAgentFrontmatter(markdownContent);
-
-  /** @type {string[]} */
-  const filtered = [];
-  let skipIndentedList = false;
-
-  for (const line of frontmatter) {
-    if (skipIndentedList && /^\s+/.test(line)) {
-      continue;
-    }
-    skipIndentedList = false;
-
-    if (/^(tools|disallowedTools):\s*$/.test(line)) {
-      skipIndentedList = true;
-      continue;
-    }
-    if (/^(tools|disallowedTools|maxTurns|mainAgent|subagent):/.test(line)) {
-      continue;
-    }
-    filtered.push(line);
-  }
-
-  const antigravityFields = [
-    'tools:',
-    ...nativeTools.map((tool) => `  - ${tool}`),
-    'mainAgent: false',
-    'subagent: true'
-  ];
-
-  return ['---', ...filtered, ...antigravityFields, '---', ...body].join(eol);
-}
-
-/**
  * Render a neutral role definition (`src/roles/<role>.md`) as a harness-specific agent file.
  * The neutral frontmatter carries `name`, `description`, `access` and `tier`; it must not declare `tools`,
  * `disallowedTools`, `model`, `effort` or `maxTurns`, which are derived here (`maxTurns` from the role's budget).
@@ -418,7 +354,8 @@ export function renderRoleAgent(neutralMarkdown, opts) {
   for (const key of ['name', 'description', 'access', 'tier']) {
     if (!fields[key]) throw new ConfigError(`Neutral role frontmatter is missing "${key}".`);
   }
-  if (!VALID_ACCESS.has(fields.access)) throw new ConfigError(`Unknown agent access level "${fields.access}".`);
+  const nativeTools = Object.hasOwn(TOOLS_BY_ACCESS, fields.access) ? TOOLS_BY_ACCESS[fields.access] : null;
+  if (!nativeTools) throw new ConfigError(`Unknown agent access level "${fields.access}".`);
   if (!VALID_TIERS.has(fields.tier)) throw new ConfigError(`Unknown tier "${fields.tier}".`);
   if (opts.expected && (opts.expected.access !== fields.access || opts.expected.tier !== fields.tier)) {
     throw new ConfigError(
@@ -429,8 +366,7 @@ export function renderRoleAgent(neutralMarkdown, opts) {
 
   const out = [`name: ${fields.name}`, `description: ${fields.description}`, `model: ${opts.model.trim()}`];
   if (opts.harness === 'claude') {
-    const spec = Object.hasOwn(CLAUDE_TOOLS_BY_ACCESS, fields.access) ? CLAUDE_TOOLS_BY_ACCESS[fields.access] : null;
-    if (!spec) throw new ConfigError(`Unknown agent access level "${fields.access}".`);
+    const spec = nativeTools.claude;
     out.push('tools:', ...spec.tools.map((t) => `  - ${t}`));
     if (spec.disallowedTools.length > 0) {
       out.push('disallowedTools:', ...spec.disallowedTools.map((t) => `  - ${t}`));
@@ -442,11 +378,7 @@ export function renderRoleAgent(neutralMarkdown, opts) {
     }
     if (opts.omitProjectInstructions) out.push('omitClaudeMd: true');
   } else if (opts.harness === 'antigravity') {
-    const agyTools = Object.hasOwn(ANTIGRAVITY_TOOLS_BY_ACCESS, fields.access)
-      ? ANTIGRAVITY_TOOLS_BY_ACCESS[fields.access]
-      : null;
-    if (!agyTools) throw new ConfigError(`Unknown agent access level "${fields.access}".`);
-    out.push('tools:', ...agyTools.map((t) => `  - ${t}`));
+    out.push('tools:', ...nativeTools.antigravity.tools.map((t) => `  - ${t}`));
     out.push('mainAgent: false', 'subagent: true');
   } else {
     throw new ConfigError(`Unknown agent harness "${String(opts.harness)}".`);
@@ -468,7 +400,7 @@ export function rewriteGateCommand(markdownContent, gateCommand) {
   const trimmed = gateCommand.trim();
   const gatePath = trimmed.startsWith('node ') ? trimmed.slice(5).trim() : trimmed;
   return markdownContent.replace(
-    /node skills\/proofstack\/scripts\/gate\.mjs|skills\/proofstack\/scripts\/gate\.mjs/g,
+    /(?<![./a-zA-Z0-9_-])(?:node )?skills\/proofstack\/scripts\/gate\.mjs/g,
     (match) => (match.startsWith('node ') ? trimmed : gatePath)
   );
 }
@@ -492,6 +424,33 @@ export function rewriteSkillScriptPaths(markdownContent, skillRootRel) {
     /(?<![./a-zA-Z0-9_-])(node\s+)?skills\/(?!proofstack\/scripts\/gate\.mjs\b)([a-z0-9-]+)\/scripts\/([a-z0-9-]+\.mjs)/g,
     (_full, nodePrefix, skillName, scriptName) => `${nodePrefix || ''}${cleanRoot}/${skillName}/scripts/${scriptName}`
   );
+}
+
+/**
+ * Script references (`<root>/<skill>/scripts/<file>`) in installed text that do not lead to a file of this install.
+ * A reference is right when it starts at the install's skills root, the file ships with the skill, and a gate path is
+ * the one of the chosen engine. References to a skill that was not selected are checked for their root only.
+ * @param {string} content
+ * @param {{ skillRootRel: string, gateCommand: string, selectedSkills: string[], skillFiles: Set<string> }} opts
+ *   `skillFiles` holds paths relative to the skills root, such as `proofstack/scripts/gate.mjs`
+ * @returns {string[]}
+ */
+export function findBrokenScriptReferences(content, { skillRootRel, gateCommand, selectedSkills, skillFiles }) {
+  const gatePath = gateCommand.replace(/^node /, '');
+  /** @type {Set<string>} */
+  const broken = new Set();
+  for (const m of content.matchAll(/[A-Za-z0-9_./-]*\bskills\/([a-z0-9-]+)\/scripts\/([A-Za-z0-9_-]+\.(?:mjs|ts))\b/g)) {
+    const [ref, skill, file] = m;
+    if (!VALID_INDIVIDUAL_SKILLS.has(skill)) continue;
+    const rel = `${skill}/scripts/${file}`;
+    const isGate = skill === 'proofstack' && /^gate\./.test(file);
+    const ok =
+      ref === `${skillRootRel}/${rel}` &&
+      (!isGate || ref === gatePath) &&
+      (!selectedSkills.includes(skill) || skillFiles.has(rel));
+    if (!ok) broken.add(ref);
+  }
+  return [...broken];
 }
 
 /**
@@ -716,37 +675,14 @@ function parseArgs(args, booleanFlags) {
 }
 
 /**
- * @param {string} srcDir
- * @param {string} dstDir
- * @param {boolean} dryRun
- * @param {string[]} plannedFiles
+ * Files under a folder, relative to it, with forward slashes.
+ * @param {string} dir
+ * @returns {string[]}
  */
-function copyDirTree(srcDir, dstDir, dryRun, plannedFiles) {
-  if (!fs.existsSync(srcDir)) {
-    throw new ConfigError(`Source skill directory missing: ${srcDir}`);
-  }
-  collectFilesRelative(srcDir, dstDir, plannedFiles);
-  if (!dryRun) {
-    fs.mkdirSync(path.dirname(dstDir), { recursive: true });
-    fs.cpSync(srcDir, dstDir, { recursive: true, force: true });
-  }
-}
-
-/**
- * @param {string} srcDir
- * @param {string} dstDir
- * @param {string[]} out
- */
-function collectFilesRelative(srcDir, dstDir, out) {
-  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
-    const s = path.join(srcDir, entry.name);
-    const d = path.join(dstDir, entry.name);
-    if (entry.isDirectory()) {
-      collectFilesRelative(s, d, out);
-    } else {
-      out.push(d);
-    }
-  }
+function listFiles(dir) {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory() ? listFiles(path.join(dir, entry.name)).map((f) => `${entry.name}/${f}`) : [entry.name]
+  );
 }
 
 /**
@@ -780,125 +716,236 @@ function cmdListPresets(args) {
 }
 
 /**
- * Install selected skills into a target skills root and rewrite gate/script paths.
- * @param {{
- *   selectedSkills: string[],
- *   dstSkillsRoot: string,
- *   skillRootRel: string,
- *   engine: string,
- *   gateCommand: string,
+ * One build or install run: the resolved options and the files it writes (only recorded in a dry run).
+ * @typedef {{
+ *   dest: string,
  *   dryRun: boolean,
- *   writtenAbsPaths: string[]
- * }} opts
+ *   engine: string,
+ *   preset: string,
+ *   catalog: PresetsCatalog,
+ *   tiers: TierModels,
+ *   roleModels: Record<string, RoleModel>,
+ *   selectedSkills: string[],
+ *   written: string[],
+ *   agentContents: Map<string, string>
+ * }} BuildRun
  */
-function installSkillsInto({
-  selectedSkills,
-  dstSkillsRoot,
-  skillRootRel,
-  engine,
-  gateCommand,
-  dryRun,
-  writtenAbsPaths
-}) {
-  for (const skillName of selectedSkills) {
-    const srcSkill = path.join(SRC_ROOT, 'skills', skillName);
-    const dstSkill = path.join(dstSkillsRoot, skillName);
-    /** @type {string[]} */
-    const skillFiles = [];
-    copyDirTree(srcSkill, dstSkill, dryRun, skillFiles);
-    writtenAbsPaths.push(...skillFiles);
 
-    if (!dryRun) {
-      for (const absFile of skillFiles) {
-        if (!absFile.endsWith('.md')) continue;
-        const raw = fs.readFileSync(absFile, 'utf8');
-        let rewritten = raw;
-        if (rewritten.includes('skills/proofstack/scripts/gate.mjs')) {
-          rewritten = rewriteGateCommand(rewritten, gateCommand);
-        }
-        rewritten = rewriteSkillScriptPaths(rewritten, skillRootRel);
-        if (rewritten !== raw) {
-          fs.writeFileSync(absFile, rewritten, 'utf8');
-        }
-      }
-    }
-
-    if (skillName === 'proofstack' && engine === 'ts') {
-      const srcTs = path.join(REPO_ROOT, 'engines', 'ts', 'gate.ts');
-      const dstTs = path.join(dstSkill, 'scripts', 'gate.ts');
-      writtenAbsPaths.push(dstTs);
-      if (!dryRun) {
-        fs.mkdirSync(path.dirname(dstTs), { recursive: true });
-        fs.copyFileSync(srcTs, dstTs);
-      }
-    }
-  }
+/**
+ * @param {BuildRun} run
+ * @param {string} dst
+ * @param {string} content
+ */
+function emitText(run, dst, content) {
+  run.written.push(dst);
+  if (run.dryRun) return;
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  fs.writeFileSync(dst, content, 'utf8');
 }
 
 /**
- * Install role agent markdown files into a target agents root with rewritten model and script commands.
- * @param {{
- *   catalog: PresetsCatalog,
- *   selectedSkillSet: Set<string>,
- *   dstAgentsRoot: string,
- *   skillRootRel: string,
- *   tiers: TierModels,
- *   roleModels?: Record<string, RoleModel>,
- *   gateCommand: string,
- *   agentFormat?: 'claude' | 'antigravity',
- *   dryRun: boolean,
- *   writtenAbsPaths: string[],
- *   agentContents?: Map<string, string>
- * }} opts
+ * @param {BuildRun} run
+ * @param {string} dst
+ * @param {unknown} data
  */
-function installAgentsInto({
-  catalog,
-  selectedSkillSet,
-  dstAgentsRoot,
-  skillRootRel,
-  tiers,
-  roleModels,
-  gateCommand,
-  agentFormat = 'claude',
-  dryRun,
-  writtenAbsPaths,
-  agentContents
-}) {
-  for (const [roleName, spec] of Object.entries(catalog.roles)) {
-    if (!selectedSkillSet.has(spec.skill)) continue;
-    const srcAgent = path.join(SRC_ROOT, 'roles', `${roleName}.md`);
-    const dstAgent = path.join(dstAgentsRoot, `${roleName}.md`);
-    const rawAgent = fs.readFileSync(srcAgent, 'utf8');
-    const tierModel =
-      roleModels && Object.hasOwn(roleModels, roleName)
-        ? roleModels[roleName].model
-        : Object.hasOwn(tiers, spec.tier)
-          ? tiers[spec.tier]
-          : 'inherit';
-    const effort =
-      roleModels && Object.hasOwn(roleModels, roleName) && roleModels[roleName].effort
-        ? roleModels[roleName].effort
-        : typeof spec.effort === 'string'
-          ? spec.effort
-          : null;
-    let rewritten = renderRoleAgent(rawAgent, {
-      harness: agentFormat,
-      model: tierModel,
-      effort,
-      maxTurns: maxTurnsFromBudget(spec.budget),
-      omitProjectInstructions: spec.omitProjectInstructions === true,
-      expected: { access: spec.access, tier: spec.tier }
-    });
-    rewritten = rewriteGateCommand(rewritten, gateCommand);
-    rewritten = rewriteSkillScriptPaths(rewritten, skillRootRel);
-    writtenAbsPaths.push(dstAgent);
-    if (agentContents) agentContents.set(dstAgent, rewritten);
-    if (!dryRun) {
-      fs.mkdirSync(path.dirname(dstAgent), { recursive: true });
-      fs.writeFileSync(dstAgent, rewritten, 'utf8');
+function emitJson(run, dst, data) {
+  emitText(run, dst, JSON.stringify(data, null, 2) + '\n');
+}
+
+/**
+ * @param {BuildRun} run
+ * @param {string} src
+ * @param {string} dst
+ */
+function emitCopy(run, src, dst) {
+  run.written.push(dst);
+  if (run.dryRun) return;
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  fs.copyFileSync(src, dst);
+}
+
+/**
+ * Source file of every installed skill file, keyed by its path under the skills root.
+ * @param {string[]} selectedSkills
+ * @param {string} engine
+ * @returns {Map<string, string>}
+ */
+function skillSources(selectedSkills, engine) {
+  /** @type {Map<string, string>} */
+  const files = new Map();
+  for (const skill of selectedSkills) {
+    const srcSkill = path.join(SRC_ROOT, 'skills', skill);
+    if (!fs.existsSync(srcSkill)) throw new ConfigError(`Source skill directory missing: ${srcSkill}`);
+    for (const rel of listFiles(srcSkill)) files.set(`${skill}/${rel}`, path.join(srcSkill, rel));
+  }
+  if (engine === 'ts' && selectedSkills.includes('proofstack')) {
+    files.set('proofstack/scripts/gate.ts', path.join(REPO_ROOT, 'engines', 'ts', 'gate.ts'));
+  }
+  return files;
+}
+
+/**
+ * Install the selected skills, and optionally the role agents, for one skills root. Every text is rendered and its
+ * script references are checked before anything is written.
+ * @param {BuildRun} run
+ * @param {{ skillRootRel: string, agentsRel?: string, agentFormat?: 'claude' | 'antigravity', notesHarness?: string }} opts
+ *   `skillRootRel` and `agentsRel` are relative to the destination; `notesHarness` replaces each skill's neutral
+ *   `references/harness-notes.md` with `src/harness-notes/<harness>/<skill>.md`, so the shared `SKILL.md` stays neutral
+ */
+function writeSkillsAndAgents(run, { skillRootRel, agentsRel, agentFormat = 'claude', notesHarness }) {
+  const gateCommand = resolveGateCommand(run.engine, skillRootRel);
+  const sources = skillSources(run.selectedSkills, run.engine);
+  if (notesHarness) {
+    for (const skill of run.selectedSkills) {
+      const notes = path.join(SRC_ROOT, 'harness-notes', notesHarness, `${skill}.md`);
+      if (fs.existsSync(notes)) sources.set(`${skill}/references/harness-notes.md`, notes);
     }
   }
+  const rewrite = (/** @type {string} */ text) => rewriteSkillScriptPaths(rewriteGateCommand(text, gateCommand), skillRootRel);
+
+  /** @type {Map<string, string>} rendered Markdown, keyed by its path relative to the destination */
+  const texts = new Map();
+  for (const [rel, src] of sources) {
+    if (rel.endsWith('.md')) texts.set(`${skillRootRel}/${rel}`, rewrite(fs.readFileSync(src, 'utf8')));
+  }
+  if (agentsRel) {
+    for (const [role, spec] of Object.entries(run.catalog.roles)) {
+      if (!run.selectedSkills.includes(spec.skill)) continue;
+      const resolved = Object.hasOwn(run.roleModels, role) ? run.roleModels[role] : null;
+      const agent = renderRoleAgent(fs.readFileSync(path.join(SRC_ROOT, 'roles', `${role}.md`), 'utf8'), {
+        harness: agentFormat,
+        model: resolved ? resolved.model : Object.hasOwn(run.tiers, spec.tier) ? run.tiers[spec.tier] : 'inherit',
+        effort: (resolved && resolved.effort) || (typeof spec.effort === 'string' ? spec.effort : null),
+        maxTurns: maxTurnsFromBudget(spec.budget),
+        omitProjectInstructions: spec.omitProjectInstructions === true,
+        expected: { access: spec.access, tier: spec.tier }
+      });
+      const text = rewrite(agent);
+      texts.set(`${agentsRel}/${role}.md`, text);
+      run.agentContents.set(path.join(run.dest, agentsRel, `${role}.md`), text);
+    }
+  }
+
+  const skillFiles = new Set(sources.keys());
+  const broken = [...texts].flatMap(([rel, text]) =>
+    findBrokenScriptReferences(text, { skillRootRel, gateCommand, selectedSkills: run.selectedSkills, skillFiles }).map(
+      (ref) => `${rel} -> ${ref}`
+    )
+  );
+  if (broken.length > 0) {
+    throw new ConfigError(`Script paths that do not exist in the installed layout: ${broken.join('; ')}.`);
+  }
+
+  for (const [rel, src] of sources) {
+    if (!rel.endsWith('.md')) emitCopy(run, src, path.join(run.dest, skillRootRel, rel));
+  }
+  for (const [rel, text] of texts) emitText(run, path.join(run.dest, rel), text);
 }
+
+/**
+ * The resolved role table: `roles.json` in plugin bundles, `.agents/roles.json` in the portable layout.
+ * @param {BuildRun} run
+ * @param {string} dst
+ * @param {string} skillRootRel
+ */
+function writeRolesManifest(run, dst, skillRootRel) {
+  emitJson(run, dst, buildRolesManifest({
+    catalog: run.catalog,
+    skills: run.selectedSkills,
+    engine: run.engine,
+    preset: run.preset,
+    tiers: run.tiers,
+    roleModels: run.roleModels,
+    skillRootRel,
+    gateCommand: run.selectedSkills.includes('proofstack') ? resolveGateCommand(run.engine, skillRootRel) : null
+  }));
+}
+
+/**
+ * @param {string} name file in `src/manifests/`
+ * @param {string} label
+ * @param {Record<string, unknown>} [extra]
+ * @returns {Record<string, any>}
+ */
+function readPluginManifest(name, label, extra = {}) {
+  const manifest = { ...readJsonConfig(path.join(SRC_ROOT, 'manifests', name), label), ...extra };
+  const check = validatePluginManifest(manifest);
+  if (!check.valid) throw new ConfigError(`Invalid plugin manifest: ${check.errors.join('; ')}`);
+  return manifest;
+}
+
+/** @param {BuildRun} run */
+function writeClaudeProject(run) {
+  writeSkillsAndAgents(run, { skillRootRel: '.claude/skills', agentsRel: '.claude/agents' });
+}
+
+/** @param {BuildRun} run */
+function writeOpenSkills(run) {
+  writeSkillsAndAgents(run, { skillRootRel: '.agents/skills' });
+  writeRolesManifest(run, path.join(run.dest, '.agents', 'roles.json'), '.agents/skills');
+}
+
+/** @param {BuildRun} run */
+function writeClaudePlugin(run) {
+  const manifest = readPluginManifest('claude.plugin.json', 'Claude plugin manifest');
+  // The bundle is its own marketplace (ADR 001, D1-a): `/plugin marketplace add <folder>` then install.
+  const marketplace = readJsonConfig(path.join(SRC_ROOT, 'manifests', 'claude.marketplace.json'), 'Claude marketplace manifest');
+  if (!Array.isArray(marketplace.plugins) || marketplace.plugins.length !== 1) {
+    throw new ConfigError('Claude marketplace manifest must list exactly one plugin.');
+  }
+  marketplace.plugins[0] = { ...marketplace.plugins[0], name: manifest.name, version: manifest.version };
+
+  writeSkillsAndAgents(run, { skillRootRel: 'skills', agentsRel: 'agents', notesHarness: 'claude' });
+  emitJson(run, path.join(run.dest, '.claude-plugin', 'plugin.json'), manifest);
+  emitJson(run, path.join(run.dest, '.claude-plugin', 'marketplace.json'), marketplace);
+  writeProjectDocs(run, run.dest);
+  writeRolesManifest(run, path.join(run.dest, 'roles.json'), 'skills');
+  writeBundleGuards(run, run.dest, 'claude');
+}
+
+/** @param {BuildRun} run */
+function writeAntigravityPlugin(run) {
+  const manifest = readPluginManifest('antigravity.plugin.json', 'Antigravity plugin manifest', { logo: 'assets/logo.png' });
+  writeSkillsAndAgents(run, { skillRootRel: 'skills', agentsRel: 'agents', agentFormat: 'antigravity', notesHarness: 'antigravity' });
+  emitJson(run, path.join(run.dest, 'plugin.json'), manifest);
+  emitCopy(run, path.join(REPO_ROOT, 'assets', 'logo-dark.png'), path.join(run.dest, 'assets', 'logo.png'));
+  writeProjectDocs(run, run.dest);
+  writeRolesManifest(run, path.join(run.dest, 'roles.json'), 'skills');
+  writeBundleGuards(run, run.dest, 'antigravity');
+}
+
+/**
+ * The `.agents/` bundle keeps the neutral harness notes, since it can run in several harnesses. It is extracted at a
+ * project root, so its docs live under `.agents/` and never overwrite the project's own README or LICENSE.
+ * @param {BuildRun} run
+ */
+function writeAgentsBundle(run) {
+  writeOpenSkills(run);
+  writeProjectDocs(run, path.join(run.dest, '.agents', 'bibman-orchestrator'));
+  writeBundleGuards(run, path.join(run.dest, '.agents'), 'agents');
+}
+
+/**
+ * @param {BuildRun} run
+ * @param {string} dir
+ */
+function writeProjectDocs(run, dir) {
+  for (const name of ['README.md', 'LICENSE']) emitCopy(run, path.join(REPO_ROOT, name), path.join(dir, name));
+}
+
+/**
+ * What each layout writes. A new harness adds its writer here. `bundle` layouts are self-contained: nothing they call
+ * may be missing from them.
+ * @type {Record<string, { bundle: boolean, write: Array<(run: BuildRun) => void> }>}
+ */
+const LAYOUTS = {
+  claude: { bundle: false, write: [writeClaudeProject] },
+  'open-skills': { bundle: false, write: [writeOpenSkills] },
+  dual: { bundle: false, write: [writeClaudeProject, writeOpenSkills] },
+  antigravity: { bundle: true, write: [writeAntigravityPlugin] },
+  'claude-plugin': { bundle: true, write: [writeClaudePlugin] },
+  'agents-bundle': { bundle: true, write: [writeAgentsBundle] }
+};
 
 /**
  * @param {string[]} args
@@ -953,26 +1000,6 @@ function throwIfBundleInvalid(harness, errors) {
 }
 
 /**
- * Replace each skill's harness-neutral `references/harness-notes.md` with the notes for this bundle's harness
- * (`src/harness-notes/<harness>/<skill>.md`), so the shared `SKILL.md` stays harness-neutral. The `.agents/`
- * bundle keeps the neutral copy, since it can run in several harnesses.
- * @param {{ bundleRoot: string, harness: 'claude' | 'antigravity' | 'agents', selectedSkills: string[], dryRun: boolean, writtenAbsPaths: string[] }} opts
- */
-function writeHarnessNotes({ bundleRoot, harness, selectedSkills, dryRun, writtenAbsPaths }) {
-  if (harness === 'agents') return;
-  for (const skill of selectedSkills) {
-    const src = path.join(SRC_ROOT, 'harness-notes', harness, `${skill}.md`);
-    if (!fs.existsSync(src)) continue;
-    const dst = path.join(bundleRoot, 'skills', skill, 'references', 'harness-notes.md');
-    if (!writtenAbsPaths.includes(dst)) writtenAbsPaths.push(dst);
-    if (!dryRun) {
-      fs.mkdirSync(path.dirname(dst), { recursive: true });
-      fs.copyFileSync(src, dst);
-    }
-  }
-}
-
-/**
  * `hooks/hooks.json` of the Claude Code bundle: one PreToolUse hook over agent launches, edits and shell commands.
  * The hook only acts while an orchestration run is active in the session.
  */
@@ -1010,9 +1037,11 @@ const GUARD_MODULES = ['guard-core.mjs', 'guard-state.mjs'];
  * Write the harness marker and the doctor script into a bundle, then validate it.
  * The build fails (exit 2) when a bundle carries another harness's manifest or tool names.
  * A dry run validates the planned file set instead and writes nothing.
- * @param {{ bundleRoot: string, harness: 'claude' | 'antigravity' | 'agents', dryRun: boolean, writtenAbsPaths: string[], agentContents?: Map<string, string> }} opts
+ * @param {BuildRun} run
+ * @param {string} bundleRoot
+ * @param {'claude' | 'antigravity' | 'agents'} harness
  */
-function writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths, agentContents = new Map() }) {
+function writeBundleGuards(run, bundleRoot, harness) {
   const manifest = readJsonConfig(path.join(SRC_ROOT, 'manifests', 'claude.plugin.json'), 'Claude plugin manifest');
   /** @type {string[]} */
   const notes = [];
@@ -1027,31 +1056,20 @@ function writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths, agent
     doctor: 'node scripts/doctor.mjs',
     notes
   };
-  const markerPath = path.join(bundleRoot, BUNDLE_MARKER_FILE);
-  const doctorPath = path.join(bundleRoot, 'scripts', 'doctor.mjs');
-  writtenAbsPaths.push(markerPath, doctorPath);
+  const scripts = path.join(bundleRoot, 'scripts');
+  emitJson(run, path.join(bundleRoot, BUNDLE_MARKER_FILE), marker);
+  emitCopy(run, path.join(SRC_ROOT, 'doctor', 'doctor.mjs'), path.join(scripts, 'doctor.mjs'));
   // Plugin bundles (Claude Code and Antigravity) ship a PreToolUse guard hook backed by the shared guard core (ADR 003, ADR 005).
-  const hookConfigPath = harness === 'claude' ? path.join(bundleRoot, 'hooks', 'hooks.json') : path.join(bundleRoot, 'hooks.json');
-  const hookScriptPath = path.join(bundleRoot, 'scripts', 'bibman-hook.mjs');
-  const guardModules = GUARD_MODULES.map((name) => path.join(bundleRoot, 'scripts', name));
-  const hasHook = harness === 'claude' || harness === 'antigravity';
-  if (hasHook) writtenAbsPaths.push(hookConfigPath, hookScriptPath, ...guardModules);
-  if (dryRun) {
-    throwIfBundleInvalid(harness, validatePlannedBundle(bundleRoot, harness, writtenAbsPaths, agentContents).errors);
-    return;
+  if (harness !== 'agents') {
+    const claude = harness === 'claude';
+    const hooksJson = claude ? path.join(bundleRoot, 'hooks', 'hooks.json') : path.join(bundleRoot, 'hooks.json');
+    emitJson(run, hooksJson, claude ? CLAUDE_HOOKS_CONFIG : ANTIGRAVITY_HOOKS_CONFIG);
+    emitCopy(run, path.join(SRC_ROOT, 'hooks', claude ? 'claude-hook.mjs' : 'antigravity-hook.mjs'), path.join(scripts, 'bibman-hook.mjs'));
+    for (const name of GUARD_MODULES) emitCopy(run, path.join(SRC_ROOT, 'hooks', name), path.join(scripts, name));
   }
-  fs.mkdirSync(path.dirname(doctorPath), { recursive: true });
-  fs.writeFileSync(markerPath, JSON.stringify(marker, null, 2) + '\n', 'utf8');
-  fs.copyFileSync(path.join(SRC_ROOT, 'doctor', 'doctor.mjs'), doctorPath);
-  if (hasHook) {
-    fs.mkdirSync(path.dirname(hookConfigPath), { recursive: true });
-    const hookConfig = harness === 'claude' ? CLAUDE_HOOKS_CONFIG : ANTIGRAVITY_HOOKS_CONFIG;
-    const hookSource = harness === 'claude' ? 'claude-hook.mjs' : 'antigravity-hook.mjs';
-    fs.writeFileSync(hookConfigPath, JSON.stringify(hookConfig, null, 2) + '\n', 'utf8');
-    fs.copyFileSync(path.join(SRC_ROOT, 'hooks', hookSource), hookScriptPath);
-    for (const [i, name] of GUARD_MODULES.entries()) fs.copyFileSync(path.join(SRC_ROOT, 'hooks', name), guardModules[i]);
-  }
-  const { errors } = validateBundle(bundleRoot, harness);
+  const { errors } = run.dryRun
+    ? validatePlannedBundle(bundleRoot, harness, run.written, run.agentContents)
+    : validateBundle(bundleRoot, harness);
   throwIfBundleInvalid(harness, errors);
 }
 
@@ -1071,18 +1089,16 @@ function cmdBundle(args) {
     throw new ConfigError(`bundle requires --target claude|antigravity|agents (received "${bundleTarget || ''}").`);
   }
   const out = path.resolve(flags.out || path.join(DIST_ROOT, bundleTarget));
-  const dryRun = flags['dry-run'] === 'true';
   if (fs.existsSync(out) && fs.readdirSync(out).length > 0) {
     const relToDist = path.relative(DIST_ROOT, out);
     const insideDist = relToDist && !relToDist.startsWith('..') && !path.isAbsolute(relToDist);
     if (!insideDist) {
       throw new ConfigError(`Output folder is not empty and is outside dist/: ${out}`);
     }
-    if (!dryRun) fs.rmSync(out, { recursive: true, force: true });
   }
   const layout = Object.hasOwn(BUNDLE_LAYOUTS, bundleTarget) ? BUNDLE_LAYOUTS[bundleTarget] : null;
   if (!layout) throw new ConfigError(`Unknown bundle target "${bundleTarget}".`);
-  return runInstall({ ...flags, 'no-gitignore': 'true' }, out, layout, bundleTarget);
+  return runInstall({ ...flags, 'no-gitignore': 'true' }, out, layout, bundleTarget, { replaceDest: true });
 }
 
 /**
@@ -1091,26 +1107,30 @@ function cmdBundle(args) {
  * @param {string} dest
  * @param {string} target layout: claude | open-skills | dual | antigravity | claude-plugin | agents-bundle
  * @param {string} displayTarget target name reported back to the caller
+ * @param {{ replaceDest?: boolean }} [opts] `replaceDest` empties the destination, once the options are known to be valid
  * @returns {number}
  */
-function runInstall(flags, dest, target, displayTarget) {
-  const skillsOpt = flags.skills || 'all';
-  const defaultPreset = target === 'antigravity' ? 'antigravity' : 'default';
+function runInstall(flags, dest, target, displayTarget, { replaceDest = false } = {}) {
+  const layout = Object.hasOwn(LAYOUTS, target) ? LAYOUTS[target] : null;
+  if (!layout) throw new ConfigError(`Unknown layout "${target}".`);
   const engine = flags.engine || 'node';
   const dryRun = flags['dry-run'] === 'true';
-  /** @type {Map<string, string>} */
-  const agentContents = new Map();
   const updateGitignore = flags['no-gitignore'] !== 'true';
   const jsonOut = flags.json === 'true';
 
-  const selectedSkills = parseSelectedSkills(skillsOpt);
+  const selectedSkills = parseSelectedSkills(flags.skills || 'all');
   if (!VALID_ENGINES.has(engine)) {
     throw new ConfigError(`Invalid --engine "${engine}". Expected: node, ts, rust.`);
+  }
+  if (engine === 'rust' && layout.bundle) {
+    throw new ConfigError(
+      '--engine rust is not available for bundles: they must work on their own and do not ship the proofstack-gate binary. Use --engine node or ts, or install into a project (--target claude, open-skills or dual) with proofstack-gate on the PATH.'
+    );
   }
 
   const catalog = loadPresets();
   const config = flags.config ? loadProjectConfig(flags.config, catalog) : null;
-  const preset = flags.preset || (config && config.preset) || defaultPreset;
+  const preset = flags.preset || (config && config.preset) || (target === 'antigravity' ? 'antigravity' : 'default');
   const { tiers, roleModels } = resolveRoleModels(catalog, preset, {
     config,
     cliTiers: {
@@ -1121,228 +1141,25 @@ function runInstall(flags, dest, target, displayTarget) {
     }
   });
 
-  const selectedSkillSet = new Set(selectedSkills);
-  /** @type {string[]} */
-  const writtenAbsPaths = [];
-
-  const installClaude = target === 'claude' || target === 'dual';
-  const installOpenSkills = target === 'open-skills' || target === 'dual' || target === 'agents-bundle';
-  const installAntigravity = target === 'antigravity';
-  const installClaudePlugin = target === 'claude-plugin';
-  const isBundle = installAntigravity || installClaudePlugin || target === 'agents-bundle';
-
-  if (installClaudePlugin) {
-    const manifestData = readJsonConfig(path.join(SRC_ROOT, 'manifests', 'claude.plugin.json'), 'Claude plugin manifest');
-    const manifestCheck = validatePluginManifest(manifestData);
-    if (!manifestCheck.valid) {
-      throw new ConfigError(`Invalid plugin manifest: ${manifestCheck.errors.join('; ')}`);
-    }
-    const pluginGateCmd = resolveGateCommand(engine, 'skills');
-    installSkillsInto({
-      selectedSkills,
-      dstSkillsRoot: path.join(dest, 'skills'),
-      skillRootRel: 'skills',
-      engine,
-      gateCommand: pluginGateCmd,
-      dryRun,
-      writtenAbsPaths
-    });
-    installAgentsInto({
-      catalog,
-      selectedSkillSet,
-      dstAgentsRoot: path.join(dest, 'agents'),
-      skillRootRel: 'skills',
-      tiers,
-      roleModels,
-      gateCommand: pluginGateCmd,
-      dryRun,
-      writtenAbsPaths,
-      agentContents
-    });
-    const dstManifest = path.join(dest, '.claude-plugin', 'plugin.json');
-    writtenAbsPaths.push(dstManifest);
-    if (!dryRun) {
-      fs.mkdirSync(path.dirname(dstManifest), { recursive: true });
-      fs.writeFileSync(dstManifest, JSON.stringify(manifestData, null, 2) + '\n', 'utf8');
-    }
-
-    // The bundle is its own marketplace (ADR 001, D1-a): `/plugin marketplace add <folder>` then install.
-    const marketplace = readJsonConfig(path.join(SRC_ROOT, 'manifests', 'claude.marketplace.json'), 'Claude marketplace manifest');
-    if (!Array.isArray(marketplace.plugins) || marketplace.plugins.length !== 1) {
-      throw new ConfigError('Claude marketplace manifest must list exactly one plugin.');
-    }
-    marketplace.plugins[0] = { ...marketplace.plugins[0], name: manifestData.name, version: manifestData.version };
-    const dstMarketplace = path.join(dest, '.claude-plugin', 'marketplace.json');
-    writtenAbsPaths.push(dstMarketplace);
-    if (!dryRun) {
-      fs.writeFileSync(dstMarketplace, JSON.stringify(marketplace, null, 2) + '\n', 'utf8');
-    }
-  }
-
-  if (installClaude) {
-    const claudeGateCmd = resolveGateCommand(engine, '.claude/skills');
-    installSkillsInto({
-      selectedSkills,
-      dstSkillsRoot: path.join(dest, '.claude', 'skills'),
-      skillRootRel: '.claude/skills',
-      engine,
-      gateCommand: claudeGateCmd,
-      dryRun,
-      writtenAbsPaths
-    });
-    installAgentsInto({
-      catalog,
-      selectedSkillSet,
-      dstAgentsRoot: path.join(dest, '.claude', 'agents'),
-      skillRootRel: '.claude/skills',
-      tiers,
-      roleModels,
-      gateCommand: claudeGateCmd,
-      dryRun,
-      writtenAbsPaths,
-      agentContents
-    });
-  }
-
-  if (installOpenSkills) {
-    const openGateCmd = resolveGateCommand(engine, '.agents/skills');
-    installSkillsInto({
-      selectedSkills,
-      dstSkillsRoot: path.join(dest, '.agents', 'skills'),
-      skillRootRel: '.agents/skills',
-      engine,
-      gateCommand: openGateCmd,
-      dryRun,
-      writtenAbsPaths
-    });
-
-    const rolesManifest = buildRolesManifest({
-      catalog,
-      skills: selectedSkills,
-      engine,
-      preset,
-      tiers,
-      roleModels,
-      gateCommand: selectedSkillSet.has('proofstack') ? openGateCmd : null
-    });
-    const rolesPath = path.join(dest, '.agents', 'roles.json');
-    writtenAbsPaths.push(rolesPath);
-    if (!dryRun) {
-      fs.mkdirSync(path.dirname(rolesPath), { recursive: true });
-      fs.writeFileSync(rolesPath, JSON.stringify(rolesManifest, null, 2) + '\n', 'utf8');
-    }
-  }
-
-  if (installAntigravity) {
-    const srcManifest = path.join(SRC_ROOT, 'manifests', 'antigravity.plugin.json');
-    const dstManifest = path.join(dest, 'plugin.json');
-    const manifestData = JSON.parse(fs.readFileSync(srcManifest, 'utf8'));
-    manifestData.logo = 'assets/logo.png';
-    const manifestCheck = validatePluginManifest(manifestData);
-    if (!manifestCheck.valid) {
-      throw new ConfigError(`Invalid plugin manifest: ${manifestCheck.errors.join('; ')}`);
-    }
-
-    const agyGateCmd = resolveGateCommand(engine, 'skills');
-    installSkillsInto({
-      selectedSkills,
-      dstSkillsRoot: path.join(dest, 'skills'),
-      skillRootRel: 'skills',
-      engine,
-      gateCommand: agyGateCmd,
-      dryRun,
-      writtenAbsPaths
-    });
-    installAgentsInto({
-      catalog,
-      selectedSkillSet,
-      dstAgentsRoot: path.join(dest, 'agents'),
-      skillRootRel: 'skills',
-      tiers,
-      roleModels,
-      gateCommand: agyGateCmd,
-      agentFormat: 'antigravity',
-      dryRun,
-      writtenAbsPaths,
-      agentContents
-    });
-
-    writtenAbsPaths.push(dstManifest);
-    if (!dryRun) {
-      fs.mkdirSync(dest, { recursive: true });
-      fs.writeFileSync(dstManifest, JSON.stringify(manifestData, null, 2) + '\n', 'utf8');
-    }
-
-    for (const [srcRel, dstRel] of [
-      ['README.md', 'README.md'],
-      ['LICENSE', 'LICENSE'],
-      [path.join('assets', 'logo-dark.png'), path.join('assets', 'logo.png')]
-    ]) {
-      const srcFile = path.join(REPO_ROOT, srcRel);
-      const dstFile = path.join(dest, dstRel);
-      writtenAbsPaths.push(dstFile);
-      if (!dryRun) {
-        fs.mkdirSync(path.dirname(dstFile), { recursive: true });
-        fs.copyFileSync(srcFile, dstFile);
-      }
-    }
-  }
-
-  if (installClaudePlugin || target === 'agents-bundle') {
-    // The agents bundle is extracted at a project root, so its docs live under .agents/ and never
-    // overwrite the project's own README or LICENSE.
-    const docsDir = target === 'agents-bundle' ? path.join(dest, '.agents', 'bibman-orchestrator') : dest;
-    for (const name of ['README.md', 'LICENSE']) {
-      const dstFile = path.join(docsDir, name);
-      writtenAbsPaths.push(dstFile);
-      if (!dryRun) {
-        fs.mkdirSync(docsDir, { recursive: true });
-        fs.copyFileSync(path.join(REPO_ROOT, name), dstFile);
-      }
-    }
-  }
-
-  if (isBundle) {
-    const harness = installClaudePlugin ? 'claude' : installAntigravity ? 'antigravity' : 'agents';
-    const bundleRoot = harness === 'agents' ? path.join(dest, '.agents') : dest;
-    writeHarnessNotes({ bundleRoot, harness, selectedSkills, dryRun, writtenAbsPaths });
-    if (harness !== 'agents') {
-      // The resolved role table (tier, model, effort, budget) the doctor and telemetry read at run time (ADR 005).
-      const pluginGate = resolveGateCommand(engine, 'skills');
-      const manifest = buildRolesManifest({
-        catalog,
-        skills: selectedSkills,
-        engine,
-        preset,
-        tiers,
-        roleModels,
-        skillRootRel: 'skills',
-        gateCommand: selectedSkillSet.has('proofstack') ? pluginGate : null
-      });
-      const rolesPath = path.join(bundleRoot, 'roles.json');
-      writtenAbsPaths.push(rolesPath);
-      if (!dryRun) fs.writeFileSync(rolesPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
-    }
-    writeBundleGuards({ bundleRoot, harness, dryRun, writtenAbsPaths, agentContents });
-  }
+  /** @type {BuildRun} */
+  const run = { dest, dryRun, engine, preset, catalog, tiers, roleModels, selectedSkills, written: [], agentContents: new Map() };
+  if (replaceDest && !dryRun) fs.rmSync(dest, { recursive: true, force: true });
+  for (const write of layout.write) write(run);
 
   let gitignoreUpdated = false;
-  if (updateGitignore && !isBundle && selectedSkillSet.has('proofstack')) {
+  if (updateGitignore && !layout.bundle && selectedSkills.includes('proofstack')) {
     const gitignorePath = path.join(dest, '.gitignore');
     const current = fs.existsSync(gitignorePath) ? fs.readFileSync(gitignorePath, 'utf8') : '';
     const next = ensureGitignoreEntry(current, '.proofstack/');
     gitignoreUpdated = next.changed;
-    if (next.changed) {
-      writtenAbsPaths.push(gitignorePath);
-      if (!dryRun) {
-        fs.mkdirSync(dest, { recursive: true });
-        fs.writeFileSync(gitignorePath, next.content, 'utf8');
-      }
-    }
+    if (next.changed) emitText(run, gitignorePath, next.content);
+  }
+  if (engine === 'rust' && selectedSkills.includes('proofstack')) {
+    process.stderr.write('[bibman-build] NOTE: --engine rust runs proofstack-gate from the PATH. This install does not include it.\n');
   }
 
   const relFiles = Array.from(
-    new Set(writtenAbsPaths.map((p) => path.relative(dest, p).replace(/\\/g, '/')))
+    new Set(run.written.map((p) => path.relative(dest, p).replace(/\\/g, '/')))
   ).sort();
 
   const result = {
