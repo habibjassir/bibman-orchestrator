@@ -1,6 +1,6 @@
 # Build: Harness Bundles, Project Installs & Model Presets
 
-`build/build.mjs` turns the neutral source in `src/` ([ADR 001](../docs/decisiones/001-harness-specific-bundles.md)) into one bundle per harness, and can also package `/orchestrator` and `/proofstack` into any repository or plugin bundle using `.claude/`, portable `.agents/skills/` (Open Agent Skills), `dual`, or standalone `antigravity` plugin layouts — with customizable model-provider presets, automatic gate command rewriting, and gate engine selection (`node`, `ts`, `rust`).
+`build/build.mjs` turns the neutral source in `src/` ([ADR 001](../docs/decisiones/001-harness-specific-bundles.md)) into one bundle per harness. That is the main path, and what each release publishes as a zip. For a project that needs the files inside it, `install` copies the skills into `.claude/`, `.agents/skills/` (Open Agent Skills), or both. Both commands take model-provider presets, rewrite the gate command, and select the gate engine.
 
 ---
 
@@ -16,7 +16,8 @@ node build/build.mjs bundle --target agents        # dist/agents: .agents/skills
 
 - Each bundle carries only its own harness manifest and tool names.
 - `--out <dir>` writes elsewhere. An existing non-empty output folder is replaced only inside `dist/`; outside it, the build refuses.
-- `--skills`, `--preset`, the model overrides, `--engine`, `--dry-run`, and `--json` work as in `install`.
+- `--skills`, `--preset`, the model overrides, `--dry-run`, and `--json` work as in `install`.
+- `--engine` takes `node` or `ts`. A bundle must work on its own and does not ship the `proofstack-gate` binary, so `--engine rust` is refused (exit 2).
 
 ### Role Frontmatter and Tool Translation
 
@@ -34,6 +35,7 @@ Antigravity agents get `mainAgent: false` and `subagent: true`. `maxTurns` has n
 
 - **Harness marker:** every bundle carries `bibman-bundle.json` (`harness`, `name`, `version`, `notes`), in the bundle root or in `.agents/` for `agents`.
 - **Build-time validation:** after writing a bundle, the build checks that it holds only its own harness's manifest and tool names, and exits 2 otherwise (`validateBundle` in `src/doctor/doctor.mjs`).
+- **Script paths:** before writing anything, `bundle` and `install` check that every `skills/<skill>/scripts/<file>` path in the skills, notes and agents exists in the layout and matches the chosen gate engine. Otherwise they exit 2 and list the paths.
 - **Doctor:** `scripts/doctor.mjs` ships in every bundle. It re-runs the validation and compares the bundle's harness with the running one (`--harness`, `CLAUDECODE=1`, or an install path under `.gemini/` or `.claude/`). Statuses: `OK`, `OK_HARNESS_NOT_DETECTED`, `HARNESS_MISMATCH`, `INVALID_BUNDLE`. With `--roles <role,role>` it also checks that those roles are installed and declare a model; the workflow skills run it as their preflight (ADR 003).
 - **Run guard (Claude Code & Antigravity):** Claude Code ships `hooks/hooks.json` and Antigravity ships root `hooks.json`, both running `scripts/bibman-hook.mjs` with `scripts/guard-core.mjs` and `scripts/guard-state.mjs`. The doctor reports either plugin bundle without its hook files as `INVALID_BUNDLE`.
 - **Claude marketplace:** the Claude bundle includes `.claude-plugin/marketplace.json` (marketplace `bibman`, plugin source `./`, version pinned to the plugin manifest).
@@ -90,22 +92,19 @@ node build/build.mjs install --dest /path/to/project --target open-skills --pres
 # Dual layout with local open-weights models
 node build/build.mjs install --dest /path/to/project --target dual --preset local-oss
 
-# Override individual tiers on top of any preset
+# Override individual tiers on top of any preset, with the Rust gate engine already on the PATH
 node build/build.mjs install --dest /path/to/project --target dual --preset default --low-model fast-model-id --engine rust
-
-# Build standalone Antigravity drop-in plugin bundle
-node build/build.mjs install --dest ~/.gemini/config/plugins/bibman-orchestrator --target antigravity --preset antigravity --engine node
 ```
 
 ### Flags
 
 - `--dest <path>`: Target project root or plugin output directory (required).
-- `--target claude|open-skills|dual|antigravity`: Output layout (`claude` default).
+- `--target claude|open-skills|dual|antigravity`: Output layout (`claude` default). `antigravity` writes the same plugin as `bundle --target antigravity`.
 - `--skills all|proofstack|orchestrator|security-audit|telemetry|<csv>`: Which skills to install (`all` default; comma-separated subsets such as `proofstack,security-audit` are also supported).
 - `--preset <name>`: Model-tier preset from `src/presets.json` (`antigravity` default when `--target antigravity`; `default` otherwise).
 - `--config <path>`: Project model config (`bibman.config.json`, see above).
 - `--high-model <id>`, `--mid-model <id>`, `--low-model <id>`, `--readonly-model <id>`: Per-tier overrides. `midTier` falls back to `highTier` when a preset does not declare it.
-- `--engine node|ts|rust`: Gate engine configured for Proofstack (`node` default; `ts` copies `engines/ts/gate.ts` into `proofstack/scripts/gate.ts`).
+- `--engine node|ts|rust`: Gate engine configured for Proofstack (`node` default; `ts` copies `engines/ts/gate.ts` into `proofstack/scripts/gate.ts`; `rust` calls `proofstack-gate` from the PATH, and only project layouts accept it).
 - `--no-gitignore`: Skip appending `.proofstack/` to `<dest>/.gitignore`.
 - `--dry-run`: Preview resolved tiers and target file paths without writing files.
 - `--json`: Machine-readable JSON output.
@@ -161,7 +160,7 @@ When `--target open-skills` or `--target dual` is used, `build.mjs` writes `<des
 
 `build/build.mjs` also exports `validatePluginManifest(manifest)` (pure, side-effect-free validation returning `{ valid, errors }`), invoked automatically during `--target antigravity` packaging to verify `name`, `description`, `version` (SemVer 2.0.0), and optional `displayName`, `license`, `logo`, `author`, `homepage`, `repository`, and `suggestedPrompts` fields.
 
-Agent files are rendered from `src/roles/*.md` with the table above (`renderRoleAgent`). The legacy helpers `rewriteAgentFrontmatterModel` and `rewriteAgentFrontmatterForAntigravity` remain exported for already-rendered Claude-format agents.
+Agent files are rendered from `src/roles/*.md` with the table above (`renderRoleAgent`).
 
 ---
 

@@ -71,23 +71,6 @@ describe('Multi-Provider Installer — Unit Tests', () => {
     assert.throws(() => installer.resolveModelTiers(catalog, 'nonexistent-preset'));
   });
 
-  it('rewriteAgentFrontmatterModel updates only YAML frontmatter model without altering body', () => {
-    const sample = [
-      '---',
-      'name: worker-lite',
-      'model: haiku',
-      'maxTurns: 25',
-      '---',
-      '',
-      '# Body',
-      'Keep model: haiku mention inside body untouched.'
-    ].join('\n');
-
-    const rewritten = installer.rewriteAgentFrontmatterModel(sample, 'gpt-4.1-mini');
-    assert.match(rewritten, /^---\nname: worker-lite\nmodel: gpt-4\.1-mini\nmaxTurns: 25\n---/);
-    assert.ok(rewritten.endsWith('Keep model: haiku mention inside body untouched.'));
-  });
-
   it('ensureGitignoreEntry appends once and is idempotent across existing entries', () => {
     const created = installer.ensureGitignoreEntry('', '.proofstack/');
     assert.equal(created.changed, true);
@@ -121,6 +104,33 @@ describe('Multi-Provider Installer — Unit Tests', () => {
     const rustCmd = installer.rewriteGateCommand(sample, 'proofstack-gate');
     assert.match(rustCmd, /`proofstack-gate verify --laws/);
     assert.match(rustCmd, /`proofstack-gate` directly/);
+
+    // A longer path that ends the same way is another file, not the canonical reference.
+    const repoPath = 'See `src/skills/proofstack/scripts/gate.mjs`.';
+    assert.equal(installer.rewriteGateCommand(repoPath, 'node .claude/skills/proofstack/scripts/gate.mjs'), repoPath);
+  });
+
+  it('findBrokenScriptReferences accepts only paths that exist in the installed layout', () => {
+    const base = {
+      skillRootRel: '.claude/skills',
+      gateCommand: 'node .claude/skills/proofstack/scripts/gate.mjs',
+      selectedSkills: ['proofstack', 'telemetry'],
+      skillFiles: new Set(['proofstack/scripts/gate.mjs', 'proofstack/scripts/gate.ts', 'telemetry/scripts/telemetry.mjs'])
+    };
+    const check = (/** @type {string} */ text, extra = {}) => installer.findBrokenScriptReferences(text, { ...base, ...extra });
+
+    assert.deepEqual(check('`node .claude/skills/proofstack/scripts/gate.mjs verify` and .claude/skills/telemetry/scripts/telemetry.mjs.'), []);
+    assert.deepEqual(check('skills/telemetry/scripts/telemetry.mjs'), ['skills/telemetry/scripts/telemetry.mjs'], 'not rewritten');
+    assert.deepEqual(check('./.claude/skills/telemetry/scripts/telemetry.mjs'), ['./.claude/skills/telemetry/scripts/telemetry.mjs']);
+    assert.deepEqual(check('src/skills/proofstack/scripts/gate.mjs'), ['src/skills/proofstack/scripts/gate.mjs'], 'repository path');
+    assert.deepEqual(check('.claude/skills/telemetry/scripts/gone.mjs'), ['.claude/skills/telemetry/scripts/gone.mjs'], 'missing file');
+    // The gate path must be the one of the chosen engine, even when the other file is there.
+    assert.deepEqual(check('.claude/skills/proofstack/scripts/gate.ts'), ['.claude/skills/proofstack/scripts/gate.ts']);
+    assert.deepEqual(check('.claude/skills/proofstack/scripts/gate.mjs', { gateCommand: 'proofstack-gate' }), ['.claude/skills/proofstack/scripts/gate.mjs']);
+    // A skill that was not selected has no files here, but its paths still use the layout's root.
+    assert.deepEqual(check('.claude/skills/orchestrator/scripts/ship.mjs'), []);
+    assert.deepEqual(check('skills/orchestrator/scripts/ship.mjs'), ['skills/orchestrator/scripts/ship.mjs']);
+    assert.deepEqual(check('my-app/skills/custom/scripts/run.mjs'), [], 'not one of our skills');
   });
 
   it('src/manifests plugin templates are valid with existing logo asset', () => {
@@ -136,58 +146,6 @@ describe('Multi-Provider Installer — Unit Tests', () => {
     assert.equal(claudeManifest.license, 'MIT');
   });
 
-  it('rewriteAgentFrontmatterForAntigravity translates tool names, strips Claude-only keys, and preserves body', () => {
-    const writerSample = [
-      '---',
-      'name: lawgiver',
-      'description: Spec author',
-      'model: inherit',
-      'tools:',
-      '  - Read',
-      '  - Write',
-      '  - Edit',
-      '  - Glob',
-      '  - Grep',
-      '  - Bash',
-      'maxTurns: 25',
-      '---',
-      '',
-      'Body instructions stay verbatim.'
-    ].join('\n');
-
-    const rewrittenWriter = installer.rewriteAgentFrontmatterForAntigravity(writerSample, 'law-write');
-    assert.match(rewrittenWriter, /tools:\n  - read_file\n  - write_file\n  - edit_file\n  - run_command\nmainAgent: false\nsubagent: true/);
-    assert.doesNotMatch(rewrittenWriter, /\b(Read|Write|Edit|Glob|Grep|Bash|maxTurns|disallowedTools)\b/);
-    assert.ok(rewrittenWriter.endsWith('Body instructions stay verbatim.'));
-    assert.equal(installer.rewriteAgentFrontmatterForAntigravity(rewrittenWriter, 'law-write'), rewrittenWriter);
-
-    const roSample = [
-      '---',
-      'name: formal-auditor',
-      'description: Read-only auditor',
-      'model: inherit',
-      'tools:',
-      '  - Read',
-      '  - Grep',
-      '  - Glob',
-      '  - Bash',
-      'disallowedTools:',
-      '  - Write',
-      '  - Edit',
-      '  - NotebookEdit',
-      'maxTurns: 20',
-      '---',
-      '',
-      'Audit rules.'
-    ].join('\n');
-
-    const rewrittenRo = installer.rewriteAgentFrontmatterForAntigravity(roSample, 'read-only-exec');
-    assert.match(rewrittenRo, /tools:\n  - read_file\n  - run_command\nmainAgent: false\nsubagent: true/);
-    assert.doesNotMatch(rewrittenRo, /\b(write_file|edit_file|disallowedTools|maxTurns|Bash)\b|^\s+-\s+(Read|Write|Edit|Glob|Grep|Bash)$/m);
-    assert.ok(rewrittenRo.endsWith('Audit rules.'));
-
-    assert.throws(() => installer.rewriteAgentFrontmatterForAntigravity(roSample, 'unknown-access'));
-  });
 });
 
 describe('Multi-Provider Installer — CLI Integration Tests', () => {
@@ -802,6 +760,41 @@ describe('Neutral source → harness bundles (ADR 001, increment 1)', () => {
     assert.equal(fs.existsSync(path.join(agents, '.claude-plugin')), false);
   });
 
+  it('refuses --engine rust in every bundle layout, keeps the previous output, and says where the binary comes from in an install', () => {
+    const distRoot = path.resolve(__dirname, '..', 'dist');
+    fs.mkdirSync(distRoot, { recursive: true });
+    const out = fs.mkdtempSync(path.join(distRoot, 'test-rust-'));
+    tempDirs.push(out);
+    fs.writeFileSync(path.join(out, 'previous.txt'), 'keep me');
+    for (const target of ['claude', 'antigravity', 'agents']) {
+      const res = runInstaller(['bundle', '--target', target, '--out', out, '--engine', 'rust']);
+      assert.equal(res.status, 2, target);
+      assert.match(res.stderr, /CONFIG_ERROR: --engine rust is not available for bundles/);
+    }
+    assert.deepEqual(fs.readdirSync(out), ['previous.txt']);
+    assert.equal(runInstaller(['bundle', '--target', 'claude', '--out', out]).status, 0);
+    assert.equal(fs.existsSync(path.join(out, 'previous.txt')), false, 'a valid build replaces the folder');
+
+    const dest = makeTempDest();
+    assert.equal(runInstaller(['install', '--dest', dest, '--target', 'antigravity', '--engine', 'rust']).status, 2);
+    assert.deepEqual(fs.readdirSync(dest), []);
+    const project = runInstaller(['install', '--dest', dest, '--target', 'claude', '--engine', 'rust', '--json']);
+    assert.equal(project.status, 0, project.stderr);
+    assert.match(project.stderr, /NOTE: --engine rust runs proofstack-gate from the PATH/);
+    assert.equal(JSON.parse(project.stdout).engine, 'rust');
+  });
+
+  it('the doctor recognizes every tool name the build can write', async () => {
+    const { validateBundleEntries } = await import('../src/doctor/doctor.mjs');
+    const foreign = (/** @type {string} */ harness, /** @type {string} */ tool) =>
+      validateBundleEntries(harness, () => true, [{ file: 'x.md', content: `---\nname: x\nmodel: inherit\ntools:\n  - ${tool}\n---\n` }])
+        .errors.some((/** @type {string} */ e) => e.includes(tool));
+    for (const { claude, antigravity } of Object.values(installer.TOOLS_BY_ACCESS)) {
+      for (const tool of [...claude.tools, ...claude.disallowedTools]) assert.ok(foreign('antigravity', tool), tool);
+      for (const tool of antigravity.tools) assert.ok(foreign('claude', tool), tool);
+    }
+  });
+
   it('bundle refuses a non-empty output folder outside dist/ and an unknown target', () => {
     const out = makeTempDest();
     fs.writeFileSync(path.join(out, 'keep.txt'), 'user data');
@@ -1109,7 +1102,7 @@ describe('Bundle guards — harness marker, build validation, doctor (ADR 001, i
     for (const f of ['README.md', 'LICENSE']) fs.copyFileSync(path.join(repo, f), path.join(copy, f));
     fs.mkdirSync(path.join(copy, 'build'));
     const source = fs.readFileSync(INSTALL_CLI, 'utf8');
-    const broken = source.replace("'read-only': { tools: ['Read', 'Grep', 'Glob']", "'read-only': { tools: ['read_file', 'Grep', 'Glob']");
+    const broken = source.replace("claude: { tools: ['Read', 'Grep', 'Glob'],", "claude: { tools: ['read_file', 'Grep', 'Glob'],");
     assert.notEqual(broken, source);
     fs.writeFileSync(path.join(copy, 'build', 'build.mjs'), broken);
     const out = path.join(copy, 'out');
@@ -1117,6 +1110,25 @@ describe('Bundle guards — harness marker, build validation, doctor (ADR 001, i
     assert.equal(res.status, 2, res.stdout + res.stderr);
     assert.match(res.stderr, /\[bibman-build\] CONFIG_ERROR: Bundle claude failed validation: .*tool "read_file" belongs to another harness/);
     assert.ok(!fs.existsSync(out));
+  });
+
+  it('stops before writing when a skill or a role points to a script the layout does not have', () => {
+    const repo = path.resolve(__dirname, '..');
+    for (const file of ['src/skills/telemetry/SKILL.md', 'src/roles/verifier.md', 'src/harness-notes/claude/orchestrator.md']) {
+      const copy = makeTempDest();
+      fs.cpSync(path.join(repo, 'src'), path.join(copy, 'src'), { recursive: true });
+      for (const f of ['README.md', 'LICENSE']) fs.copyFileSync(path.join(repo, f), path.join(copy, f));
+      fs.mkdirSync(path.join(copy, 'build'));
+      fs.copyFileSync(INSTALL_CLI, path.join(copy, 'build', 'build.mjs'));
+      fs.appendFileSync(path.join(copy, file), '\nRun `node skills/telemetry/scripts/renamed.mjs`.\n');
+      const out = path.join(copy, 'out');
+      for (const extra of [[], ['--dry-run']]) {
+        const res = spawnSync(process.execPath, [path.join(copy, 'build', 'build.mjs'), 'bundle', '--target', 'claude', '--out', out, ...extra], { encoding: 'utf8' });
+        assert.equal(res.status, 2, file);
+        assert.match(res.stderr, /CONFIG_ERROR: Script paths that do not exist in the installed layout: \S+\.md -> skills\/telemetry\/scripts\/renamed\.mjs\./);
+        assert.ok(!fs.existsSync(out), file);
+      }
+    }
   });
 
   it('build logs use the [bibman-build] prefix', () => {

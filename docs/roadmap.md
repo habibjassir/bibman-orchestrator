@@ -54,11 +54,6 @@ Planned capabilities and engine implementations for the skills pack.
    - done: `maxTurns` derived from the budgets (one turn is one step, measured), project instructions skipped for `explorer`, `verifier` and `security-scout`, and the zero-token repo map `repo-map.mjs`;
    - done (increment 5): the Antigravity calibration runs and the Claude Code re-measure of the read-only roles are in [budgets](budgets.md). `explorer` keeps `effort: low`, `verifier` runs at the session's effort, `security-scout` at `high`, and the repo map is written only when a slice cannot be located.
    - done: a failed `verify` command says which checks failed, in the three gate engines, so `worker-lite` does not retry blindly.
-7. **Harden `build.mjs`:**
-   - check that no `gate.mjs` or script path is left unrewritten after copying skills;
-   - fail clearly when `--engine rust` is used for a bundle that does not ship the `proofstack-gate` binary;
-   - remove the legacy `rewriteAgentFrontmatterModel` and `rewriteAgentFrontmatterForAntigravity` exports and the duplicate tool maps;
-   - split `runInstall` by layout so a new harness does not touch one 250-line function;
-   - present `bundle` and the release zips, not `install`, as the main path in the docs.
+7. **Harden `build.mjs`** (done): it checks every script path before writing, refuses `--engine rust` for bundles, validates the options before replacing a previous bundle, and has one writer per layout and one tool table. The docs present `bundle` and the release zips as the main path.
 8. **Homebrew Tap Publishing & Optional Windows Authenticode CA:**
    - Publish `packaging/homebrew/proofstack-gate.rb` with tagged tarball checksums and evaluate an Authenticode signing certificate (such as Certum Open Source or Foundation sponsorship) once project adoption grows.
